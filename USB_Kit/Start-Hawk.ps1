@@ -1,0 +1,121 @@
+<#
+.SYNOPSIS
+    Starts a collection from the USB kit. Normally started by START-WINDOWS.cmd.
+    1. Checks every file of the kit.  2. Finds the evidence drive.  3. Collects.  4. Checks the kit again.
+.NOTES
+    Exit codes: 0 done, 2 done with some failed parts, 3-4 from the toolkit, 10 kit was changed,
+    11 no safe place for the evidence, 12 wrong input, 13 the kit was changed during the collection.
+#>
+param(
+    [string]$Case = '', [string]$Investigator = '',
+    [ValidateSet('', 'quick', 'full', 'memory')][string]$Mode = '',
+    [string]$Evidence = '',
+    [switch]$Unattended,      # never ask anything
+    [switch]$NoAdmin,         # do not ask for administrator rights (a lot of evidence will be missing)
+    [switch]$CheckOnly
+)
+$ErrorActionPreference = 'Stop'
+# Only programs and modules that belong to Windows.
+$env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+$env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+$Root = (Split-Path $PSScriptRoot -Parent).TrimEnd('\')
+$PowerShell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+. "$PSScriptRoot\Kit_Check.ps1"
+
+function Stop-Kit([int]$Code, [string]$Text) {
+    Write-Host "`n[!] $Text" -ForegroundColor Red
+    if (-not $Unattended) { [void](Read-Host 'Press Enter to close') }
+    exit $Code
+}
+
+Write-Host "`n  HAWK USB KIT - Windows`n" -ForegroundColor Cyan
+$IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $IsAdmin -and -not $NoAdmin -and -not $CheckOnly) {
+    foreach ($V in $Case, $Investigator, $Evidence) { if ($V -match '"') { Stop-Kit 12 'Quotation marks are not allowed.' } }
+    $A = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+    if ($Case)         { $A += " -Case `"$Case`"" }
+    if ($Investigator) { $A += " -Investigator `"$Investigator`"" }
+    if ($Mode)         { $A += " -Mode $Mode" }
+    if ($Evidence)     { $A += " -Evidence `"$($Evidence.TrimEnd('\'))`"" }
+    if ($Unattended)   { $A += ' -Unattended' }
+    Write-Host '  Windows will ask for permission. Click Yes, then continue in the new window.'
+    try { $P = Start-Process $PowerShell -Verb RunAs -ArgumentList $A -PassThru -Wait; exit $P.ExitCode }
+    catch { Stop-Kit 12 'Administrator rights were not given. Nothing was collected. Start again, or add -NoAdmin for a partial collection.' }
+}
+
+Write-Host '[1/4] Checking the kit...'
+$K = Test-Kit $Root
+if (-not $K.Ok) {
+    Show-KitResult $K
+    Stop-Kit 10 'This kit is not as it was made. Nothing was run. Use another kit and check this one on your own PC.'
+}
+$Id = $K.KitId.Substring(0, 16).ToUpperInvariant() -replace '(.{4})(?=.)', '$1-'
+Write-Host "      $($K.Checked) files are unchanged. Kit ID: $Id" -ForegroundColor Green
+Write-Host '      Compare the ID with the one on your label. If it differs, stop.'
+if ($CheckOnly) { exit 0 }
+
+Write-Host '[2/4] Looking for a place for the evidence...'
+$SysRoot = [IO.Path]::GetPathRoot("$env:SystemRoot").TrimEnd('\')
+$Marker = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -ne 'Network' -and $_.Name.TrimEnd('\') -ne $SysRoot -and (Test-Path -LiteralPath "$($_.Name)HAWK-EVIDENCE.txt") })
+if ($Evidence) { $Base = $Evidence }
+elseif ($Marker.Count -eq 1) { $Base = "$($Marker[0].Name)Evidence" }
+elseif ($Marker.Count -gt 1) { Stop-Kit 11 "More than one evidence drive is connected ($(($Marker | ForEach-Object Name) -join ', ')). Keep one." }
+else { $Base = "$Root\Evidence" }
+$Base = [IO.Path]::GetFullPath($Base).TrimEnd('\')
+if ($Base -like '\\*') { Stop-Kit 11 'Save to a drive, not to the network.' }
+if ([IO.Path]::GetPathRoot($Base).TrimEnd('\') -eq $SysRoot) { Stop-Kit 11 "The evidence would be written to $SysRoot, the disk you are examining. That can destroy deleted files. Connect an evidence drive." }
+try {
+    [void][IO.Directory]::CreateDirectory($Base)
+    $Probe = "$Base\.write-test"; [IO.File]::WriteAllText($Probe, 'x'); [IO.File]::Delete($Probe)
+} catch { Stop-Kit 11 "Cannot write to $Base. If the kit is write-protected (good), connect a second drive prepared as evidence drive." }
+$Drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Base))
+$FreeGB = [math]::Round($Drive.AvailableFreeSpace / 1GB, 1)
+$RamGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
+Write-Host "      $Base ($($Drive.DriveFormat), $FreeGB GB free)" -ForegroundColor Green
+if ($Base -like "$Root\*") { Write-Host '      Tools and evidence share one drive. Two drives are safer: the tools can then stay write-protected.' -ForegroundColor Yellow }
+
+if (-not $Unattended) {
+    while (-not $Case.Trim())         { $Case = Read-Host '      Case number' }
+    while (-not $Investigator.Trim()) { $Investigator = Read-Host '      Your name' }
+    if (-not $Mode) {
+        Write-Host '      1 = quick first look   2 = full   3 = full with a copy of the memory (slow, best for malware)'
+        do { $Pick = Read-Host '      Choose 1, 2 or 3' } until ($Pick -match '^[123]$')
+        $Mode = @('quick', 'full', 'memory')[[int]$Pick - 1]
+    }
+}
+if (-not $Case.Trim() -or -not $Investigator.Trim() -or -not $Mode) { Stop-Kit 12 'Case, investigator and mode are needed.' }
+if ($Mode -eq 'memory' -and -not $IsAdmin) { Stop-Kit 12 'Copying the memory needs administrator rights.' }
+if ($Mode -eq 'memory' -and $Drive.DriveFormat -like 'FAT*' -and $RamGB -ge 3.9) { Stop-Kit 11 'This drive is FAT32 and cannot hold files over 4 GB. Use an exFAT or NTFS evidence drive for the memory.' }
+if ($Mode -eq 'memory' -and $FreeGB -lt [math]::Ceiling($RamGB * 1.1) + 5) { Stop-Kit 11 "The memory needs about $([math]::Ceiling($RamGB * 1.1) + 5) GB, only $FreeGB GB is free." }
+if ($FreeGB -lt 2) { Stop-Kit 11 "Only $FreeGB GB is free." }
+
+$Safe = ($Case -replace '[^A-Za-z0-9_-]', '_'); if ($Safe.Length -gt 40) { $Safe = $Safe.Substring(0, 40) }
+$Out = "$Base\$($Safe)_$($env:COMPUTERNAME)_$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ'))"
+Write-Host "[3/4] Collecting ($Mode). Leave this window open..."
+$env:DFIR_CASE = $Case; $env:DFIR_INV = $Investigator; $env:DFIR_ALLOW_DOWNLOAD = '0'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$Pmem = "$PSScriptRoot\Windows\Tools\winpmem_mini_$(if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }).exe"
+# The kit check above compared this file with the manifest, so its hash is the known-good one.
+if (Test-Path -LiteralPath $Pmem) { $env:DFIR_WINPMEM_SHA256 = Get-Sha256 $Pmem }
+$A = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\Windows\Run_IR_Collection.ps1", '-OutputPath', $Out)
+if ($Mode -eq 'quick') { $A += '-Profile', 'Triage' }
+if ($Mode -ne 'memory') { $A += '-Skip', 'RAM_Dump' }
+$ErrorActionPreference = 'Continue'
+& $PowerShell @A | Out-Host
+$Code = $LASTEXITCODE
+
+Write-Host '[4/4] Checking the kit again...'
+$After = Test-Kit $Root
+$Note = [ordered]@{ Kit = $K.KitId; FilesChecked = $K.Checked; UnchangedBefore = $true; UnchangedAfter = $After.Ok; AddedDuringRun = $After.Added; ChangedDuringRun = $After.Changed; Mode = $Mode; ExitCode = $Code; Finished = [DateTime]::UtcNow.ToString('o') }
+# Beside the case folder: the package inside is already sealed.
+[PSCustomObject]$Note | ConvertTo-Json | Out-File -LiteralPath "$Out.kit.json" -Encoding UTF8
+if (-not $After.Ok -or $After.KitId -ne $K.KitId) {
+    Show-KitResult $After
+    Stop-Kit 13 "Something on this computer changed the kit while it ran. The evidence is in $Out. Do not use this kit again: format it on a clean PC."
+}
+Write-Host "      Unchanged.`n" -ForegroundColor Green
+if ($Code -eq 0) { Write-Host '  DONE.' -ForegroundColor Green } else { Write-Host "  DONE, but some parts failed (code $Code). The report says which." -ForegroundColor Yellow }
+Write-Host "  Evidence: $Out"
+Write-Host '  Next: eject the drives. On your own PC, run Check-UsbKit.ps1 before you open anything.'
+if (-not $Unattended) { [void](Read-Host 'Press Enter to close') }
+exit $Code

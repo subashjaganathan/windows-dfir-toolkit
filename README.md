@@ -36,6 +36,7 @@ Lightweight, dependency-free, and built for the field: drop it on a target, run 
 - [Quick Start](#quick-start)
 - [Run Commands](#run-commands)
 - [Explain, Ask, Compare](#explain-ask-compare)
+- [USB Kit](#usb-kit)
 - [Complete Script Reference](#complete-script-reference)
 - [Volatile Data Coverage](#volatile-data-coverage)
 - [Non-Volatile Data Coverage](#non-volatile-data-coverage)
@@ -554,6 +555,47 @@ Raw `.evtx` files (Security, PowerShell, Sysmon, ...) are snapshotted right afte
 capture, before the rest of the run, and exported in-process (no `wevtutil.exe` child
 processes) - the toolkit's own activity is logged into these circular logs, so they are
 captured before it can push out older entries.
+
+---
+
+## USB Kit
+
+One stick with this toolkit, the [Linux toolkit](https://github.com/subashjaganathan/linux-dfir-toolkit) and the
+memory tools. Nothing is installed on the machine under investigation.
+
+**Make it, on your own clean PC.** Use two drives: one for the tools, ideally with a physical write-protect switch,
+and one for the evidence. Format both first as exFAT or NTFS. The script never formats or deletes.
+
+```powershell
+.\USB_Kit\Make-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\ -LinuxToolkit D:\linux-dfir-toolkit -GetMemoryTools
+```
+
+Write the Kit ID it shows on a label. `-GetMemoryTools` downloads WinPmem and AVML from their makers on your PC and
+accepts only the versions with the known SHA-256.
+
+**Use it.** Windows: double-click `START-WINDOWS.cmd`. Linux: `sudo bash /path/to/stick/start-linux.sh`.
+The kit checks every one of its files, finds the evidence drive, asks for case, name and depth, collects, and checks
+itself again. It refuses to run when a file was changed, added or removed, and it refuses to save to a disk of the machine.
+
+**After every job, on your own PC:**
+
+```powershell
+.\USB_Kit\Check-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\
+```
+
+It compares the stick with the record made on your PC, so it also notices when malware changed a file and the list on
+the stick together. It lists programs, shortcuts and hidden files on the evidence drive without opening them.
+
+| What can happen | What protects you |
+|---|---|
+| Malware changes or adds files on the tools stick | A write-protect switch prevents it. Without one it is detected, not prevented |
+| Malware changes files and the list too | The record on your own PC and the Kit ID on the label |
+| Malware copies itself to the evidence drive | Listed by `Check-UsbKit.ps1`. Open evidence in a virtual machine |
+| The stick starts something by itself on your PC | Nothing in the kit does. Current Windows does not run `autorun.inf` from sticks |
+| Malware in the kernel lies to every program | Not solved by any tool that runs on that machine. Take memory and a disk image |
+| Changed firmware in the stick itself | Not detectable here. Do not reuse a stick after a serious case |
+
+Use a new or freshly formatted kit for each client. FAT32 cannot hold a memory copy over 4 GB.
 
 ---
 
@@ -1447,6 +1489,7 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
 
 **More evidence**
 - `Program_History` reads Amcache, ShimCache, SRUM network use, jump lists, the file table and the change journal.
+- **USB kit** (`USB_Kit`): one stick for Windows and Linux that checks itself before and after each run.
 - `Activity_Traces` reads the Recycle Bin, networks joined, routes, clipboard, MuiCache, the compatibility list,
   switched-off autostarts, `.rdp` files, addresses fetched by Windows, the Defender text log and the time zone.
 - The coverage tables no longer say 100%. They say what is read, what is only copied and what is not collected.

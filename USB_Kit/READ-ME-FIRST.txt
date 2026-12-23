@@ -1,0 +1,32 @@
+HAWK USB KIT
+
+BEFORE YOU START
+  - Get written permission from the owner of the machine.
+  - Disconnect the machine from the network. Do not switch it off or restart it.
+  - Connect the tools stick with write protection ON, and the evidence drive.
+
+WINDOWS
+  Double-click START-WINDOWS.cmd and click Yes.
+
+LINUX
+  Open a terminal and type (use the path where the stick appears):
+      sudo bash /media/USER/STICK/start-linux.sh
+  On a server without a desktop, connect the stick first:
+      lsblk
+      sudo mkdir -p /mnt/kit /mnt/evidence
+      sudo mount -o ro /dev/sdX1 /mnt/kit
+      sudo mount /dev/sdY1 /mnt/evidence
+      sudo bash /mnt/kit/start-linux.sh
+
+CHOOSE
+  1  quick first look
+  2  full
+  3  full with a copy of the memory: best when malware may be running
+
+THE KIT ID
+  It must be the same as on the label. If it differs, or the kit says it was changed, stop.
+
+AFTERWARDS, ON YOUR OWN PC
+  1  Run Check-UsbKit.ps1 from your own copy of the toolkit, not from the stick.
+  2  Open evidence only after that, best in a virtual machine.
+  3  Format the stick and make the kit again before the next client.
