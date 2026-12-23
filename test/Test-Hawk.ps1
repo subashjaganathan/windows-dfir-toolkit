@@ -17,7 +17,7 @@ function Assert($name, [bool]$ok, $detail = '') {
 }
 function Put($dir, $type, $obj, $computer = 'REPORT-IOC-PC') {
     New-Item -ItemType Directory -Force $dir | Out-Null
-    $o = [ordered]@{ ChainOfCustody = [ordered]@{ CaseNumber = 'CASE-77'; Hostname = $computer; CollectedAt = '2026-12-01T10:00:00Z'; ToolVersion = '1.2' }; ArtifactType = $type }
+    $o = [ordered]@{ ChainOfCustody = [ordered]@{ CaseNumber = 'CASE-77'; Hostname = $computer; CollectedAt = $(if ($type -eq 'RiskFindings') { '2026-12-09T10:00:00Z' } else { '2026-12-01T10:00:00Z' }); ToolVersion = '1.2' }; ArtifactType = $type }
     foreach ($k in $obj.Keys) { $o[$k] = $obj[$k] }
     [pscustomobject]$o | ConvertTo-Json -Depth 8 | Out-File "$dir\${type}_${computer}_20260101_000000.json" -Encoding UTF8
 }
@@ -42,6 +42,7 @@ try {
     $questions = 'What starts after a restart?', 'What should I do next?', 'Is it serious?', 'Which NIST controls?', 'When did it begin?', 'Tell me about lsass', 'Is there ransomware?', 'zzz unknown'
     foreach ($q in $questions) { $native["q:$q"] = Get-HawkAnswer $q $new }
     Assert 'summary names the attack' ($native.s2 -match 'strong signs of an attack') $native.s2
+    Assert 'the date is that of the collection, not of the analysis' ($native.c -match '2026-12-01T10' -and $native.c -notmatch '2026-12-09')
     Assert 'duplicate correlated finding is counted once' ($native.s2 -notmatch 'duplicate')
     Assert 'comparison shows the new finding' ($native.c -match 'Unsigned program talks')
 
