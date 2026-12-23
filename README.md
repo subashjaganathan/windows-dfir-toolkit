@@ -1431,6 +1431,11 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
   those of the investigated machine.
 - A computer whose name contains `IOC`, `Report` or `Manifest` lost most of its evidence in the
   report.
+- Commands that delete backup copies were collected but never scored. They are now CRITICAL.
+- The timeline and report looked for 30 field names that no collector writes, so programs run
+  (BAM, UserAssist), startup items, run keys, loaded DLLs, named pipes, PowerShell transcripts,
+  connections and several system details were blank or missing. A test now compares the names.
+- `Analyze-Evidence.ps1` could say "verification FAILED" for evidence that was intact.
 - One "Defender switched off" event is now rated HIGH, not CRITICAL: people do that too.
 
 

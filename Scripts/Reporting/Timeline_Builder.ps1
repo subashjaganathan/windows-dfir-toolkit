@@ -143,7 +143,7 @@ foreach ($F in $EvidenceFiles) {
                 foreach ($S in $Data.ScriptBlockEvents) {
                     if ($S.IsSuspicious) {
                         $ST = if ($S.ScriptText) { $S.ScriptText.Substring(0,[Math]::Min(200,$S.ScriptText.Length)) } else { "" }
-                        Add-Event $S.TimeCreated "PowerShellLog" "SuspiciousExecution" "Suspicious PS: $($S.SuspiciousIndicators -join ', ')" $S.UserSID "" $ST "HIGH"
+                        Add-Event $S.TimeCreated "PowerShellLog" "SuspiciousExecution" "Suspicious PowerShell script block" $S.UserSID "" $ST "HIGH"
                     }
                 }
                 foreach ($E in $Data.LegacyEvents) {
@@ -174,8 +174,9 @@ foreach ($F in $EvidenceFiles) {
                     if (-not $P) { continue }
                     try {
                         if ($P.StartTime) {
-                            $Sev = if ($P.IsSuspicious) { "HIGH" } else { "INFO" }
-                            Add-Event $P.StartTime.ToString() "RunningProcesses" "ProcessExecution" "$( if($P.IsSuspicious){'SUSPICIOUS: '} )$($P.ProcessName) PID:$($P.PID)" "$($P.Owner)" "" "$($P.ExecutablePath)" $Sev
+                            $Odd = Test-DfirOddProgram "$($P.ExecutablePath)" "$($P.SignatureStatus)"
+                            $Sev = if ($Odd) { "HIGH" } else { "INFO" }
+                            Add-Event $P.StartTime.ToString() "RunningProcesses" "ProcessExecution" "$( if($Odd){'SUSPICIOUS: '} )$($P.ProcessName) PID:$($P.PID)" "$($P.Owner)" "" "$($P.ExecutablePath)" $Sev
                         }
                     } catch {}
                 }
@@ -188,8 +189,7 @@ foreach ($F in $EvidenceFiles) {
                     if (-not $T) { continue }
                     try {
                         if ($T.LastRunTime -and $T.LastRunTime.ToString() -ne "") {
-                            $Sev = if ($T.IsSuspicious) { "HIGH" } else { "INFO" }
-                            Add-Event $T.LastRunTime.ToString() "ScheduledTasks" "Execution" "Task: $($T.TaskName)" "$($T.RunAsUser)" "" "$($T.Command) $($T.Arguments)" $Sev
+                            Add-Event $T.LastRunTime.ToString() "ScheduledTasks" "Execution" "Task: $($T.TaskName)" "$($T.RunAsUser)" "" "$($T.Command) $($T.Arguments)" "INFO"
                         }
                     } catch {}
                 }
@@ -209,7 +209,7 @@ foreach ($F in $EvidenceFiles) {
                 foreach ($S in $SvcArray) {
                     if (-not $S) { continue }
                     try {
-                        if ($S.IsSuspicious) {
+                        if (Test-DfirOddProgram "$($S.BinaryPath)" "$($S.SignatureStatus)") {
                             Add-Event $ColAT "WindowsServices" "Persistence" "Suspicious service: $($S.ServiceName) | $($S.BinaryPath)" "$($S.RunAsAccount)" "" "$($S.BinaryPath)" "HIGH"
                         }
                     } catch {}
@@ -223,17 +223,16 @@ foreach ($F in $EvidenceFiles) {
                 foreach ($R in $RegArray) {
                     if (-not $R) { continue }
                     try {
-                        $Sev = if ($R.IsSuspicious) { "HIGH" } else { "INFO" }
-                        Add-Event $ColAT "RegistryRunKeys" "Persistence" "Run key: $($R.Name) = $($R.Value)" "" "" "$($R.KeyPath)" $Sev
+                        Add-Event $ColAT "RegistryRunKeys" "Persistence" "Run key: $($R.ValueName) = $($R.Command)" "" "" "$($R.RegistryPath)" "INFO"
                     } catch {}
                 }
             }
             "RegistryExecutionArtifacts" {
-                foreach ($B in $Data.BAMEntries) {
-                    if ($B.LastExecuted) { Add-Event $B.LastExecuted "BAM" "Execution" "BAM execution: $($B.ExePath)" $B.UserSID "" "" "INFO" }
+                foreach ($B in $Data.BAM) {
+                    if ($B.LastExecution) { Add-Event $B.LastExecution "BAM" "Execution" "BAM execution: $($B.ExecutablePath)" $B.UserSID "" "" "INFO" }
                 }
                 foreach ($U in $Data.UserAssist) {
-                    if ($U.LastRun) { Add-Event $U.LastRun "UserAssist" "UserActivity" "UserAssist: $($U.ProgramName)" "" "" "" "INFO" }
+                    if ($U.LastRun) { Add-Event $U.LastRun "UserAssist" "UserActivity" "UserAssist: $($U.DecodedName)" "" "" "" "INFO" }
                 }
             }
             "PrefetchFiles" {
@@ -261,7 +260,7 @@ foreach ($F in $EvidenceFiles) {
             }
             "StartupFolder" {
                 foreach ($S in $Data.Data) {
-                    Add-Event $S.CreationTime "StartupFolder" "Persistence" "Startup item: $($S.Name)" "" "" $S.FullPath "MEDIUM"
+                    Add-Event $S.CreationTimeUtc "StartupFolder" "Persistence" "Startup item: $($S.FileName)" "" "" $S.FullPath "MEDIUM"
                 }
             }
             "GPO_Cache_Scripts" {
@@ -295,23 +294,22 @@ foreach ($F in $EvidenceFiles) {
 
             #  USB and Devices 
             "USB_Device_Driver_WER" {
-                foreach ($U in $Data.USBDevices) {
-                    if ($U.LastArrival) { Add-Event $U.LastArrival "USB" "DeviceConnection" "USB: $($U.FriendlyName)" "" "" $U.SerialNumber "INFO" }
+                # The registry list has no connection times, so the entries carry the collection time.
+                foreach ($U in $Data.USBStorHistory) {
+                    Add-Event (Get-COC $Data) "USB" "DeviceConnection" "USB storage seen on this computer (connection time not recorded): $($U.FriendlyName)" "" "" $U.SerialNumber "INFO"
                 }
                 foreach ($W in $Data.WERCrashReports) {
-                    if ($W.CreationTime) { Add-Event $W.CreationTime "WERCrash" "ApplicationCrash" "Crash: $($W.AppName) v$($W.AppVersion)" "" "" $W.ReportPath "MEDIUM" }
+                    if ($W.CreationTime) { Add-Event $W.CreationTime "WERCrash" "ApplicationCrash" "Crash: $($W.AppName)" "" "" $W.ReportPath "MEDIUM" }
                 }
             }
 
             #  Network 
             "NetworkConnections" {
-                foreach ($C in $Data.SuspiciousConnections) {
-                    Add-Event (Get-COC $Data) "NetConnections" "C2Detection" "Suspicious connection: $($C.RemoteAddress):$($C.RemotePort) PID:$($C.OwningPID)" "" "" $C.ProcessPath "HIGH"
-                }
-            }
-            "DNSCache" {
-                foreach ($D2 in $Data.SuspiciousDomains) {
-                    Add-Event (Get-COC $Data) "DNS" "C2Detection" "Suspicious DNS: $($D2.Name) -> $($D2.Data)" "" "" "" "HIGH"
+                # Which connections are suspicious is decided by the correlation engine (CorrelationFindings).
+                foreach ($C in $Data.Data) {
+                    if ($C.State -eq 'Established' -and $C.CreationTime -and $C.RemoteAddress -notmatch '^(127\.|::1|0\.0\.0\.0|::$)') {
+                        Add-Event $C.CreationTime "NetConnections" "Network" "Connection: $($C.ProcessName) PID:$($C.PID) -> $($C.RemoteAddress):$($C.RemotePort)" "" "" $C.ProcessPath "INFO"
+                    }
                 }
             }
             "Network_Advanced" {
@@ -344,7 +342,7 @@ foreach ($F in $EvidenceFiles) {
             #  Credentials 
             "CredentialArtifacts" {
                 foreach ($C in $Data.CredentialManager) {
-                    Add-Event (Get-COC $Data) "CredMgr" "CredentialAccess" "Stored credential: $($C.TargetName)" $C.UserName "" $C.Type "INFO"
+                    Add-Event (Get-COC $Data) "CredMgr" "CredentialAccess" "Stored credential: $($C.Target)" $C.User "" $C.Type "INFO"
                 }
             }
             "LSA_Secrets_Metadata" {
@@ -378,7 +376,7 @@ foreach ($F in $EvidenceFiles) {
             "AV_EDR_Status" {
                 foreach ($P in $Data.RegisteredProducts) {
                     if ($P.ProductState -and $P.ProductState -match "disabled|off|266240|397568") {
-                        Add-Event (Get-COC $Data) "AV_Status" "DefenseEvasion" "AV disabled: $($P.DisplayName)" "" "" "" "HIGH"
+                        Add-Event (Get-COC $Data) "AV_Status" "DefenseEvasion" "AV disabled: $($P.ProductName)" "" "" "" "HIGH"
                     }
                 }
             }
@@ -396,8 +394,12 @@ foreach ($F in $EvidenceFiles) {
                 }
             }
             "FirewallRules" {
-                foreach ($R in $Data.SuspiciousRules) {
-                    Add-Event (Get-COC $Data) "FirewallRule" "DefenseEvasion" "Suspicious FW rule: $($R.DisplayName) $($R.Direction) $($R.Action)" "" "" "" "MEDIUM"
+                # Inbound allow rules for a program in a temporary or download folder.
+                foreach ($R in $Data.Data) {
+                    if ("$($R.Enabled)" -in 'True', '1' -and "$($R.Direction)" -in 'Inbound', '1' -and "$($R.Action)" -in 'Allow', '2' -and
+                        "$($R.Program)" -match '(?i)\\(Temp|Downloads|Public|PerfLogs)\\') {
+                        Add-Event (Get-COC $Data) "FirewallRule" "DefenseEvasion" "Inbound allowed for a program in a temporary folder: $($R.RuleName)" "" "" "$($R.Program)" "MEDIUM"
+                    }
                 }
             }
             "AntiForensics" {
@@ -434,10 +436,8 @@ foreach ($F in $EvidenceFiles) {
 
             #  Cloud and Modern 
             "CloudServiceArtifacts" {
-                if ($Data.SuspiciousArtifacts) {
-                    foreach ($C in $Data.SuspiciousArtifacts) {
-                        Add-Event (Get-COC $Data) "Cloud" "Exfiltration" "Cloud: $($C.Name)" "" "" $C.Path "MEDIUM"
-                    }
+                foreach ($C in $Data.CloudCredentials) {
+                    if ($C.CredPath) { Add-Event (Get-COC $Data) "Cloud" "CredentialAccess" "$($C.Tool) credential file on disk ($($C.UserProfile))" "" "" $C.CredPath "INFO" }
                 }
             }
             "WSL_HyperV_Virtualization" {
@@ -446,7 +446,7 @@ foreach ($F in $EvidenceFiles) {
                 }
             }
             "WindowsHello_ModernAuth" {
-                Add-Event (Get-COC $Data) "WindowsHello" "Authentication" "Hello enrolled users: $($Data.UsersEnrolled)" "" "" "" "INFO"
+                Add-Event (Get-COC $Data) "WindowsHello" "Authentication" "Hello enrolled users: $(@($Data.HelloEnrollmentByUser | Where-Object { $_.PINConfigured }).Count)" "" "" "" "INFO"
             }
             "Office365_Exchange" {
                 if ($Data.BECRiskCount -gt 0) {
@@ -471,7 +471,7 @@ foreach ($F in $EvidenceFiles) {
 
             #  System 
             "SystemInformation" {
-                Add-Event (Get-COC $Data) "SystemInfo" "Collection" "System: $($Data.Data.OSName) | Uptime since: $($Data.Data.LastBootTime)" "" "" "" "INFO"
+                Add-Event (Get-COC $Data) "SystemInfo" "Collection" "System: $($Data.System.OSCaption) | Uptime since: $($Data.System.LastBootTime)" "" "" "" "INFO"
             }
             "PatchLevel" {
                 if ($Data.CriticalPending -gt 0) {
@@ -492,7 +492,7 @@ foreach ($F in $EvidenceFiles) {
                 }
             }
             "TPM_SecureBoot_BitLocker" {
-                Add-Event (Get-COC $Data) "TPM_SecureBoot" "Collection" "TPM: $($Data.TPM.TpmPresent) | SecureBoot: $($Data.SecureBoot.SecureBootEnabled) | BitLocker: $($Data.BitLockerVolumes.Count) vols" "" "" "" "INFO"
+                Add-Event (Get-COC $Data) "TPM_SecureBoot" "Collection" "TPM: $($Data.TPM.TpmPresent) | SecureBoot: $($Data.SecureBoot.SecureBootEnabled) | BitLocker: $(@($Data.BitLocker | Where-Object { $_ }).Count) vols" "" "" "" "INFO"
             }
 
             #  Memory 
@@ -502,13 +502,13 @@ foreach ($F in $EvidenceFiles) {
                 }
             }
             "LoadedDLLs" {
-                foreach ($D2 in $Data.SuspiciousDLLs) {
-                    Add-Event (Get-COC $Data) "LoadedDLLs" "DefenseEvasion" "Suspicious DLL: $($D2.ModuleName) in $($D2.ProcessName)" "" "" $D2.FileName "HIGH"
+                foreach ($D2 in @($Data.Data | Where-Object { $_.IsSuspicious })) {
+                    Add-Event (Get-COC $Data) "LoadedDLLs" "DefenseEvasion" "Suspicious DLL: $($D2.ModuleName) in $($D2.ProcessName)" "" "" $D2.ModulePath "HIGH"
                 }
             }
             "NamedPipes" {
-                foreach ($P in $Data.SuspiciousPipes) {
-                    Add-Event (Get-COC $Data) "NamedPipes" "C2Detection" "C2 pipe: $($P.PipeName)" "" "" $P.DetectionReason "HIGH"
+                foreach ($P in @($Data.Data | Where-Object { $_.IsSuspicious })) {
+                    Add-Event (Get-COC $Data) "NamedPipes" "C2Detection" "C2 pipe: $($P.PipeName)" "" "" $P.MatchedPattern "HIGH"
                 }
             }
 
@@ -518,7 +518,7 @@ foreach ($F in $EvidenceFiles) {
                     Add-Event (Get-COC $Data) "SQL_Server" "Execution" "SQL suspicious: $($E.MatchedKeyword)" "" "" $E.LogEntry "HIGH"
                 }
             }
-            "PS_Transcript_Collection" {
+            "PSTranscriptCollection" {
                 foreach ($T in $Data.SuspiciousTranscripts) {
                     Add-Event $T.CreationTime "PSTranscript" "Execution" "Suspicious transcript: $($T.FileName) - $($T.SuspiciousReasons)" $T.UserName "" "" "HIGH"
                 }
@@ -534,11 +534,13 @@ foreach ($F in $EvidenceFiles) {
             "RawEventLogExport" {
                 Add-Event (Get-COC $Data) "EVTX_Export" "Collection" "EVTX export: $($Data.ExportedCount) logs to $($Data.OutputDirectory)" "" "" "" "INFO"
             }
-            "AutorunsPersistenceSummary" {
-                foreach ($A in $Data.PersistenceEntries) {
-                    if ($A.IsSuspicious) {
-                        Add-Event (Get-COC $Data) "Autoruns" "Persistence" "Persistence: $($A.Location) = $($A.Value)" "" "" $A.Category "HIGH"
-                    }
+            # AutorunsPersistenceSummary repeats run keys, tasks, services and startup items: not added twice.
+
+            #  Findings that carry a real time
+            "CorrelationFindings" {
+                foreach ($F2 in $Data.Findings) {
+                    $t = if ($F2.FirstSeenUtc) { $F2.FirstSeenUtc } else { (Get-COC $Data) }
+                    Add-Event $t "Correlation" "AttackChain" "$($F2.Title)" "" "" "$($F2.Summary)" "$($F2.Severity)"
                 }
             }
 

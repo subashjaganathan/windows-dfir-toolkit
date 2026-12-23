@@ -11,6 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Shared analyst matches Hawk Malware Scan
+        shell: bash
+        run: |
+          for f in hawk_core.py hawk_knowledge.json hawk_ui.html; do
+            curl -fsSL "https://raw.githubusercontent.com/subashjaganathan/hawk-malware-scan/main/hawk_malware_scan/$f" | tr -d '\r' > "$RUNNER_TEMP/$f" || continue
+            tr -d '\r' < "Tools/$f" | cmp -s - "$RUNNER_TEMP/$f" || echo "::warning file=Tools/$f::Differs from the copy in hawk-malware-scan. Copy the newest one."
+          done
+
       # PSScriptAnalyzer powers gate 3. Installed explicitly so the gate always
       # runs on CI (rather than being skipped as it is on a bare machine).
       - name: Install PSScriptAnalyzer

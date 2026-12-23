@@ -28,6 +28,7 @@ try {
     $evil = '<img src=x onerror=alert(1)>'
     foreach ($d in $old, $new) {
         Put $d 'WindowsServices' @{ Data = @([ordered]@{ ServiceName = "svc$evil"; DisplayName = $evil; State = 'Running'; BinaryPath = 'C:\Users\alice.kumar\x.exe'; SignatureStatus = 'NotSigned' }) }
+        Put $d 'Backup_VSS_Deep' @{ VSSDeletionCommands = @([ordered]@{ TimeCreated = '2026-12-01T09:00:00Z'; CommandLine = 'backup removal'; SubjectUser = 'alice.kumar' }) }
         Put $d 'RiskFindings' @{ Findings = @(
             [ordered]@{ Category = 'Persistence'; Finding = '2 scheduled task(s) of alice.kumar'; Severity = 'MEDIUM'; Recommendation = 'Review tasks'; MITRE = 'T1053.005'; Class = 'Threat' },
             [ordered]@{ Category = 'Credential Access'; Finding = 'LSASS not protected'; Severity = 'MEDIUM'; Recommendation = 'Enable RunAsPPL'; MITRE = 'T1003.001'; Class = 'Posture' },
@@ -73,7 +74,31 @@ try {
     Assert 'report names the investigated computer' ($report.Name -match 'REPORT-IOC-PC' -and $html.Contains('CASE-77'))
     Assert 'evidence is loaded whatever the computer is called' ($html.Contains('onerror=alert(1)'))
     Assert 'evidence cannot add code to the report' (-not $html.Contains('<img src=x'))
+    Assert 'deleted backups are scored as critical' ($html -match 'delete backups or switch off recovery')
     Assert 'risk findings are saved' (@(Get-ChildItem $new -Filter 'Risk_Findings_REPORT-IOC-PC_*.json').Count -eq 1)
+
+    # Every field the report and timeline read must be written by the collector of that artifact.
+    # A wrong name gives no error, only missing evidence.
+    $made = @{}
+    foreach ($f in Get-ChildItem (Join-Path $Root 'Scripts') -Recurse -Filter *.ps1 | Where-Object { $_.Name -ne 'Timeline_Builder.ps1' -and $_.Name -ne 'Generate_IR_Report.ps1' }) {
+        $src = [IO.File]::ReadAllText($f.FullName)
+        foreach ($m in [regex]::Matches($src, 'ArtifactType\s*=\s*["''](\w+)["'']')) { $made[$m.Groups[1].Value] += $src }
+    }
+    $written = { param($type, $field) $made[$type] -match "\b$field\b\s*=|['""]$field['""]|,\s*$field\b" }
+    $skip = 'ToString', 'Substring', 'Length', 'Count', 'Value', 'PSObject', 'IsSuspicious'
+    $lost = @()
+    $tl = [IO.File]::ReadAllText((Join-Path $Root 'Scripts\Reporting\Timeline_Builder.ps1')) -replace "`r", ''
+    foreach ($m in [regex]::Matches($tl, '(?s)\n {12}"(\w+)" \{(.*?)\n {12}\}')) {
+        $type = $m.Groups[1].Value
+        if (-not $made[$type]) { $lost += "timeline: nothing writes $type"; continue }
+        foreach ($x in [regex]::Matches($m.Groups[2].Value, '\$(?:Data|[A-Z]\w?)\.(\w+)')) { $n = $x.Groups[1].Value; if ($n -notin $skip -and -not (& $written $type $n)) { $lost += "timeline: $type.$n" } }
+    }
+    $rp = [IO.File]::ReadAllText((Join-Path $Root 'Scripts\Reporting\Generate_IR_Report.ps1'))
+    foreach ($m in [regex]::Matches($rp, '\$(\w+)\s*=\s*\$Evidence\["(\w+)"\]')) {
+        $type = $m.Groups[2].Value; if (-not $made[$type]) { continue }
+        foreach ($x in [regex]::Matches($rp, '\$' + $m.Groups[1].Value + '\.(\w+)(?:\.(\w+))?')) { foreach ($g in 1, 2) { $n = $x.Groups[$g].Value; if ($n -and $n -notin $skip -and -not (& $written $type $n)) { $lost += "report: $type.$n" } } }
+    }
+    Assert 'report and timeline read only fields that collectors write' (-not $lost) (($lost | Sort-Object -Unique) -join '; ')
 
     # Integrity: a changed COPY must fail even while the untouched original still exists.
     $orig = "$tmp\orig"; $copy = "$tmp\copy"; New-Item -ItemType Directory $orig, $copy | Out-Null
@@ -82,6 +107,9 @@ try {
     Set-Content "$copy\a.txt" 'changed'
     $null = Run (Join-Path $Root 'Scripts\Reporting\Verify-Evidence.ps1') '-BasePath', $copy
     $v = Get-ChildItem $copy -Filter 'Evidence_Verification_*.json' | Select-Object -First 1
+    Set-Content "$copy\a.txt" 'evidence'
+    $good = Run (Join-Path $Root 'Analyze-Evidence.ps1') '-EvidencePath', $copy
+    Assert 'intact evidence is not reported as tampered' ($good -match 'RESULT: VERIFIED' -and $good -notmatch 'verification FAILED') $good
     Assert 'a changed copy fails verification' ([bool]$v -and [IO.File]::ReadAllText($v.FullName) -match 'MISMATCH')
 } finally {
     foreach ($v in $saved.Keys) { [Environment]::SetEnvironmentVariable($v, $saved[$v]) }
