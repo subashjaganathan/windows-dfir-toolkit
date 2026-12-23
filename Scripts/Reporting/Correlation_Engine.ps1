@@ -93,7 +93,10 @@ function Exe([string]$cmd) {
     if ($m.Success) { return $m.Groups[1].Value.ToLowerInvariant() }
     ($c -split '\s+')[0].ToLowerInvariant()
 }
-function UserWritable([string]$p) { $n = Norm $p; if (-not $n) { return $false }; foreach ($u in $UserWritable) { if ($n -match $u) { return $true } }; $false }
+# Defender runs from ProgramData, in a folder only Windows itself can write to. A file there that is not
+# signed is still reported.
+$Guarded = '^[a-z]:\\programdata\\microsoft\\windows defender\\platform\\[\d.\-]+\\[^\\]+$'
+function UserWritable([string]$p) { $n = Norm $p; if (-not $n -or $n -match $Guarded) { return $false }; foreach ($u in $UserWritable) { if ($n -match $u) { return $true } }; $false }
 function Unsigned($sig) { "$sig" -in 'NotSigned','HashMismatch','NotTrusted','UnknownError' }
 function IsPublic([string]$ip) {
     if (-not $ip -or $ip -in '0.0.0.0','::','127.0.0.1','::1','-') { return $false }

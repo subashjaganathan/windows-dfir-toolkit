@@ -96,13 +96,17 @@ try {
                 # HKLM CLSID and the server binary is NOT in a trusted system location.
                 # Benign per-user COM registration (Office, browsers, .NET) is extremely common,
                 # so only record genuine candidates to keep the report free of false positives.
-                if ($OverridesHKLM -and -not $InSystemLoc) {
+                # When both point to the same program, nothing was redirected: the app registered itself twice.
+                $Machine = @("$HKLMPath\InprocServer32", "$HKLMPath\LocalServer32" | ForEach-Object { Get-DfirComServer $_ $U } | Where-Object { $_ })
+                $SameServer = $ServerPath -and @($Machine | Where-Object { [Environment]::ExpandEnvironmentVariables("$_").IndexOf($ServerPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
+                if ($OverridesHKLM -and -not $InSystemLoc -and -not $SameServer) {
                     $COMHijacks.Add([PSCustomObject]@{
                         CLSID            = $CLSID
                         User             = $U.User
                         HKCUPath         = Get-DfirRealKey $_.PSPath
                         HKCUValue        = $HKCUVal
                         ServerPath       = $ServerPath
+                        MachineValue     = $Machine -join ' | '
                         OverridesHKLM    = $OverridesHKLM
                         InSystemLocation = $InSystemLoc
                         Suspicious       = $true

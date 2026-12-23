@@ -235,7 +235,7 @@ else { Write-Host '  [PASS] correlation engine' -ForegroundColor Green }
 
 # ---------------------------------------------------------------------------
 Section 'Program history and activity traces (planted evidence, damaged files)'
-foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1') {
+foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1', 'Test-ThreatScore.ps1') {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $t)
     if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] $t ($LASTEXITCODE assertion(s))" -ForegroundColor Red }
     else { Write-Host "  [PASS] $t" -ForegroundColor Green }
