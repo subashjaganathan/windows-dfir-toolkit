@@ -19,6 +19,9 @@
         .\Run_IR_Collection.ps1 -Phase Network
         .\Run_IR_Collection.ps1 -Phase Persistence
 
+        # Fast first look: volatile state, event logs, persistence, accounts
+        .\Run_IR_Collection.ps1 -Profile Triage
+
         # Skip modules
         .\Run_IR_Collection.ps1 -Skip Browser,SRUM,MFT
 
@@ -38,6 +41,8 @@ param(
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
                  "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics")]
     [string]$Phase = "All",
+    [ValidateSet("Full","Triage")]
+    [string]$Profile = "Full",
     [string[]]$Skip = @()
 )
 
@@ -144,6 +149,7 @@ Write-MasterLog "Case Number  : $CaseNumber"
 Write-MasterLog "Investigator : $Investigator"
 Write-MasterLog "Hostname     : $env:COMPUTERNAME"
 Write-MasterLog "Phase        : $Phase"
+Write-MasterLog "Profile      : $(if ($Phase -eq 'All') { $Profile } else { 'n/a (single phase)' })"
 Write-MasterLog "Days Lookback: $DaysBack"
 Write-MasterLog "Toolkit Root : $ToolkitRoot"
 Write-MasterLog "Output Path  : $OutputBase"
@@ -281,6 +287,18 @@ if ($Phase -ne "All") {
     if ($Phase -eq "Execution") { $PhasePlan["Execution_Artifacts"] = $ExecutionPlan["Execution_Artifacts"] }
     if ($Phase -eq "EventLogs") { $PhasePlan = [ordered]@{ "EventLogs_Raw" = $ExecutionPlan["EventLogs_Raw"]; "EventLogs" = $ExecutionPlan["EventLogs"] } }
     $ExecutionPlan = $PhasePlan
+}
+
+# Triage: what an analyst needs first and what disappears first. Leaves out the slow or bulky
+# phases (RAM image, pagefile, loaded DLLs, $MFT, hives, browsers, packet capture). Same order as a full run.
+$TriagePhases = @("EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
+                  "System","EventLogs","Persistence","DefenseEvasion","Privilege","AV_EDR","Defender_History",
+                  "Logon_Deep","LateralMovement","Anti_Forensics")
+if ($Profile -eq "Triage" -and $Phase -eq "All") {
+    foreach ($Name in @($ExecutionPlan.Keys)) {
+        if ($TriagePhases -notcontains $Name) { $ExecutionPlan.Remove($Name) }
+    }
+    $ExecutionPlan["Memory"] = @("Memory\Named_Pipes")
 }
 
 $Results      = [System.Collections.Generic.List[PSCustomObject]]::new()

@@ -450,6 +450,17 @@ $env:DFIR_DAYS = "30"
 .\Run_IR_Collection.ps1
 ```
 
+### Triage Profile
+
+```powershell
+.\Run_IR_Collection.ps1 -Profile Triage
+```
+
+A fast first look: running processes, network state, event logs, persistence, accounts,
+lateral movement and defence status, plus the reports. It leaves out the RAM image,
+pagefile, loaded DLLs, `$MFT`, registry hives, browsers and packet capture, so follow up with a full
+run if the host turns out to matter. `-Phase` takes priority over `-Profile`.
+
 ### Single Phase
 
 ```powershell
