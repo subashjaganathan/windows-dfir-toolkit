@@ -15,7 +15,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
 $BasePath  = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" }
@@ -31,25 +31,13 @@ $HTMLFile = "$BasePath\IOC_ThreatIntel_${Hostname}_${Timestamp}.html"
 function Write-Log { param([string]$M,[string]$L="INFO") Add-Content $LogFile "$(Get-Date -Format o) [$L] :: $M" }
 Write-Log "IOC threat intel enrichment started | Case: $CaseNum"
 
-# Get API key
+# VirusTotal is asked only when a key was set beforehand. Never prompt here: this runs in the middle
+# of a collection, and a question nobody answers would stop it for hours.
 $APIKey = $env:VT_API_KEY
-$SkipVT = $false
-if (-not $APIKey) {
-    Write-Host ""
-    Write-Host "[*] VirusTotal API key required." -ForegroundColor Yellow
-    Write-Host "[*] Get a free key at: https://www.virustotal.com/gui/join-us" -ForegroundColor Cyan
-    Write-Host "[*] Or set: `$env:VT_API_KEY = 'your-key-here'" -ForegroundColor Cyan
-    Write-Host ""
-    # Only prompt when running interactively; under the orchestrator (non-interactive) a
-    # Read-Host throws and aborts reporting, so skip VT enrichment gracefully instead.
-    if ([Environment]::UserInteractive -and -not ([Console]::IsInputRedirected)) {
-        try { $APIKey = Read-Host "Enter VirusTotal API key (or press Enter to skip)" } catch { $APIKey = $null }
-    }
-    if (-not $APIKey) {
-        Write-Warning "[!] No API key provided. Skipping VirusTotal enrichment."
-        Write-Log "No API key - skipping VT enrichment" "WARN"
-        $SkipVT = $true
-    }
+$SkipVT = -not $APIKey
+if ($SkipVT) {
+    Write-Host "[*] No VT_API_KEY set: indicators are listed without asking VirusTotal." -ForegroundColor Yellow
+    Write-Log "No API key - skipping VT enrichment" "WARN"
 }
 
 #  IOC COLLECTION from ALL evidence files 
@@ -214,9 +202,6 @@ foreach ($F in $EvidenceFiles) {
             }
 
             "Network_Advanced" {
-                foreach ($W in $Data.WiFiProfiles) {
-                    if ($W.SSID) { $IOCDomains.Add("wifi:$($W.SSID)") | Out-Null }
-                }
                 foreach ($R in $Data.RDPHistory) {
                     if ($R.ServerName -and ((Is-ValidDomain $R.ServerName) -or (Is-PublicIP $R.ServerName))) {
                         if (Is-PublicIP $R.ServerName) { $IOCIPs.Add($R.ServerName) | Out-Null }
@@ -260,6 +245,21 @@ foreach ($F in $EvidenceFiles) {
                         Detail="RC4 TGS from $($K.ClientAddress) by $($K.RequestedBy)"
                         Source="Kerberoasting"; Severity="HIGH"
                     })
+                }
+            }
+
+            # What the correlation engine tied to an attack comes first.
+            "CorrelationFindings" {
+                foreach ($Fi in $Data.Findings) {
+                    $Text = @($Fi.Title, $Fi.Summary) + @($Fi.Evidence | ForEach-Object { $_.Detail }) -join "`n"
+                    foreach ($I in @(Get-DfirTextIndicators $Text)) {
+                        switch ($I.Type) {
+                            "IP"     { if (Is-PublicIP $I.Value) { $IOCIPs.Add($I.Value) | Out-Null } }
+                            "Domain" { if (Is-ValidDomain $I.Value) { $IOCDomains.Add($I.Value) | Out-Null } }
+                            "SHA256" { $IOCSHA256.Add($I.Value) | Out-Null }
+                        }
+                        $SuspiciousItems.Add([PSCustomObject]@{ Type=$(if ($I.Type -eq "IP") { "SuspiciousConnection" } else { "AttackChain" }); IOC=$I.Value; Detail=$Fi.Title; Source="Correlation $($Fi.RuleId)"; Severity=$Fi.Severity })
+                    }
                 }
             }
 
@@ -366,7 +366,7 @@ if (-not $SkipVT -and $APIKey) {
     $AllHashes       = @($IOCSHA256 | Where-Object { $_ -and $_.Length -eq 64 } | Sort-Object)
     $PriorityIPs     = @($SuspiciousItems | Where-Object { $_.Type -in @("SuspiciousConnection","BruteForce","SuspiciousLogon") } | ForEach-Object { $_.IOC } | Where-Object { Is-PublicIP $_ })
     $AllIPs          = @($IOCIPs)
-    $AllDomains      = @($IOCDomains | Where-Object { $_ -notmatch "^wifi:" })
+    $AllDomains      = @($IOCDomains)
 
     # Merge priority first, then rest, deduplicated (Select-Object -Unique keeps first-seen
     # order, so priority items survive the cap). Capture full de-duped counts BEFORE capping
@@ -525,7 +525,7 @@ a{color:#2563eb;text-decoration:none}
 <table><thead><tr><th>Type</th><th>IOC</th><th>Verdict</th><th>Detections</th><th>Country</th><th>Tags</th><th>Link</th></tr></thead>
 <tbody>$VTRows</tbody></table></div>
 <div class="section">
-<div class="section-header">Raw IOC List</div>
+<div class="section-header">All values seen (not assessed: most belong to normal programs)</div>
 <table><thead><tr><th>Type</th><th>Value</th></tr></thead><tbody>
 $(foreach($IP in $IOCIPs){"<tr><td>IP</td><td style='font-family:monospace;font-size:11px'>$(HtmlEnc $IP)</td></tr>"})
 $(foreach($D2 in $IOCDomains){"<tr><td>Domain</td><td style='font-family:monospace;font-size:11px'>$(HtmlEnc $D2)</td></tr>"})

@@ -40,7 +40,7 @@ jobs:
           $rel = Join-Path $PWD 'release'
           New-Item -ItemType Directory -Force $rel | Out-Null
           Copy-Item dist\HawkWindowsCollector.exe $rel
-          $items = 'Run_IR_Collection.ps1','Analyze-Evidence.ps1','hawk.ps1','Scripts','Tools','IOCs','README.md','LICENSE','DFIR_TOOLKIT_REFERENCE.txt' | Where-Object { Test-Path $_ }
+          $items = 'Run_IR_Collection.ps1','Analyze-Evidence.ps1','hawk.ps1','Scripts','Tools','IOCs','USB_Kit','README.md','LICENSE','DFIR_TOOLKIT_REFERENCE.txt' | Where-Object { Test-Path $_ }
           Compress-Archive -Path $items -DestinationPath (Join-Path $rel "windows-dfir-toolkit-${{ github.ref_name }}.zip")
           # List the files FIRST: piping Get-ChildItem straight into Out-File creates
           # SHA256SUMS.txt inside the folder being enumerated, and the step then tries

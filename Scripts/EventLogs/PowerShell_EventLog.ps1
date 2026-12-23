@@ -34,7 +34,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin) { Write-Warning "[!] Administrator privileges recommended." }
 
@@ -56,6 +56,10 @@ $StartTime = (Get-Date).AddDays(-$DaysBack)
 Write-Host "[*] Collecting PowerShell Script Block events (4104)..." -ForegroundColor Cyan
 
 $ScriptBlocks = [System.Collections.Generic.List[PSCustomObject]]::new()
+# Whole options and calls, not fragments: "-enc" alone also matches -Encoding, "hidden" matches -IncludeHidden.
+$SuspiciousPS = '\biex\b|Invoke-Expression|FromBase64String|-e(nc|ncodedcommand)?\s+[''"]?[A-Za-z0-9+/=]{16,}|-enc(odedcommand)?\s|(-ep|-ex\w*|ExecutionPolicy)\s+bypass|' +
+    'Download(String|File|Data)\b|Net\.WebClient|-w\w*\s+hidden|-nop\b|-noprofile\b|Reflection\.Assembly\]?::Load|shellcode|VirtualAlloc|AmsiUtils|' +
+    'mimikatz|sekurlsa|lsadump|\bempire\b|cobalt\s?strike'
 $MaxSB = 2000   # hard cap on events processed
 $KeptSB = 0
 try {
@@ -70,7 +74,10 @@ try {
         $Evt = $_
         $Msg = if ($Evt.Message) { $Evt.Message } else { "" }
         $MsgLen = $Msg.Length
-        $IsSusp = ($Msg -match "IEX|Invoke-Expression|FromBase64|EncodedCommand|-enc|-e |bypass|DownloadString|WebClient|hidden|noprofile|Reflection\.Assembly|shellcode|mimikatz|sekurlsa|lsadump|empire|cobalt")
+        $IsSusp = $Msg -match $SuspiciousPS
+        # Reading the log runs scripts too: blocks that are word for word this toolkit are marked, not reported.
+        $IsOwn = $IsSusp -and (Test-DfirOwnScript $(try { [string]$Evt.Properties[2].Value } catch { '' }))
+        if ($IsOwn) { $IsSusp = $false }
         # Keep short snippet for suspicious; almost nothing for benign (full text is in raw EVTX export anyway)
         $StoredText = if ($IsSusp) {
             if ($MsgLen -gt 1000) { $Msg.Substring(0,1000) + "...[TRUNCATED]" } else { $Msg }
@@ -85,6 +92,7 @@ try {
             ScriptText      = $StoredText
             FullLength      = $MsgLen
             IsSuspicious    = $IsSusp
+            IsToolkit       = $IsOwn
             RecordID        = $Evt.RecordId
         })
         $script:KeptSB++
@@ -111,7 +119,7 @@ try {
             TimeCreated = $Evt.TimeCreated.ToString("o")
             EventID     = 4103
             Computer    = $Evt.MachineName
-            Message     = ($Evt.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(500,$Evt.Message.Length))
+            Message     = ("$($Evt.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{500}).+$', '$1')
             RecordID    = $Evt.RecordId
         })
     }
@@ -133,7 +141,7 @@ try {
             TimeCreated = $Evt.TimeCreated.ToString("o")
             EventID     = $Evt.Id
             Level       = $Evt.LevelDisplayName
-            Message     = ($Evt.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(500,$Evt.Message.Length))
+            Message     = ("$($Evt.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{500}).+$', '$1')
             RecordID    = $Evt.RecordId
         })
     }
@@ -168,7 +176,7 @@ Get-ChildItem "C:\Users" -Directory -ErrorAction SilentlyContinue | ForEach-Obje
 }
 Write-Log "PS history files found: $($HistoryFiles.Count)"
 
-$SuspiciousCount = ($ScriptBlocks | Where-Object { $_.IsSuspicious }).Count
+$SuspiciousCount = @($ScriptBlocks | Where-Object { $_.IsSuspicious }).Count
 
 $Evidence = [PSCustomObject]@{
     ChainOfCustody = [PSCustomObject]@{
@@ -178,6 +186,7 @@ $Evidence = [PSCustomObject]@{
     ArtifactType        = "PowerShellEventLog"
     LoggingConfig       = $PSConfig
     SuspiciousCount     = $SuspiciousCount
+    ToolkitBlockCount   = @($ScriptBlocks | Where-Object { $_.IsToolkit }).Count
     ScriptBlockEvents   = $ScriptBlocks
     ModuleLogEvents     = $ModuleEvents
     LegacyEvents        = $LegacyEvents

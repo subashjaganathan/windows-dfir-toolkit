@@ -21,7 +21,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 
 $Timestamp    = Get-Date -Format "yyyyMMdd_HHmmss"
 $Hostname     = $env:COMPUTERNAME
@@ -506,20 +506,19 @@ try {
 Write-Info "Checking registry for AI tool artifacts..."
 
 $AIRegPaths = @(
-    "HKCU:\Software\Ollama",
-    "HKLM:\SOFTWARE\Ollama",
-    "HKCU:\Software\LM Studio",
-    "HKLM:\SOFTWARE\LM Studio",
-    "HKCU:\Software\GPT4All",
-    "HKCU:\Software\OpenAI",
-    "HKCU:\Software\Anthropic"
+    "HKLM:\SOFTWARE\Ollama"
+    "HKLM:\SOFTWARE\LM Studio"
+    foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+        foreach ($Tool in "Ollama", "LM Studio", "GPT4All", "OpenAI", "Anthropic") { "$($U.Root)\Software\$Tool" }
+    }
 )
 
 foreach ($RegPath in $AIRegPaths) {
     if (Test-Path $RegPath -ErrorAction SilentlyContinue) {
-        Add-Finding "AI_Tool_Registry" "LOW" "AI tool registry key found: $RegPath" "Evidence of AI tool installation" "T1112"
+        Add-Finding "AI_Tool_Registry" "LOW" "AI tool registry key found: $(Get-DfirRealKey $RegPath)" "Evidence of AI tool installation" "T1112"
     }
 }
+Dismount-DfirUserHives | Out-Null
 
 #  10. SUMMARIZE 
 $CriticalCount = @($Findings | Where-Object { $_.Severity -eq "CRITICAL" }).Count

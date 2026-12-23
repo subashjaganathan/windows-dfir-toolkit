@@ -49,7 +49,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin) { Write-Warning "[!] Administrator privileges required to access App usage database." }
 
@@ -164,16 +164,14 @@ if (-not $IsServer) {
 # -- CMD / Run Dialog History (all OS) -----------------------------------------
 Write-Host "[*] Collecting CMD and Run dialog history..." -ForegroundColor Cyan
 $CMDHistory = [System.Collections.Generic.List[PSCustomObject]]::new()
-$RunMRU = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU" -ErrorAction SilentlyContinue
-if ($RunMRU) {
-    $RunMRU.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS|MRUList" } | ForEach-Object {
-        $CMDHistory.Add([PSCustomObject]@{ Source="RunDialog"; Key=$_.Name; Command=$_.Value })
-    }
-}
-$TypedPaths = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths" -ErrorAction SilentlyContinue
-if ($TypedPaths) {
-    $TypedPaths.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS" } | ForEach-Object {
-        $CMDHistory.Add([PSCustomObject]@{ Source="ExplorerBar"; Key=$_.Name; Command=$_.Value })
+foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+    $Ex = "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Explorer"
+    foreach ($K in @{ N="RunMRU"; S="RunDialog" }, @{ N="TypedPaths"; S="ExplorerBar" }) {
+        $Props = Get-ItemProperty "$Ex\$($K.N)" -ErrorAction SilentlyContinue
+        if (-not $Props) { continue }
+        $Props.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS|MRUList" } | ForEach-Object {
+            $CMDHistory.Add([PSCustomObject]@{ User=$U.User; Source=$K.S; Key=$_.Name; Command=$_.Value })
+        }
     }
 }
 Write-Log "CMD/Run history: $($CMDHistory.Count)"
@@ -201,7 +199,7 @@ if ($IsServer) {
                 TimeCreated = $E.TimeCreated.ToString("o")
                 EventID     = $E.Id
                 EventType   = switch ($E.Id) { 200{"Task Started"} 201{"Task Completed"} 106{"Task Registered"} 140{"Task Updated"} 141{"Task Deleted"} }
-                Message     = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+                Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             })
         }
         Write-Log "Task execution events: $($TaskExecEvents.Count)"
@@ -220,7 +218,7 @@ if ($IsServer) {
             $WinRMEvents.Add([PSCustomObject]@{
                 TimeCreated = $E.TimeCreated.ToString("o")
                 EventID     = $E.Id
-                Message     = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+                Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             })
         }
         Write-Log "WinRM events: $($WinRMEvents.Count)"
@@ -240,7 +238,7 @@ if ($IsServer) {
                 TimeCreated = $E.TimeCreated.ToString("o")
                 EventID     = $E.Id
                 EventType   = switch ($E.Id) { 7045{"Service Installed"} 7036{"Service State Changed"} 7040{"Service Start Type Changed"} }
-                Message     = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+                Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             })
         }
         Write-Log "Service execution events: $($ServiceExecEvents.Count)"
@@ -274,7 +272,7 @@ if ($IsServer) {
             $BITSJobs.Add([PSCustomObject]@{
                 TimeCreated = $E.TimeCreated.ToString("o")
                 EventID     = $E.Id
-                Message     = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+                Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             })
         }
         Write-Log "BITS events: $($BITSJobs.Count)"
@@ -313,4 +311,5 @@ if ($IsServer) {
     Write-Host "[+] Server extras | Tasks: $($ServerArtifacts.ScheduledTaskExecution.Count) | WinRM: $($ServerArtifacts.WinRMRemoteSessions.Count) | Services: $($ServerArtifacts.ServiceExecution.Count)" -ForegroundColor Cyan
 }
 Write-Host "[+] JSON: $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

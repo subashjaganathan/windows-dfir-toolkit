@@ -234,6 +234,32 @@ if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] correlation engine ($L
 else { Write-Host '  [PASS] correlation engine' -ForegroundColor Green }
 
 # ---------------------------------------------------------------------------
+Section 'Program history and activity traces (planted evidence, damaged files)'
+foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1', 'Test-ThreatScore.ps1') {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $t)
+    if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] $t ($LASTEXITCODE assertion(s))" -ForegroundColor Red }
+    else { Write-Host "  [PASS] $t" -ForegroundColor Green }
+}
+
+Section 'Event texts are cut safely'
+# A text whose line breaks were joined is shorter than the original. Cutting it at the original
+# length threw, and the whole list of events was lost.
+$bad = @(Get-ChildItem (Join-Path (Split-Path $PSScriptRoot -Parent) 'Scripts') -Recurse -Filter *.ps1 | Select-String -Pattern '-(split|replace).*\)\.Substring\(0,\s*\[Math\]::Min\(\d+,\s*\$\w+\.Message\.Length')
+$cut = "a`r`nb`r`nc" -replace '\r?\n', ' ' -replace '(?s)^(.{4}).+$', '$1'
+if ($bad.Count -or $cut -ne 'a b ') { $fails++; $bad | ForEach-Object { Write-Host "  [FAIL] $_" -ForegroundColor Red } } else { Write-Host '  [PASS] no unsafe cut left' -ForegroundColor Green }
+
+Section 'A collection never stops to ask'
+$ask = @(@(Get-ChildItem (Join-Path (Split-Path $PSScriptRoot -Parent) 'Scripts') -Recurse -Include *.ps1, *.psm1) + (Get-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'Run_IR_Collection.ps1')) |
+    Select-String -Pattern 'Read-Host|PromptForChoice|\[Console\]::Read|Get-Credential|^\s*pause\s*$')
+if ($ask.Count) { $fails++; $ask | ForEach-Object { Write-Host "  [FAIL] $_" -ForegroundColor Red } } else { Write-Host '  [PASS] no prompt in any collector' -ForegroundColor Green }
+
+Section 'USB kit (made, attacked, checked)'
+$linuxKit = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'linux-dfir-toolkit'
+if (Test-Path -LiteralPath (Join-Path $linuxKit 'collect.sh')) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-UsbKit.ps1') -LinuxToolkit $linuxKit
+    if ($LASTEXITCODE -ne 0) { $fails++; Write-Host '  [FAIL] USB kit' -ForegroundColor Red } else { Write-Host '  [PASS] USB kit' -ForegroundColor Green }
+} else { Write-Host '  [SKIP] USB kit: needs linux-dfir-toolkit in the folder beside this one' -ForegroundColor Yellow }
+
 Section '7/7 Hawk analyst (summary, questions, compare, masking, MCP, report safety)'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-Hawk.ps1')
 if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] hawk analyst ($LASTEXITCODE assertion(s))" -ForegroundColor Red }

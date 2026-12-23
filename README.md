@@ -4,7 +4,7 @@
 
 **Professional Windows Incident Response Evidence Collection Platform**
 
-A comprehensive, forensically sound PowerShell toolkit for collecting digital evidence from Windows endpoints during incident response investigations. One command collects all forensic evidence and produces a professional HTML report with chain of custody documentation.
+A comprehensive PowerShell toolkit for collecting digital evidence from Windows endpoints during incident response investigations. One command collects all forensic evidence and produces a professional HTML report with chain of custody documentation.
 
 Lightweight, dependency-free, and built for the field: drop it on a target, run one command, walk away with a hashed evidence package. That is all this repository does and it does it well.
 
@@ -36,6 +36,7 @@ Lightweight, dependency-free, and built for the field: drop it on a target, run 
 - [Quick Start](#quick-start)
 - [Run Commands](#run-commands)
 - [Explain, Ask, Compare](#explain-ask-compare)
+- [USB Kit](#usb-kit)
 - [Complete Script Reference](#complete-script-reference)
 - [Volatile Data Coverage](#volatile-data-coverage)
 - [Non-Volatile Data Coverage](#non-volatile-data-coverage)
@@ -61,7 +62,7 @@ Lightweight, dependency-free, and built for the field: drop it on a target, run 
 
 ## Overview
 
-The Windows DFIR Toolkit is a PowerShell-based forensic evidence collection suite designed for incident response investigations on Windows endpoints. It collects volatile and non-volatile digital evidence in a single execution, following RFC 3227 order of volatility, and produces forensically sound output with SHA256 integrity verification and chain-of-custody supporting metadata.
+The Windows DFIR Toolkit is a PowerShell-based forensic evidence collection suite designed for incident response investigations on Windows endpoints. It collects volatile and non-volatile digital evidence in a single execution, following RFC 3227 order of volatility, and produces output with SHA256 integrity verification and chain-of-custody supporting metadata.
 
 > **On admissibility:** admissibility is decided by a court, not by a tool. This toolkit is
 > *designed to support* a forensically sound process — per-file hashing, an independently
@@ -71,7 +72,7 @@ The Windows DFIR Toolkit is a PowerShell-based forensic evidence collection suit
 > substitute for it.
 
 ```
-One command. 64 scripts. Complete forensic evidence collection including AI attack detection.
+One command. 66 scripts. Complete forensic evidence collection including AI attack detection.
 ```
 
 **What it produces:**
@@ -133,7 +134,7 @@ Without toolkit: Still collecting evidence manually through Wednesday.
 | **Velociraptor** | Requires server, agent deployment, training | Single PowerShell file, nothing to install |
 | **KAPE** | Separate download, GUI, steep learning curve | Built on PowerShell already on every Windows machine |
 | **Manual investigation** | 2-3 days, expert knowledge required | 18 minutes, junior analyst can run it |
-| **Scattered open source scripts** | No chain of custody, no reporting, no IOC enrichment | 64 scripts + report + timeline + IOC in one command |
+| **Scattered open source scripts** | No chain of custody, no reporting, no IOC enrichment | 66 scripts + report + timeline + IOC in one command |
 
 ### The Three Things No Other Free Tool Does Together
 
@@ -168,7 +169,7 @@ does not replace it. Commercial tools charge thousands for equivalent tooling.
 
 **3. End to End in One Command**
 ```
-Collection   64 scripts in RFC 3227 order of volatility
+Collection   66 scripts in RFC 3227 order of volatility
 Analysis     IOC extraction and VirusTotal enrichment
 Reporting    Professional HTML report with risk score and MITRE mapping
 Timeline     Unified MACB forensic timeline across all artifact types
@@ -208,7 +209,7 @@ Free Alternatives (limitations):
 Windows DFIR Toolkit:
   Free. MIT License.
   Zero dependencies.
-  Court-ready evidence.
+  Verifiable evidence (hash and manifest).
   Professional HTML report.
   End to end in one command.
 ```
@@ -316,7 +317,7 @@ capture is kept as a raw `.etl` (pktmon converts it when available; etl2pcapng w
 
 **Step 1  -  Download**
 
-Download `windows-dfir-toolkit-v1.2.zip` from the releases page.
+Download `windows-dfir-toolkit-v1.3.zip` from the releases page.
 
 **Step 2  -  Extract**
 
@@ -358,7 +359,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 Get-FileHash .\HawkWindowsCollector.exe -Algorithm SHA256
 
 # Or verify the source zip
-Get-FileHash .\windows-dfir-toolkit-v1.2.zip -Algorithm SHA256
+Get-FileHash .\windows-dfir-toolkit-v1.3.zip -Algorithm SHA256
 ```
 
 The authoritative SHA256 for each artifact is published in
@@ -524,7 +525,7 @@ $env:VT_API_KEY = "your-virustotal-api-key"
 | DFIR_CASE | Case number for chain of custody | CASE-YYYYMMDD-HHMMSS |
 | DFIR_INV | Investigator name | Current Windows username |
 | DFIR_DAYS | Event log lookback days | 30 |
-| VT_API_KEY | VirusTotal API key | None (prompts if missing) |
+| VT_API_KEY | VirusTotal API key | None (lookup is skipped) |
 | DFIR_WINPMEM_SHA256 | Known-good WinPmem hash to pin/verify before RAM capture | None (unverified, warns) |
 | DFIR_COPY_PAGEFILE | Set to `1` to raw-capture pagefile/hiberfil/swapfile via VSS (large) | 0 (metadata only) |
 | DFIR_ADD_AV_EXCLUSION | Set to `1` to auto-add a Defender exclusion (modifies state) | 0 (guidance only) |
@@ -557,6 +558,47 @@ captured before it can push out older entries.
 
 ---
 
+## USB Kit
+
+One stick with this toolkit, the [Linux toolkit](https://github.com/subashjaganathan/linux-dfir-toolkit) and the
+memory tools. Nothing is installed on the machine under investigation.
+
+**Make it, on your own clean PC.** Use two drives: one for the tools, ideally with a physical write-protect switch,
+and one for the evidence. Format both first as exFAT or NTFS. The script never formats or deletes.
+
+```powershell
+.\USB_Kit\Make-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\ -LinuxToolkit D:\linux-dfir-toolkit -GetMemoryTools
+```
+
+Write the Kit ID it shows on a label. `-GetMemoryTools` downloads WinPmem and AVML from their makers on your PC and
+accepts only the versions with the known SHA-256.
+
+**Use it.** Windows: double-click `START-WINDOWS.cmd`. Linux: `sudo bash /path/to/stick/start-linux.sh`.
+The kit checks every one of its files, finds the evidence drive, asks for case, name and depth, collects, and checks
+itself again. It refuses to run when a file was changed, added or removed, and it refuses to save to a disk of the machine.
+
+**After every job, on your own PC:**
+
+```powershell
+.\USB_Kit\Check-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\
+```
+
+It compares the stick with the record made on your PC, so it also notices when malware changed a file and the list on
+the stick together. It lists programs, shortcuts and hidden files on the evidence drive without opening them.
+
+| What can happen | What protects you |
+|---|---|
+| Malware changes or adds files on the tools stick | A write-protect switch prevents it. Without one it is detected, not prevented |
+| Malware changes files and the list too | The record on your own PC and the Kit ID on the label |
+| Malware copies itself to the evidence drive | Listed by `Check-UsbKit.ps1`. Open evidence in a virtual machine |
+| The stick starts something by itself on your PC | Nothing in the kit does. Current Windows does not run `autorun.inf` from sticks |
+| Malware in the kernel lies to every program | Not solved by any tool that runs on that machine. Take memory and a disk image |
+| Changed firmware in the stick itself | Not detectable here. Do not reuse a stick after a serious case |
+
+Use a new or freshly formatted kit for each client. FAT32 cannot hold a memory copy over 4 GB.
+
+---
+
 ## Explain, Ask, Compare
 
 Every collection ends with `SUMMARY_<case>.txt`: what was found, how sure the tool is and what to
@@ -568,6 +610,10 @@ computer**, not on the machine you are investigating.
 .\hawk.ps1 ask "What starts after a restart?" D:\Cases\pc1
 .\hawk.ps1 compare D:\Cases\monday D:\Cases\friday       # new, gone and changed
 .\hawk.ps1 platform D:\Cases -o all.html                 # one page for every machine
+.\hawk.ps1 note D:\Cases\pc1 --by Asha --finding C5 --decision expected --comment "Test by IT, CHG-7"
+.\hawk.ps1 note D:\Cases\pc1 --by Ravi --review          # a second person confirms
+.\hawk.ps1 platform D:\Cases -o report.docx              # the same as an editable Word report
+.\hawk.ps1 memory D:\Cases\pc1.raw -o D:\Cases\memory     # needs Volatility 3
 .\hawk.ps1 ui D:\Cases                                   # easy web page, this computer only
 .\hawk.ps1 mcp --root D:\Cases                           # read-only MCP server for AI assistants
 ```
@@ -686,22 +732,25 @@ Uses `netsh trace start capture=yes` with no explicit ETW providers. Specifying 
 | RAM_Dump | Full physical memory capture via WinPmem (optional hash-pin via DFIR_WINPMEM_SHA256) | Extract decrypted malware, credentials, encryption keys | Fileless malware, injected shellcode, ransomware keys |
 | Pagefile_Hiberfil | pagefile/hiberfil/swapfile config + metadata; optional VSS raw capture (DFIR_COPY_PAGEFILE=1) | RAM-capture fallback; recover paged-out secrets and a full hibernation memory image | Fileless malware, credentials paged to disk, anti-memory-forensics |
 
-### Execution (4 scripts)
+### Execution (5 scripts)
 
 | Script | Data Collected | Investigation Use | Attacks Detected |
 |--------|---------------|-------------------|-----------------|
 | Running_Processes | All processes with parent PID, command line, hash, signature | Identify malicious processes, masquerading | Process injection, hollow processes, C2 agents |
 | Collect_Prefetch | All prefetch files with timestamps and hash | Prove execution of deleted files | Anti-forensics, deleted tool execution |
 | SRUM_PowerShell_History | SRUM database, PS command history, Windows Timeline | Long-term execution and network activity reconstruction | Slow and low attacks, historical C2 activity |
+| Program_History | Reads what other scripts copied: Amcache, ShimCache, SRUM network use, jump lists, the file table and the change journal | Prove that a program was there and what it sent, also after it was deleted | Deleted tools, large uploads, mass encryption |
 | PS_Transcript_Collection | Full PowerShell session transcripts if transcription enabled | Complete record of every PS command during attack | All PS-based attacks with full output |
 
-### File System (5 scripts)
+### File System (6 scripts)
 
 | Script | Data Collected | Investigation Use | Attacks Detected |
 |--------|---------------|-------------------|-----------------|
 | FileSystem_Artifacts | LNK files, malware drops, ADS, Zone.Identifier | Reconstruct user activity, detect hidden payloads | Phishing file execution, hidden payload delivery |
 | MFT_USN_Collection | MFT, USN Journal, LogFile from all NTFS volumes | Prove file existence after deletion | Anti-forensics, file deletion cover-up, ransomware |
 | Forensic_Paths | Typed addresses, drives and shares used, RDP targets, camera / microphone use, trusted Office documents, PCA launch list, jump lists, Notepad tabs, Recall and Search databases (located, not opened), PowerShell profiles, SSH keys, hosts file, port forwards, crash dumps, remote-control tools and tunnels | See what a user did, find autostarts and remote access that other lists miss | Remote-tool abuse, macro documents, hidden logon scripts, traffic forwarding |
+
+| Activity_Traces | Recycle Bin, networks joined, routes, clipboard, MuiCache, compatibility list, switched-off autostarts, `.rdp` files, addresses fetched by Windows, Defender text log, time zone | What a user did and deleted, and how to read every other time | Deleted tools, certutil downloads, pasted commands, hostile RDP files |
 
 **How `$MFT`, `$LogFile` and `$UsnJrnl:$J` are acquired:** these NTFS metafiles cannot be
 opened through normal file APIs (Copy-Item, robocopy /B and esentutl all fail on them). The
@@ -829,7 +878,7 @@ removed at the end of the run; the IDs are recorded in the manifest (`ShadowCopi
 
 ## Volatile Data Coverage
 
-Volatile data exists only in live system memory and is lost on reboot. The toolkit collects all volatile artifacts first, following RFC 3227 order of volatility.
+Volatile data exists only in live system memory and is lost on reboot. The toolkit collects it first, following RFC 3227 order of volatility. "Read" means the values are taken apart and checked by rules. "Copied" means the raw file is saved for another tool.
 
 | # | Volatile Artifact | Script | Coverage |
 |---|------------------|--------|---------|
@@ -842,14 +891,14 @@ Volatile data exists only in live system memory and is lost on reboot. The toolk
 | 7 | Named pipes | Named_Pipes | Full |
 | 8 | Loaded DLLs per process | Loaded_DLLs | Full |
 | 9 | Kerberos ticket cache | Credential_Artifacts | Full |
-| 10 | Live RAM contents | RAM_Dump | Full |
+| 10 | Live RAM contents | RAM_Dump | Copied (needs WinPmem). `hawk.ps1 memory` examines it with Volatility 3 |
 | 11 | Live network traffic | Network_Packet_Capture | Full |
 | 12 | Clipboard history files | Network_Advanced | Full |
 | 13 | Active logon sessions | Logon_Sessions_Deep | Full |
 | 14 | Live scheduled task states | Scheduled_Tasks | Full |
 | 15 | Active service states | Windows_Services | Full |
-
-**Volatile coverage: 100%**
+| 16 | Routing table | Activity_Traces | Full |
+| 17 | Current clipboard | Activity_Traces | Kind of content; text only when it is a command, path or link |
 
 ---
 
@@ -866,7 +915,9 @@ Non-volatile data persists across reboots and is stored on disk or in the regist
 | 3 | Service configurations | Windows_Services |
 | 4 | WMI event subscriptions | WMI_Persistence |
 | 5 | IFEO / AppCert / SSP / AppInit DLLs | Registry_Deep_Persistence |
-| 6 | BAM / UserAssist / ShimCache | Registry_Execution_Artifacts |
+| 6 | BAM / UserAssist | Registry_Execution_Artifacts |
+| 6a | ShimCache and Amcache, every program with path and SHA-1 | Program_History |
+| 6b | MuiCache, compatibility list, networks joined, switched-off autostarts, time zone | Activity_Traces |
 | 7 | GPO cache scripts | GPO_Cache_Scripts |
 | 8 | LSA secrets metadata | LSA_Secrets_Metadata |
 | 9 | Shellbags | Registry_Deep_Persistence |
@@ -877,13 +928,13 @@ Non-volatile data persists across reboots and is stored on disk or in the regist
 
 | # | Artifact | Script |
 |---|----------|--------|
-| 12 | MFT (Master File Table) | MFT_USN_Collection |
-| 13 | USN Change Journal | MFT_USN_Collection |
+| 12 | MFT (Master File Table) | MFT_USN_Collection copies, Program_History reads |
+| 13 | USN Change Journal | MFT_USN_Collection copies, Program_History reads |
 | 14 | Prefetch files | Collect_Prefetch |
 | 15 | LNK recently opened files | FileSystem_Artifacts |
 | 16 | Alternate Data Streams | FileSystem_Artifacts |
 | 17 | Zone.Identifier (Mark of the Web) | FileSystem_Artifacts |
-| 18 | Recycle Bin metadata | Registry_Deep_Persistence |
+| 18 | Recycle Bin: old path, size, user, time of deletion | Activity_Traces |
 | 19 | Volume Shadow Copies | Backup_VSS_Deep |
 | 20 | NTDS.dit location | NTDS_Location |
 | 21 | Web shell files | IIS_WebShell_Detection |
@@ -905,9 +956,9 @@ Non-volatile data persists across reboots and is stored on disk or in the regist
 | # | Artifact | Script |
 |---|----------|--------|
 | 29 | Browser history databases | Browser_Artifacts |
-| 30 | SRUM database (60 days) | SRUM_PowerShell_History |
+| 30 | SRUM database (60 days) | SRUM_PowerShell_History copies, Program_History reads network use |
 | 31 | Windows Timeline | SRUM_PowerShell_History |
-| 32 | Jump Lists | Email_Office_Artifacts |
+| 32 | Jump Lists | Program_History |
 | 33 | PowerShell command history | SRUM_PowerShell_History |
 | 34 | Outlook PST / OST files | Email_Office_Artifacts |
 | 35 | Office macro-enabled files | Email_Office_Artifacts |
@@ -952,7 +1003,19 @@ Non-volatile data persists across reboots and is stored on disk or in the regist
 | 54 | Hyper-V VM inventory | WSL_HyperV_Artifacts |
 | 55 | Windows Hello and AAD join | WindowsHello_ModernAuth |
 
-**Non-volatile coverage: 100%**
+### What is copied but not read, or not collected
+
+No tool collects everything. Know these gaps before you say "nothing was found":
+
+| Evidence | State | What to use |
+|----------|-------|-------------|
+| `$LogFile` | Copied, not read | LogFileParser, or a full disk image |
+| Search index (`Windows.edb` / `Windows.db`) | Place and size only: it can hold private text of every user | Copy it when the case needs it |
+| Content of deleted files, unallocated space, file slack | Not collected | Disk image with FTK Imager, then PhotoRec or Autopsy |
+| Mail content, Teams and OneDrive content | Files are listed, content is not read | Microsoft 365 audit log and eDiscovery |
+| Passwords and keys (LSA secrets, DPAPI, browser logins) | Only noted as present, never extracted | On purpose |
+| Firmware | Secure Boot and TPM state only | CHIPSEC |
+| Logs that Windows was not set to write (process creation, script blocks) | Cannot be recovered | Turn them on: the report says which were off |
 
 ---
 
@@ -1404,6 +1467,57 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
 
 ## Changelog
 
+### v1.3 - results you can trust
+
+**Collection**
+- Autostart entries, user activity, Office and browser-related settings are read for **every user**,
+  signed in or not. A signed-out user's settings file is copied and the copy is read, so the original
+  is not changed. This needs administrator rights. Users that could not be read are named in the report.
+- Protected processes keep their program path, hash and signature, `lsass` with LSA protection included.
+- When a user's settings cannot be read, the report gives the reason Windows gave.
+- Each Run key records its owner and when the key last changed.
+
+**Report**
+- Opens with what happened, in order of time, other explanations, what to do and when, and what is not known.
+- Evidence that was not collected says "Not collected", never 0 or a good setting. No posture grade
+  without the settings behind it. Coverage stands beside the verdict.
+- The indicator list holds only values named in a finding, with reason, first seen and confidence.
+  Everything else goes to a separate list marked "not assessed".
+- The custody section claims only what the tool can know, lists what a collection changes on the
+  machine, and has signature lines for people.
+- Findings show their time, the account and the exact command or log record.
+
+**More evidence**
+- `Program_History` reads Amcache, ShimCache, SRUM network use, jump lists, the file table and the change journal.
+- **Fixed: short event texts with line breaks could stop a script part-way**, so a whole list of events was missing
+  (PowerShell, system, Defender, Office, SQL Server, cloud, backup, domain controller events).
+- **Fixed: near the end, a run in an open window waited for a VirusTotal key** and stood still until somebody pressed
+  Enter. The key is now only read from `VT_API_KEY`.
+- **Fairer threat score.** The same problem counts once (Defender being off counted three times). Medium and low
+  findings add at most 20 points together. "Critical" needs one critical finding, or high findings of three kinds.
+  Fewer false alarms: Defender's own folder, .NET `DependencyInjection` libraries, apps registered for user and machine.
+- **USB kit** (`USB_Kit`): one stick for Windows and Linux that checks itself before and after each run.
+- `Activity_Traces` reads the Recycle Bin, networks joined, routes, clipboard, MuiCache, the compatibility list,
+  switched-off autostarts, `.rdp` files, addresses fetched by Windows, the Defender text log and the time zone.
+- The coverage tables no longer say 100%. They say what is read, what is only copied and what is not collected.
+
+**Working on a case**
+- `hawk.ps1 note`: scope, questions, conclusion and a decision for each finding, with name and time. A finding is
+  only set aside with a reason and stays visible. A review needs a second person and ends when anything changes.
+- Word report (`--word`, or `platform -o x.docx`).
+- `hawk.ps1 memory`: runs Volatility 3 on a memory image, or reads its saved JSON results, and explains them.
+- Machines are linked by name, internal address, account, public address and file. The report also names
+  internal addresses that nobody collected from yet.
+
+**Analysis**
+- New rules C9-C12: password theft, movement to and from other machines, data theft, mass encryption.
+- An upload known only by its day is no longer shown as if it happened at 00:00.
+- New rule C8: Defender switched off, backups deleted and logs cleared close together, with the account
+  and the remote sign-in before it.
+- Timeline rows say what their time means: event, file, key last changed, or seen at collection.
+- Fewer false alarms: the toolkit no longer reports its own scripts, `-Encoding` is not taken for an
+  encoded command, and an empty PsExec check is not an event.
+
 ### v1.2 - plain-language results, deeper coverage, security review
 
 **New**
@@ -1518,7 +1632,7 @@ Collector** - for drop-and-run field use, via `Build\Build-Exe.ps1` (compiles wi
 .NET Framework `csc.exe`; no external toolchain). The exe self-elevates (UAC), extracts the full
 toolkit to a temp working folder preserving the `Scripts\` structure, then runs the orchestrator
 with `-ExecutionPolicy Bypass` so collection never fails on machine execution policy. It only
-unpacks and invokes, so collection stays deterministic and forensically sound. The build
+unpacks and invokes, so collection stays deterministic and reviewable. The build
 self-signs by default (use `-SignThumbprint` for a CA-issued cert). The compiled binary is a
 build artifact published on the **Releases** page, not committed to the tree. See
 `Build\README.md`.
@@ -1719,4 +1833,4 @@ integrity gate stays green. Run `.\test\Run-AllTests.ps1` before opening a PR.
 ---
 
 *Windows DFIR Toolkit v1.0  -  Professional incident response evidence collection for Windows endpoints.*
-*Free. Open Source. No dependencies. Forensically sound, independently verifiable output.*
+*Free. Open Source. No dependencies. Independently verifiable output.*

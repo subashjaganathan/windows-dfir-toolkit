@@ -6,7 +6,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 
 $Timestamp    = Get-Date -Format "yyyyMMdd_HHmmss"
 $BasePath  = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" }
@@ -24,16 +24,24 @@ $HTMLFile = "$ReportDir\Timeline_${Hostname}_${Timestamp}.html"
 function Write-Log { param([string]$M,[string]$L="INFO") Add-Content $LogFile "$(Get-Date -Format o) [$L] :: $M" }
 Write-Log "Timeline builder started | Case: $CaseNum"
 
-# Helper: safely get CollectedAt from any evidence file
+# Not every entry has a time of its own. "Time type" says what the time means, so nobody reads
+# "this is when we looked" as "this is when it happened":
+#   Event time          the thing happened then
+#   File time           creation or change time stored with the file (can be set to any value)
+#   Key last changed    something in that registry key changed then, maybe another entry
+#   Seen at collection  the real time is unknown; it was there when the evidence was collected
+# Get-COC returns the collection time and remembers it: Add-Event recognises it again.
+$SeenAt = ''
 function Get-COC {
     param($Data)
+    $t = ''
     try {
-        if ($Data.ChainOfCustody -and $Data.ChainOfCustody.CollectedAt) {
-            return $Data.ChainOfCustody.CollectedAt.ToString()
-        }
-        if ($Data.CollectedAt) { return $Data.CollectedAt.ToString() }
+        if ($Data.ChainOfCustody -and $Data.ChainOfCustody.CollectedAt) { $t = $Data.ChainOfCustody.CollectedAt.ToString() }
+        elseif ($Data.CollectedAt) { $t = $Data.CollectedAt.ToString() }
     } catch {}
-    return ([DateTime]::UtcNow).ToString("o")
+    if (-not $t) { $t = ([DateTime]::UtcNow).ToString("o") }
+    $script:SeenAt = $t
+    return $t
 }
 
 Write-Host "[*] Loading all evidence artifacts..." -ForegroundColor Cyan
@@ -54,9 +62,11 @@ function Add-Event {
         [string]$User = "",
         [string]$HostVal = "",
         [string]$Detail = "",
-        [string]$Severity = "INFO"
+        [string]$Severity = "INFO",
+        [string]$TimeType = ""
     )
     if (-not $Time) { return }
+    if (-not $TimeType) { $TimeType = if ($script:SeenAt -and "$Time" -eq $script:SeenAt) { "Seen at collection" } else { "Event time" } }
     $TimeStr = "$Time"
     if ($TimeStr -eq "" -or $TimeStr -eq "null" -or $TimeStr -match "^0001|^1/1/0001") { return }
 
@@ -83,6 +93,7 @@ function Add-Event {
     $script:Timeline.Add([PSCustomObject]@{
         DateTime    = $DT.ToString("o")
         DateTimeUTC = $DT.ToString("yyyy-MM-dd HH:mm:ss")
+        TimeType    = $TimeType
         Source      = $Source
         Category    = $Category
         Severity    = $Severity
@@ -93,8 +104,36 @@ function Add-Event {
     })
 }
 
+# Entries that the correlation engine tied to an attack get its severity here too.
+$Flagged = @{}
+$Rank = @{ CRITICAL = 3; HIGH = 2; MEDIUM = 1 }
+foreach ($F in @($EvidenceFiles | Where-Object { $_.Name -match "^Correlation_?Findings_" })) {
+    try {
+        foreach ($Fi in @((Get-Content $F.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_ })) {
+            foreach ($Ev in @($Fi.Evidence)) {
+                if ($Ev.Artifact -notin 'Run key', 'Service', 'Scheduled task', 'Startup folder') { continue }
+                $K = "$($Ev.Artifact)|" + ("$($Ev.Detail)" -split ' -> ', 2)[0]
+                if (-not $Flagged[$K] -or $Rank["$($Fi.Severity)"] -gt $Rank["$($Flagged[$K].Severity)"]) { $Flagged[$K] = $Fi }
+            }
+        }
+    } catch { Write-Log "Correlation findings not readable: $_" "WARN" }
+}
+function Get-Flagged([string]$Kind, [string]$Name, [string]$Default = "INFO") {
+    $Fi = $Flagged["$Kind|$Name"]
+    if ($Fi -and $Rank["$($Fi.Severity)"] -gt [int]$Rank[$Default]) { [PSCustomObject]@{ Severity = "$($Fi.Severity)"; Note = " [see $($Fi.RuleId): $($Fi.Title)]" } }
+    else { [PSCustomObject]@{ Severity = $Default; Note = "" } }
+}
+# An autostart entry that hides its command, fetches from the internet or lives in a drop folder.
+function Get-AutostartSeverity([string]$Command) {
+    if ($Command -match '(?i)\b(powershell|pwsh|cmd|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin)(\.exe)?\b' -and
+        $Command -match '(?i)\s-e(nc|ncodedcommand|c)?\s|\s-w(indowstyle)?\s+hidden|https?:|DownloadString|FromBase64String|javascript:|vbscript:') { return "HIGH" }
+    if ($Command -match '(?i)\\(Temp|Downloads|Users\\Public|PerfLogs|\$Recycle\.Bin)\\') { return "MEDIUM" }
+    "INFO"
+}
+
 foreach ($F in $EvidenceFiles) {
     try {
+        $script:SeenAt = ''
         $Raw = Get-Content $F.FullName -Raw -ErrorAction SilentlyContinue
         if (-not $Raw) { continue }
         $Data = $Raw | ConvertFrom-Json -ErrorAction SilentlyContinue
@@ -189,7 +228,8 @@ foreach ($F in $EvidenceFiles) {
                     if (-not $T) { continue }
                     try {
                         if ($T.LastRunTime -and $T.LastRunTime.ToString() -ne "") {
-                            Add-Event $T.LastRunTime.ToString() "ScheduledTasks" "Execution" "Task: $($T.TaskName)" "$($T.RunAsUser)" "" "$($T.Command) $($T.Arguments)" "INFO"
+                            $Flag = Get-Flagged "Scheduled task" "$($T.TaskPath)$($T.TaskName)"
+                            Add-Event $T.LastRunTime.ToString() "ScheduledTasks" "Execution" "Task: $($T.TaskName)$($Flag.Note)" "$($T.RunAsUser)" "" "$($T.Command) $($T.Arguments)" $Flag.Severity
                         }
                     } catch {}
                 }
@@ -209,8 +249,10 @@ foreach ($F in $EvidenceFiles) {
                 foreach ($S in $SvcArray) {
                     if (-not $S) { continue }
                     try {
-                        if (Test-DfirOddProgram "$($S.BinaryPath)" "$($S.SignatureStatus)") {
-                            Add-Event $ColAT "WindowsServices" "Persistence" "Suspicious service: $($S.ServiceName) | $($S.BinaryPath)" "$($S.RunAsAccount)" "" "$($S.BinaryPath)" "HIGH"
+                        $Odd = Test-DfirOddProgram "$($S.BinaryPath)" "$($S.SignatureStatus)"
+                        $Flag  = Get-Flagged "Service" "$($S.ServiceName)" $(if ($Odd) { "HIGH" } else { "INFO" })
+                        if ($Odd -or $Flag.Note) {
+                            Add-Event $ColAT "WindowsServices" "Persistence" "Suspicious service: $($S.ServiceName) | $($S.BinaryPath)$($Flag.Note)" "$($S.RunAsAccount)" "" "$($S.BinaryPath)" $Flag.Severity
                         }
                     } catch {}
                 }
@@ -223,7 +265,10 @@ foreach ($F in $EvidenceFiles) {
                 foreach ($R in $RegArray) {
                     if (-not $R) { continue }
                     try {
-                        Add-Event $ColAT "RegistryRunKeys" "Persistence" "Run key: $($R.ValueName) = $($R.Command)" "" "" "$($R.RegistryPath)" "INFO"
+                        $Flag = Get-Flagged "Run key" "$($R.RegistryPath)\$($R.ValueName)" (Get-AutostartSeverity "$($R.Command)")
+                        # Evidence of older versions has no key time: then only the collection time is known.
+                        $When = if ($R.KeyLastChangedUtc) { $R.KeyLastChangedUtc } else { $ColAT }
+                        Add-Event $When "RegistryRunKeys" "Persistence" "Run key: $($R.ValueName) = $($R.Command)$($Flag.Note)" "$($R.User)" "" "$($R.RegistryPath)" $Flag.Severity $(if ($R.KeyLastChangedUtc) { "Key last changed" })
                     } catch {}
                 }
             }
@@ -232,8 +277,28 @@ foreach ($F in $EvidenceFiles) {
                     if ($B.LastExecution) { Add-Event $B.LastExecution "BAM" "Execution" "BAM execution: $($B.ExecutablePath)" $B.UserSID "" "" "INFO" }
                 }
                 foreach ($U in $Data.UserAssist) {
-                    if ($U.LastRun) { Add-Event $U.LastRun "UserAssist" "UserActivity" "UserAssist: $($U.DecodedName)" "" "" "" "INFO" }
+                    if ($U.LastRun) { Add-Event $U.LastRun "UserAssist" "UserActivity" "UserAssist: $($U.DecodedName)" "$($U.User)" "" "" "INFO" }
                 }
+            }
+            "ActivityTraces" {
+                foreach ($R in @($Data.RecycleBin | Sort-Object DeletedUtc -Descending | Select-Object -First 500)) { Add-Event $R.DeletedUtc "RecycleBin" "FileSystem" "File moved to the Recycle Bin: $($R.Path)" "$($R.User)" "" "$($R.Size) bytes" "INFO" }
+                foreach ($R in $Data.Networks) {
+                    Add-Event $R.FirstJoinedUtc "NetworkList" "Network" "Joined a network for the first time: $($R.Name)" "" "" "$($R.Kind)" "INFO"
+                    Add-Event $R.LastJoinedUtc "NetworkList" "Network" "Last joined network: $($R.Name)" "" "" "$($R.Kind)" "INFO"
+                }
+                foreach ($R in @($Data.AutostartState | Where-Object { $_.SwitchedOffUtc })) { Add-Event $R.SwitchedOffUtc "Registry" "Persistence" "Autostart entry switched off: $($R.Name)" "$($R.User)" "" "" "INFO" }
+            }
+            "ProgramHistory" {
+                $Own = '(?i)\\(appdata|temp|downloads|public|programdata|perflogs|desktop|\$recycle\.bin)\\'
+                foreach ($R in $Data.Amcache) {
+                    if ($R.Path -match $Own) { Add-Event $R.RecordedUtc "Amcache" "Execution" "Windows took stock of a program: $($R.Path)" "" "" "SHA-1 $($R.Sha1) $($R.Publisher)" "INFO" "Key last changed" }
+                }
+                foreach ($R in $Data.JumpLists)    { Add-Event $R.LastOpenedUtc "JumpList" "UserActivity" "File opened: $($R.Path)" "$($R.User)" "" "opened $($R.Count) time(s)" "INFO" }
+                foreach ($R in $Data.NetworkUse)   {
+                    if ($R.Program -match $Own) { Add-Event $R.FirstUtc "SRUM" "Network" "First recorded network use: $($R.Program)" "$($R.User)" "" "sent $([math]::Round($R.BytesSent / 1MB, 1)) MB, received $([math]::Round($R.BytesReceived / 1MB, 1)) MB in all" "INFO" }
+                }
+                foreach ($R in $Data.ProgramFiles) { Add-Event $R.CreatedUtc "FileTable" "FileSystem" "Program file made: $($R.Path)$(if ($R.Deleted) { ' (deleted since)' })" "" "" "$(if ($R.DownloadedFrom) { "downloaded from $($R.DownloadedFrom)" })$(if ($R.TimesDisagree) { " shown creation time is $($R.ShownCreatedUtc): it may have been changed" })" "INFO" "File time" }
+                foreach ($R in $Data.FileChanges)  { Add-Event $R.TimeUtc "ChangeJournal" "FileSystem" "File $($R.What): $($R.Path)" "" "" "" "INFO" }
             }
             "PrefetchFiles" {
                 # Parsed .pf files: one execution event per recorded last-run timestamp.
@@ -260,22 +325,23 @@ foreach ($F in $EvidenceFiles) {
             }
             "StartupFolder" {
                 foreach ($S in $Data.Data) {
-                    Add-Event $S.CreationTimeUtc "StartupFolder" "Persistence" "Startup item: $($S.FileName)" "" "" $S.FullPath "MEDIUM"
+                    $Flag = Get-Flagged "Startup folder" "$($S.FullPath)" "MEDIUM"
+                    Add-Event $S.CreationTimeUtc "StartupFolder" "Persistence" "Startup item: $($S.FileName)$($Flag.Note)" "" "" $S.FullPath $Flag.Severity "File time"
                 }
             }
             "GPO_Cache_Scripts" {
                 foreach ($S in $Data.SuspiciousScripts) {
-                    Add-Event $S.CreationTime "GPO" "Persistence" "Suspicious GPO script: $($S.ScriptName)" "" "" $S.FullPath "HIGH"
+                    Add-Event $S.CreationTime "GPO" "Persistence" "Suspicious GPO script: $($S.ScriptName)" "" "" $S.FullPath "HIGH" "File time"
                 }
             }
 
             #  File System 
             "FileSystemArtifacts" {
                 foreach ($F2 in $Data.RecentLNKFiles) {
-                    if ($F2.LastWriteTime) { Add-Event $F2.LastWriteTime "LNKFiles" "UserActivity" "File accessed: $($F2.TargetPath)" $F2.User "" $F2.LNKPath "INFO" }
+                    if ($F2.LastWriteTime) { Add-Event $F2.LastWriteTime "LNKFiles" "UserActivity" "File accessed: $($F2.TargetPath)" $F2.User "" $F2.LNKPath "INFO" "File time" }
                 }
                 foreach ($F2 in $Data.SuspiciousDrops) {
-                    if ($F2.CreationTime) { Add-Event $F2.CreationTime "SuspiciousDrops" "FileSystem" "Suspicious file: $($F2.FileName)" "" "" $F2.Path "HIGH" }
+                    if ($F2.CreationTime) { Add-Event $F2.CreationTime "SuspiciousDrops" "FileSystem" "Suspicious file: $($F2.FileName)" "" "" $F2.Path "HIGH" "File time" }
                 }
             }
             "Backup_VSS_Deep" {
@@ -331,11 +397,11 @@ foreach ($F in $EvidenceFiles) {
                 # event only for indicators that are actually present.
                 $PX = $Data.PSExecArtifacts
                 if ($PX) {
-                    if ($PX.PSEXESVCService) { Add-Event (Get-COC $Data) "PSExec" "LateralMovement" "PsExec service present (PSEXESVC)" "" "" "$($PX.PSEXESVCService)" "HIGH" }
+                    if ("$($PX.PSEXESVCService)") { Add-Event (Get-COC $Data) "PSExec" "LateralMovement" "PsExec service present (PSEXESVC)" "" "" "$($PX.PSEXESVCService)" "HIGH" }
                     if ($PX.PSEXEPipeExists) { Add-Event (Get-COC $Data) "PSExec" "LateralMovement" "PsExec named pipe present (\\.\pipe\PSEXESVC)" "" "" "" "HIGH" }
-                    if ($PX.PAExecService)   { Add-Event (Get-COC $Data) "PSExec" "LateralMovement" "PAExec service present: $($PX.PAExecService)" "" "" "" "HIGH" }
-                    if ($PX.RemComService)   { Add-Event (Get-COC $Data) "PSExec" "LateralMovement" "RemCom service present" "" "" "$($PX.RemComService)" "HIGH" }
-                    if ($PX.SmbExecService)  { Add-Event (Get-COC $Data) "PSExec" "LateralMovement" "smbexec service present" "" "" "$($PX.SmbExecService)" "HIGH" }
+                    if ("$($PX.PAExecService)")   { Add-Event (Get-COC $Data) "PSExec" "LateralMovement" "PAExec service present: $($PX.PAExecService)" "" "" "" "HIGH" }
+                    if ("$($PX.RemComService)")   { Add-Event (Get-COC $Data) "PSExec" "LateralMovement" "RemCom service present" "" "" "$($PX.RemComService)" "HIGH" }
+                    if ("$($PX.SmbExecService)")  { Add-Event (Get-COC $Data) "PSExec" "LateralMovement" "smbexec service present" "" "" "$($PX.SmbExecService)" "HIGH" }
                 }
             }
 
@@ -427,7 +493,7 @@ foreach ($F in $EvidenceFiles) {
             }
             "IIS_WebShell_Detection" {
                 foreach ($S in $Data.SuspectedShells) {
-                    Add-Event $S.LastModified "WebShell" "InitialAccess" "Web shell ($($S.SignatureCount) sigs): $($S.FileName)" "" "" $S.FullPath "CRITICAL"
+                    Add-Event $S.LastModified "WebShell" "InitialAccess" "Web shell ($($S.SignatureCount) sigs): $($S.FileName)" "" "" $S.FullPath "CRITICAL" "File time"
                 }
                 foreach ($R in $Data.SuspiciousRequests) {
                     Add-Event (Get-COC $Data) "WebShellAccess" "InitialAccess" "Suspicious web request from $($R.ClientIP): $($R.RequestURI)" "" "" "" "HIGH"
@@ -455,7 +521,7 @@ foreach ($F in $EvidenceFiles) {
             }
             "Email_Office_Artifacts" {
                 foreach ($F2 in $Data.MacroEnabledFiles) {
-                    if ($F2.LastModified) { Add-Event $F2.LastModified "MacroFile" "Execution" "Macro file: $($F2.FileName)" "" "" $F2.FullPath "MEDIUM" }
+                    if ($F2.LastModified) { Add-Event $F2.LastModified "MacroFile" "Execution" "Macro file: $($F2.FileName)" "" "" $F2.FullPath "MEDIUM" "File time" }
                 }
             }
 
@@ -524,7 +590,7 @@ foreach ($F in $EvidenceFiles) {
                 }
             }
             "ExecutionHistory" {
-                Add-Event (Get-COC $Data) "SRUM" "Collection" "SRUM execution history collected" "" "" "" "INFO"
+                Add-Event (Get-COC $Data) "SRUM" "Collection" "SRUM and PowerShell history collected" "" "" "" "INFO"
             }
             "NTDS_Location" {
                 if ($Data.DCRole.IsDomainController) {
@@ -617,6 +683,7 @@ $EventRows = foreach ($E in $Sorted) {
     $CC = if ($CatColors[$E.Category]) { $CatColors[$E.Category] } else { "64748b" }
     "<tr>
         <td style='white-space:nowrap;font-family:monospace;font-size:11px;padding:6px 10px'>$($E.DateTimeUTC)</td>
+        <td style='font-size:11px;padding:6px 10px;white-space:nowrap;$(if ($E.TimeType -eq "Seen at collection") { "color:#b45309" } else { "color:#4b5563" })'>$(HtmlEnc $E.TimeType)</td>
         <td style='padding:6px 10px'><span style='background:#$SC;color:white;padding:1px 6px;border-radius:10px;font-size:9px;font-weight:600'>$(HtmlEnc $E.Severity)</span></td>
         <td style='padding:6px 10px'><span style='background:#$CC;color:white;padding:1px 6px;border-radius:3px;font-size:10px'>$(HtmlEnc $E.Category)</span></td>
         <td style='font-size:11px;padding:6px 10px'>$(HtmlEnc $E.Source)</td>
@@ -631,8 +698,11 @@ $CritCount = @($Sorted | Where-Object { $_.Severity -eq "CRITICAL" }).Count
 $HighCount = @($Sorted | Where-Object { $_.Severity -eq "HIGH" }).Count
 $TopCats   = @($Sorted | Group-Object Category | Sort-Object Count -Descending | Select-Object -First 5)
 $TopSources= @($Sorted | Group-Object Source | Sort-Object Count -Descending | Select-Object -First 5)
-$FirstEvent= if ($Sorted.Count -gt 0) { $Sorted[0].DateTimeUTC } else { "N/A" }
-$LastEvent = if ($Sorted.Count -gt 0) { $Sorted[-1].DateTimeUTC } else { "N/A" }
+# First and last event: the time of our own visit is not an event on the machine.
+$Real      = @($Sorted | Where-Object { $_.TimeType -ne "Seen at collection" })
+$SeenCount = $Sorted.Count - $Real.Count
+$FirstEvent= if ($Real.Count -gt 0) { $Real[0].DateTimeUTC } else { "N/A" }
+$LastEvent = if ($Real.Count -gt 0) { $Real[-1].DateTimeUTC } else { "N/A" }
 
 $TopCatRows = ($TopCats | ForEach-Object { "<tr><td style='padding:4px 10px;font-size:12px'>$($_.Name)</td><td style='padding:4px 10px;font-size:12px;font-weight:600'>$($_.Count)</td></tr>" }) -join ""
 
@@ -693,10 +763,15 @@ td{border-bottom:1px solid #f1f5f9;vertical-align:top}
 <option value="">All Categories</option>
 $(($Sorted | Select-Object -ExpandProperty Category -Unique | Sort-Object | ForEach-Object { "<option value='$(HtmlEnc $_)'>$(HtmlEnc $_)</option>" }) -join "")
 </select>
+<select id="typFilter" onchange="filterTable()">
+<option value="">All time types</option>
+<option>Event time</option><option>File time</option><option>Key last changed</option><option>Seen at collection</option>
+</select>
 </div>
+<p style="padding:10px 30px;font-size:12px;color:#475569"><b>Time type</b>: <b>Event time</b> - it happened then. <b>File time</b> - stored with the file, can be changed by an attacker. <b>Key last changed</b> - something in that registry key changed then, maybe another entry. <b style="color:#b45309">Seen at collection</b> - the real time is unknown, it was there when the evidence was collected ($SeenCount of $($Sorted.Count) rows).</p>
 <div class="table-wrap">
 <table id="tbl">
-<thead><tr><th>Date/Time UTC</th><th>Severity</th><th>Category</th><th>Source</th><th>Description</th><th>User</th><th>Detail</th></tr></thead>
+<thead><tr><th>Date/Time UTC</th><th>Time type</th><th>Severity</th><th>Category</th><th>Source</th><th>Description</th><th>User</th><th>Detail</th></tr></thead>
 <tbody id="tbody">$($EventRows -join "")</tbody>
 </table>
 </div>
@@ -705,13 +780,15 @@ function filterTable() {
     var q = document.getElementById('search').value.toLowerCase();
     var sev = document.getElementById('sevFilter').value;
     var cat = document.getElementById('catFilter').value;
+    var typ = document.getElementById('typFilter').value;
     var rows = document.getElementById('tbody').rows;
     var vis = 0;
     for (var r of rows) {
         var txt = r.textContent.toLowerCase();
-        var sevOk = !sev || r.cells[1].textContent.includes(sev);
-        var catOk = !cat || r.cells[2].textContent.includes(cat);
-        var show = txt.includes(q) && sevOk && catOk;
+        var sevOk = !sev || r.cells[2].textContent.includes(sev);
+        var catOk = !cat || r.cells[3].textContent.includes(cat);
+        var typOk = !typ || r.cells[1].textContent === typ;
+        var show = txt.includes(q) && sevOk && catOk && typOk;
         r.style.display = show ? '' : 'none';
         if (show) vis++;
     }
@@ -729,6 +806,7 @@ $Evidence = [PSCustomObject]@{
     TotalEvents     = $Sorted.Count
     CriticalEvents  = $CritCount
     HighEvents      = $HighCount
+    SeenAtCollection = $SeenCount
     HTMLReport      = $HTMLFile
     CSVExport       = $CSVFile
     TopCategories   = @($Sorted | Group-Object Category | Sort-Object Count -Descending | Select-Object -First 10 | ForEach-Object { [PSCustomObject]@{ Category=$_.Name; Count=$_.Count } })

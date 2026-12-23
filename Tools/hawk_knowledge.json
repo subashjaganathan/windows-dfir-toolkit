@@ -10,6 +10,7 @@
  "tactics": [
   {
    "id": "reconnaissance",
+   "could_be": "an approved security scan",
    "label": "Reconnaissance",
    "plain": "gathers information about a target",
    "csf": [
@@ -26,6 +27,7 @@
   },
   {
    "id": "resource-development",
+   "could_be": "a developer's or administrator's own test tools",
    "label": "Resource development",
    "plain": "prepares tools or accounts for an attack",
    "csf": [
@@ -41,6 +43,7 @@
   },
   {
    "id": "initial-access",
+   "could_be": "a normal download, email attachment or remote sign-in by staff",
    "label": "Initial access",
    "plain": "gets the attacker in",
    "csf": [
@@ -61,6 +64,7 @@
   },
   {
    "id": "execution",
+   "could_be": "an administrator's script, or an installer from a small publisher",
    "label": "Execution",
    "plain": "runs attacker code",
    "csf": [
@@ -79,6 +83,7 @@
   },
   {
    "id": "persistence",
+   "could_be": "ordinary software that starts with the computer",
    "label": "Persistence",
    "plain": "keeps running after a restart",
    "csf": [
@@ -97,6 +102,7 @@
   },
   {
    "id": "privilege-escalation",
+   "could_be": "an administrator doing planned work",
    "label": "Privilege escalation",
    "plain": "gains higher rights",
    "csf": [
@@ -115,6 +121,7 @@
   },
   {
    "id": "stealth",
+   "could_be": "software protection, or a program installed in an unusual folder",
    "label": "Stealth",
    "plain": "hides from people and security tools",
    "csf": [
@@ -133,6 +140,7 @@
   },
   {
    "id": "defense-impairment",
+   "could_be": "maintenance, or another security product taking over",
    "label": "Defense impairment",
    "plain": "switches off or damages security controls and logs",
    "csf": [
@@ -151,6 +159,7 @@
   },
   {
    "id": "credential-access",
+   "could_be": "a forgotten password, or a service still using an old one",
    "label": "Credential access",
    "plain": "steals passwords or keys",
    "csf": [
@@ -170,6 +179,7 @@
   },
   {
    "id": "discovery",
+   "could_be": "support staff or an inventory tool",
    "label": "Discovery",
    "plain": "looks around the machine or network",
    "csf": [
@@ -186,6 +196,7 @@
   },
   {
    "id": "lateral-movement",
+   "could_be": "normal remote support or a backup job",
    "label": "Lateral movement",
    "plain": "moves to other machines",
    "csf": [
@@ -204,6 +215,7 @@
   },
   {
    "id": "collection",
+   "could_be": "a backup or file sync",
    "label": "Collection",
    "plain": "gathers data to steal",
    "csf": [
@@ -221,6 +233,7 @@
   },
   {
    "id": "command-and-control",
+   "could_be": "a program contacting its publisher for updates",
    "label": "Command and control",
    "plain": "talks to the attacker's server",
    "csf": [
@@ -238,6 +251,7 @@
   },
   {
    "id": "exfiltration",
+   "could_be": "a cloud backup or a large file sent for work",
    "label": "Exfiltration",
    "plain": "sends data out",
    "csf": [
@@ -256,6 +270,7 @@
   },
   {
    "id": "impact",
+   "could_be": "planned clean-up of old backups by an administrator",
    "label": "Impact",
    "plain": "damages, encrypts or misuses systems",
    "csf": [
@@ -364,6 +379,24 @@
   "supply-chain": "initial-access"
  },
  "technique_steps": {
+  "T1055": [
+   "Save the memory image, note the process and its parent, and scan the program file with a malware scanner."
+  ],
+  "T1021": [
+   "Collect evidence from the other machine named here before anyone cleans it."
+  ],
+  "T1560": [
+   "Look for the packed file and list what is inside: that is what may have been stolen."
+  ],
+  "T1567": [
+   "Check firewall or proxy logs for the upload: how much was sent, where to and when."
+  ],
+  "T1048": [
+   "Check firewall or proxy logs for the transfer: how much was sent, where to and when."
+  ],
+  "T1552.004": [
+   "Replace every private key stored on this machine and remove the old public keys from other machines."
+  ],
   "T1505.003": [
    "Take the web server offline, copy the web shell and the web logs, then find how it was uploaded."
   ],
@@ -414,6 +447,116 @@
   ],
   "T1219": [
    "Ask the owner whether this remote-control tool is approved. If not, remove it and check its connection log."
+  ]
+ },
+ "memory": {
+  "about": "What the memory analysis looks for. Regular expressions, upper and lower case treated alike. Kept outside the code so antivirus software does not mistake the code for the tools it looks for.",
+  "parents": {
+   "svchost.exe": [
+    "services.exe"
+   ],
+   "lsass.exe": [
+    "wininit.exe",
+    "winlogon.exe"
+   ],
+   "services.exe": [
+    "wininit.exe",
+    "winlogon.exe"
+   ],
+   "lsaiso.exe": [
+    "wininit.exe"
+   ],
+   "taskhostw.exe": [
+    "svchost.exe"
+   ],
+   "runtimebroker.exe": [
+    "svchost.exe"
+   ]
+  },
+  "documents": "^(winword|excel|powerpnt|outlook|onenote|msaccess|mspub|visio|acrobat|acrord32|foxitreader)",
+  "shells": "^(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|bash|wmic|certutil|bitsadmin)",
+  "quiet": "^(powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|regasm|installutil|msbuild|certutil|bitsadmin|notepad|calc|wordpad|winword|excel|powerpnt)",
+  "jit": "^(chrome|msedge|msedgewebview2|firefox|brave|opera|iexplore|java|javaw|node|teams|ms-teams|slack|discord|code|electron|dotnet|powershell|pwsh|msmpeng|mpcmdrun|searchapp|searchhost|smartscreen|startmenuexper|shellexperien|devenv|onedrive|outlook|skype|zoom|python|w3wp)",
+  "odd_place": "(\\\\users\\\\public\\\\|\\\\windows\\\\temp\\\\|\\\\appdata\\\\local\\\\temp\\\\|\\\\perflogs\\\\|\\\\\\$recycle\\.bin\\\\|\\\\programdata\\\\[^\\\\]+\\.(exe|dll|scr)|^/(tmp|var/tmp|dev/shm)/)",
+  "commands": [
+   [
+    "hidden or encoded PowerShell command",
+    "high",
+    "T1059.001",
+    "(powershell|pwsh).*\\s-(e(nc|c|ncodedcommand)?\\s+[a-z0-9+/=]{40}|w\\S*\\s+hid.*\\s-e(nc|c|ncodedcommand)?\\s)"
+   ],
+   [
+    "program code fetched from the internet and run",
+    "high",
+    "T1105",
+    "(downloads[t]ring|downloadf[i]le|invoke-webrequest|start-bitstransfer).*(iex|invoke-expression|start-process|\\.exe)|(iex|invoke-expression).*(downloads[t]ring|net\\.webclient)|(curl|wget)\\s.*\\|\\s*(sudo\\s+)?(ba|da|z)?sh\\b"
+   ],
+   [
+    "Windows helper program used to run remote code",
+    "high",
+    "T1218",
+    "mshta(\\.exe)?\\S*\\s+(https?:|vbscript:|javascript:)|regsvr32.*\\s/i:https?|rundll32.*(javascript:|https?:)|certutil.*(-|/)urlc[a]che"
+   ],
+   [
+    "memory of the sign-in process saved",
+    "critical",
+    "T1003.001",
+    "comsvcs(\\.dll)?\\W.{0,20}(minidump|#\\+?0*24)|procdump\\S*\\s.*lsass|lsass\\S*\\.dmp"
+   ],
+   [
+    "password theft tool",
+    "critical",
+    "T1003",
+    "mimi[k]atz|sekur[l]sa::|lsa[d]ump::|\\brubeus(\\.exe)?\\b|lazag[n]e|mimi[p]enguin"
+   ],
+   [
+    "password file read or copied",
+    "high",
+    "T1003.008",
+    "(^|[;&|\\s/])(cat|cp|scp|base64|tar|dd|unshadow|less|head|tail)\\s.*/etc/g?shadow"
+   ],
+   [
+    "backup copies deleted",
+    "critical",
+    "T1490",
+    "vssadmin.*delete\\s+shadows|wmic.*shadowcopy.*delete|wbadmin.*delete\\s+(catalog|backup)|bcdedit.*recoveryenabled\\s+no|(^|[;&|\\s/])rm\\s+-\\S*r\\S*\\s.*(backup|snapshot)"
+   ],
+   [
+    "reverse connection to another computer",
+    "critical",
+    "T1059",
+    "/dev/tcp/|\\b(nc|ncat|netcat)\\b.*\\s-(e|c)\\s|socket\\.socket.*(dup2|subprocess)"
+   ],
+   [
+    "remote-command tool",
+    "high",
+    "T1021",
+    "\\bpsexec(64)?(\\.exe)?\\b|psexesvc|\\b(psexec|smbexec|wmiexec|secretsdump)\\.py|wmic.*/node:|\\bsshpass\\s+-"
+   ],
+   [
+    "files packed with a password",
+    "medium",
+    "T1560.001",
+    "\\b(7z[ar]?|rar|winrar)(\\.exe)?\\\"?\\s+a\\b.*\\s-h?p\\S+|\\bzip\\s.*(-P\\s|--password)"
+   ],
+   [
+    "upload tool used",
+    "medium",
+    "T1567.002",
+    "\\brclone(\\.exe)?\\S*\\s.*(copy|sync|move)|\\bmega(put|copy|cmd)|\\bcurl(\\.exe)?\\s.*(-T|--upload-file)\\s"
+   ],
+   [
+    "protection switched off",
+    "high",
+    "T1685",
+    "set-mppreference.*disable|systemctl\\s+(stop|disable|mask)\\s.*(auditd|falcon|mdatp|clamav|wazuh|ossec|osquery)|setenforce\\s+0"
+   ],
+   [
+    "logs deleted",
+    "high",
+    "T1685.006",
+    "(rm|shred|truncate)\\s.*/var/log/|wevtutil.*\\s(cl|clear-log)\\s|history\\s+-c\\b|unset\\s+HISTFILE"
+   ]
   ]
  },
  "inventory": {

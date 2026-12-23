@@ -6,7 +6,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -87,9 +87,11 @@ $GPORegPaths = @(
     "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon",
     "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logoff",
     "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup",
-    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown",
-    "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon",
-    "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logoff"
+    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown"
+    foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+        "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon"
+        "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logoff"
+    }
 )
 
 foreach ($GRPath in $GPORegPaths) {
@@ -102,7 +104,7 @@ foreach ($GRPath in $GPORegPaths) {
                     Type         = Split-Path $GRPath -Leaf
                     ScriptPath   = $Props.Script
                     Parameters   = $Props.Parameters
-                    RegistryKey  = $_.PSPath
+                    RegistryKey  = Get-DfirRealKey $_.PSPath
                     ExecutionTime= $Props.ExecTime
                 })
             }
@@ -144,4 +146,5 @@ $Hash = Get-FileHash $JsonFile -Algorithm SHA256
 Write-Host "[+] GPO Cache collection complete | Scripts: $($GPOScripts.Count) | Suspicious: $($SuspiciousScripts.Count) | Config: $($GPOScriptConfig.Count)" -ForegroundColor Green
 Write-Host "[+] Output: $OutDir" -ForegroundColor Green
 Write-Host "[+] JSON  : $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

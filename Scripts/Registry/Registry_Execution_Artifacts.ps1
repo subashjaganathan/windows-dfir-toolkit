@@ -38,7 +38,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin) { Write-Warning "[!] Administrator privileges required for some registry hives." }
 
@@ -115,7 +115,10 @@ try {
 Write-Host "[*] Collecting UserAssist entries..." -ForegroundColor Cyan
 $UAData = [System.Collections.Generic.List[PSCustomObject]]::new()
 try {
-    $UserHives = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist" -ErrorAction SilentlyContinue
+    $UserHives = foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+        Get-ChildItem "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist" -ErrorAction SilentlyContinue |
+            ForEach-Object { [PSCustomObject]@{ PSPath = $_.PSPath; PSChildName = $_.PSChildName; User = $U.User } }
+    }
     foreach ($GUID in $UserHives) {
         $CountKey = "$($GUID.PSPath)\Count"
         if (Test-Path $CountKey) {
@@ -132,6 +135,7 @@ try {
                     }
                 } catch {}
                 $UAData.Add([PSCustomObject]@{
+                    User        = $GUID.User
                     EncodedName = $Prop.Name
                     DecodedName = $Decoded
                     RunCount    = $RunCount
@@ -148,10 +152,13 @@ try {
 Write-Host "[*] Collecting MRU lists..." -ForegroundColor Cyan
 $MRUData = [System.Collections.Generic.List[PSCustomObject]]::new()
 $MRUPaths = @(
-    @{ Path="HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU";       Type="RunDialog" }
-    @{ Path="HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs";   Type="RecentDocs" }
-    @{ Path="HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32\OpenSavePidlMRU"; Type="OpenSave" }
-    @{ Path="HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths";   Type="TypedPaths" }
+    foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+        $Ex = "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Explorer"
+        @{ Path="$Ex\RunMRU";                   Type="RunDialog";  User=$U.User }
+        @{ Path="$Ex\RecentDocs";               Type="RecentDocs"; User=$U.User }
+        @{ Path="$Ex\ComDlg32\OpenSavePidlMRU"; Type="OpenSave";   User=$U.User }
+        @{ Path="$Ex\TypedPaths";               Type="TypedPaths"; User=$U.User }
+    }
 )
 foreach ($MRU in $MRUPaths) {
     if (Test-Path $MRU.Path) {
@@ -159,6 +166,7 @@ foreach ($MRU in $MRUPaths) {
         foreach ($P in $Vals.PSObject.Properties) {
             if ($P.Name -match "^PS|^MRUList") { continue }
             $MRUData.Add([PSCustomObject]@{
+                User    = $MRU.User
                 Type    = $MRU.Type
                 Key     = $P.Name
                 Value   = if ($P.Value -is [string]) { $P.Value } else { "[Binary]" }
@@ -183,7 +191,9 @@ $Evidence = [PSCustomObject]@{
     BAM            = $BAMData
     UserAssist     = $UAData
     MRU            = $MRUData
+    UsersChecked   = @(Get-DfirUserCoverage)
 }
+Dismount-DfirUserHives | ForEach-Object { Write-Log "Temporary registry copy still loaded until restart: $_" "WARN" }
 
 $Evidence | ConvertTo-Json -Depth 5 -Compress | Out-File -FilePath $JsonFile -Encoding UTF8
 $Hash = Get-FileHash -Path $JsonFile -Algorithm SHA256

@@ -38,8 +38,13 @@ function Get-Tactic($Tech, [string]$Category) {
     $options = @(foreach ($t in $Tech) { $k = Get-Known $Know.techniques $t; if ($k) { $k[1] } })
     $named = Get-Known $Know.category $Category.Trim().ToLowerInvariant()
     if ($named -and ($options -contains $named -or -not $options.Count)) { return $named }
-    foreach ($p in 'persistence', 'credential-access') { if ($options -contains $p) { return $p } }
-    if ($options.Count) { $options[0] } else { $named }
+    # The first technique names what was seen; later ones add detail.
+    foreach ($t in $Tech) {
+        $k = Get-Known $Know.techniques $t; $own = @(if ($k) { $k[1] })
+        foreach ($p in 'persistence', 'credential-access') { if ($own -contains $p) { return $p } }
+        if ($own.Count) { return $own[0] }
+    }
+    $named
 }
 
 function Read-HawkCase {
@@ -61,6 +66,8 @@ function Read-HawkCase {
         } catch { $case.notes += "$(Get-Clean $n 120) could not be read ($(Get-Clean $_.Exception.Message 120))" }
     }
     if (-not $latest.Count) { throw "No Windows DFIR Toolkit evidence found in $Path" }
+    # Defender being off is described in two files. Keep the one with the time.
+    $defenderOnce = @($latest['RiskFindings'].Findings | Where-Object { $_ -and "$($_.Category)" -eq 'Defender' }).Count -gt 0
     foreach ($kind in $latest.Keys) {
         $doc = $latest[$kind]; $coc = $doc.ChainOfCustody
         if (-not $case.host) { $case.host = Get-Clean $(if ($coc.Hostname) { $coc.Hostname } else { $doc.Hostname }) 120 }
@@ -75,7 +82,8 @@ function Read-HawkCase {
             $i++
             if ($f -isnot [Management.Automation.PSCustomObject] -or -not $f.Severity) { continue }
             # These also appear in RiskFindings; keep the detailed copy once.
-            if ($kind -eq 'RiskFindings' -and "$($f.Category)" -match '^(Correlated|Forensic paths)') { continue }
+            if ($kind -eq 'RiskFindings' -and "$($f.Category)" -match '^(Correlated|Forensic paths|Activity traces|Anti-forensics)') { continue }
+            if ($defenderOnce -and $kind -eq 'AntiForensics' -and "$($f.Category)" -eq 'DefenderTamper') { continue }
             $title = @($f.Title, $f.Finding, $f.Description | Where-Object { $_ })[0]
             if (-not $title) { continue }
             $detail = "$(@($f.Summary, $f.Detail | Where-Object { $_ })[0])"
@@ -132,6 +140,32 @@ function Get-Nist($Case) {
     @($rows.Values) | Sort-Object @{ E = { $_.kind -ne 'csf' } }, @{ E = { -$_.findings } }, @{ E = { $_.id } }
 }
 
+function Get-Stamp($Value) {
+    if ("$Value" -match '^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)') { "$($Matches[1]) $($Matches[2])" } else { '' }
+}
+
+# Dated findings in the order they happened.
+function Get-CaseEvents($Case) {
+    $i = 0
+    $rows = @(foreach ($f in Get-Suspicious $Case) {
+        $t = Get-Stamp $f.time
+        if ($t -and -not $f.posture) { $i++; [pscustomobject]@{ time = $t; level = $f.severity; id = $f.id; title = $f.title; n = $i
+            detail = $f.detail.Substring(0, [Math]::Min(300, $f.detail.Length)) } }
+    })
+    @($rows | Sort-Object time, n | Select-Object -First 15)
+}
+
+# Questions a reader will ask that this evidence does not settle.
+function Get-Unknown([string]$Level, $TacticIds, $Events) {
+    if ($Level -notin 'high', 'critical') { return }
+    'How it started is not proven. ' + $(if ($Events.Count) { "The earliest dated sign is: $($Events[0].title) ($($Events[0].time) UTC)." }
+        else { 'None of the findings has an event time.' })
+    if ($TacticIds -notcontains 'collection' -and $TacticIds -notcontains 'exfiltration') {
+        'No sign of data theft was found in what was collected. That does not rule it out: check firewall and cloud logs.'
+    }
+    'Whether other machines are affected cannot be answered from this machine alone.'
+}
+
 function Get-Analysis($Case) {
     $sus = @(Get-Suspicious $Case)
     $threats = @($sus | Where-Object { -not $_.posture }); $posture = @($sus | Where-Object { $_.posture })
@@ -140,7 +174,7 @@ function Get-Analysis($Case) {
         $fs = @($threats | Where-Object { "$($_.tactic)" -eq $t })
         if ($fs.Count) {
             $w = 0; foreach ($f in $fs) { $w = [Math]::Max($w, (Get-Rank $f)) }
-            @{ label = $(if ($t) { $Tactics[$t].label } else { 'Other' }); plain = $(if ($t) { $Tactics[$t].plain } else { 'needs a closer look' })
+            @{ tactic = $t; could_be = $(if ($t) { $Tactics[$t].could_be } else { '' }); label = $(if ($t) { $Tactics[$t].label } else { 'Other' }); plain = $(if ($t) { $Tactics[$t].plain } else { 'needs a closer look' })
                count = $fs.Count; worst = $Sev[$w]; examples = @($fs | Select-Object -First 3 | ForEach-Object { $_.title }) }
         } })
     $strong = @($groups | Where-Object { $_.worst -in 'high', 'critical' }).Count
@@ -152,16 +186,20 @@ function Get-Analysis($Case) {
         else { 'No clear sign of an attack was found. That does not prove the machine is clean.' }
     $sure = if ($strong -ge 2) { 'Medium: different kinds of evidence point the same way.' }
         elseif ($threats.Count) { 'Low: this rests on single findings, which can have innocent explanations.' } else { 'Limited to what was collected.' }
-    $todo = @()
+    $todo = @(); $today = if ($worst -ge 3) { 99 } else { 0 }      # how many of the steps are urgent
     if ($worst -ge 3) {
-        $todo += 'Disconnect the machine from the network, but do not switch it off or clean it yet.'
+        $todo += if ($worst -eq 4) { 'Disconnect the machine from the network, but do not switch it off or clean it yet.' }
+            else { 'Ask the owner about the items below. If nobody can explain them, disconnect the machine from the network, but do not switch it off.' }
         foreach ($f in $serious | Select-Object -First 3) { $todo += "Check $($f.id): $($f.title.Substring(0, [Math]::Min(110, $f.title.Length)))" }
     }
-    foreach ($f in $threats | Select-Object -First 12) { foreach ($s in Get-StepsFor $f | Select-Object -First 2) {
+    foreach ($f in $threats | Select-Object -First 12) { if ((Get-Rank $f) -lt 3) { $today = [Math]::Min($today, $todo.Count) }; foreach ($s in Get-StepsFor $f | Select-Object -First 2) {
         if ($todo -cnotcontains $s -and -not ($todo.Count -and $s.StartsWith('Disconnect the machine'))) { $todo += $s } } }
     if (-not $todo.Count) { $todo = @('Keep this result as a baseline and compare it with the next one.') }
-    if ($posture.Count) { $todo += "Later, fix the $($posture.Count) security setting(s) that were weak: they are not proof of an attack." }
-    @{ host = $Case.host; level = $Sev[$worst]; headline = $head; confidence = $sure; groups = $groups; next_steps = @($todo | Select-Object -First 10)
+    $todo = @($todo | Select-Object -First $(if ($posture.Count) { 9 } else { 10 }))
+    $plan = @(for ($i = 0; $i -lt $todo.Count; $i++) { if ($i -lt $today) { 'Today' } else { 'This week' } })
+    if ($posture.Count) { $plan += 'Later'; $todo += "Later, fix the $($posture.Count) security setting(s) that were weak: they are not proof of an attack." }
+    $events = @(Get-CaseEvents $Case)
+    @{ plan = $plan; events = $events; unknown = @(Get-Unknown $Sev[$worst] @($groups | ForEach-Object { $_.tactic }) $events); host = $Case.host; level = $Sev[$worst]; headline = $head; confidence = $sure; groups = $groups; next_steps = $todo
        counts = @(foreach ($r in 4..0) { $c = @($sus | Where-Object { (Get-Rank $_) -eq $r }).Count; if ($c) { "$c $($Sev[$r])" } }) -join ', '
        total = $Case.findings.Count; sources = $Case.sources.Count; limits = @($Case.notes | Select-Object -First 10); nist = @(Get-Nist $Case) }
 }
@@ -175,16 +213,28 @@ function Get-HawkSummary {
         "  Findings  : $(if ($a.counts) { $a.counts } else { 'none suspicious' }) (from $($a.sources) checks, $($a.total) records)", '')
     if ($a.groups.Count) {
         $out += '  What was found'
-        foreach ($g in $a.groups) { $out += "   - $($g.label) ($($g.plain); worst: $($g.worst), $($g.count) finding(s))"; foreach ($e in $g.examples) { $out += "       $e" } }
+        foreach ($g in $a.groups) { $out += "   - $($g.label) ($($g.plain); worst: $($g.worst), $($g.count) finding(s))"; foreach ($e in $g.examples) { $out += "       $e" }; if ($g.could_be) { $out += "       Could also be: $($g.could_be)" } }
         $out += ''
     }
-    $out += '  What to do next'; $i = 0; foreach ($s in $a.next_steps) { $i++; $out += "   $i. $s" }
+    if ($a.events.Count) {
+        $out += '  In order of time (UTC)'
+        foreach ($e in $a.events) { $out += '   {0}  {1,-8}  {2}' -f $e.time, $e.level, $e.title }
+        $out += ''
+    }
+    $out += '  What to do next'; $i = 0; foreach ($s in $a.next_steps) { $out += "   $($i + 1). [$($a.plan[$i])] $s"; $i++ }
+    if ($a.unknown.Count) { $out += '', '  What is not known'; foreach ($n in $a.unknown) { $out += "   - $n" } }
     if ($a.nist.Count) {
         $out += '', '  Related NIST outcomes (guidance, not a compliance result)'
         foreach ($r in $a.nist | Select-Object -First 8) { $out += '   {0,-9} {1} ({2})' -f $r.id, $r.name, $r.findings }
     }
     if ($a.limits.Count) { $out += '', '  What could not be checked'; foreach ($n in $a.limits) { $out += "   - $n" } }
     ($out + $line) -join "`n"
+}
+
+function Get-HawkBriefing {
+    <# The same analysis as data, for the HTML report. #>
+    param([Parameter(Mandatory)][string]$Path)
+    Get-Analysis (Read-HawkCase $Path)
 }
 
 function Get-HawkAnswer {
@@ -271,4 +321,4 @@ function Compare-HawkCase {
     $out -join "`n"
 }
 
-Export-ModuleMember -Function Get-HawkSummary, Get-HawkAnswer, Compare-HawkCase
+Export-ModuleMember -Function Get-HawkSummary, Get-HawkBriefing, Get-HawkAnswer, Compare-HawkCase
