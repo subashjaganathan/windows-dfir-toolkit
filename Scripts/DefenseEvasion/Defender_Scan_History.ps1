@@ -102,7 +102,7 @@ try {
             EventID      = $E.Id
             Level        = $E.LevelDisplayName
             TaskCategory = $E.TaskDisplayName
-            Message      = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+            Message      = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
         })
     }
     Write-Log "Defender events: $($DefenderEvents.Count)"

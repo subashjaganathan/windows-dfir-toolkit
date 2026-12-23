@@ -199,7 +199,7 @@ if ($IsServer) {
                 TimeCreated = $E.TimeCreated.ToString("o")
                 EventID     = $E.Id
                 EventType   = switch ($E.Id) { 200{"Task Started"} 201{"Task Completed"} 106{"Task Registered"} 140{"Task Updated"} 141{"Task Deleted"} }
-                Message     = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+                Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             })
         }
         Write-Log "Task execution events: $($TaskExecEvents.Count)"
@@ -218,7 +218,7 @@ if ($IsServer) {
             $WinRMEvents.Add([PSCustomObject]@{
                 TimeCreated = $E.TimeCreated.ToString("o")
                 EventID     = $E.Id
-                Message     = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+                Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             })
         }
         Write-Log "WinRM events: $($WinRMEvents.Count)"
@@ -238,7 +238,7 @@ if ($IsServer) {
                 TimeCreated = $E.TimeCreated.ToString("o")
                 EventID     = $E.Id
                 EventType   = switch ($E.Id) { 7045{"Service Installed"} 7036{"Service State Changed"} 7040{"Service Start Type Changed"} }
-                Message     = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+                Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             })
         }
         Write-Log "Service execution events: $($ServiceExecEvents.Count)"
@@ -272,7 +272,7 @@ if ($IsServer) {
             $BITSJobs.Add([PSCustomObject]@{
                 TimeCreated = $E.TimeCreated.ToString("o")
                 EventID     = $E.Id
-                Message     = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+                Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             })
         }
         Write-Log "BITS events: $($BITSJobs.Count)"

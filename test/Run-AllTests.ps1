@@ -241,6 +241,18 @@ foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1') {
     else { Write-Host "  [PASS] $t" -ForegroundColor Green }
 }
 
+Section 'Event texts are cut safely'
+# A text whose line breaks were joined is shorter than the original. Cutting it at the original
+# length threw, and the whole list of events was lost.
+$bad = @(Get-ChildItem (Join-Path (Split-Path $PSScriptRoot -Parent) 'Scripts') -Recurse -Filter *.ps1 | Select-String -Pattern '-(split|replace).*\)\.Substring\(0,\s*\[Math\]::Min\(\d+,\s*\$\w+\.Message\.Length')
+$cut = "a`r`nb`r`nc" -replace '\r?\n', ' ' -replace '(?s)^(.{4}).+$', '$1'
+if ($bad.Count -or $cut -ne 'a b ') { $fails++; $bad | ForEach-Object { Write-Host "  [FAIL] $_" -ForegroundColor Red } } else { Write-Host '  [PASS] no unsafe cut left' -ForegroundColor Green }
+
+Section 'A collection never stops to ask'
+$ask = @(@(Get-ChildItem (Join-Path (Split-Path $PSScriptRoot -Parent) 'Scripts') -Recurse -Include *.ps1, *.psm1) + (Get-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'Run_IR_Collection.ps1')) |
+    Select-String -Pattern 'Read-Host|PromptForChoice|\[Console\]::Read|Get-Credential|^\s*pause\s*$')
+if ($ask.Count) { $fails++; $ask | ForEach-Object { Write-Host "  [FAIL] $_" -ForegroundColor Red } } else { Write-Host '  [PASS] no prompt in any collector' -ForegroundColor Green }
+
 Section 'USB kit (made, attacked, checked)'
 $linuxKit = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'linux-dfir-toolkit'
 if (Test-Path -LiteralPath (Join-Path $linuxKit 'collect.sh')) {

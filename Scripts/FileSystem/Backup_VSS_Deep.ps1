@@ -110,7 +110,7 @@ try {
             TimeCreated = $E.TimeCreated.ToString("o")
             EventID     = $E.Id
             Level       = $E.LevelDisplayName
-            Message     = (($E.Message -split [Environment]::NewLine -join " " -replace "`n"," ")).Substring(0,[Math]::Min(200,$E.Message.Length))
+            Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{200}).+$', '$1')
         })
     }
     Write-Log "Backup events: $($BackupHistory.Count)"

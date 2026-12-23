@@ -141,7 +141,7 @@ try {
             Provider     = $E.ProviderName
             EventID      = $E.Id
             Level        = $E.LevelDisplayName
-            Message      = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(200,$E.Message.Length))
+            Message      = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{200}).+$', '$1')
         })
     }
     Write-Log "Office/Exchange events: $($O365Events.Count)"

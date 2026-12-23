@@ -81,7 +81,7 @@ foreach ($Target in $LogTargets) {
                 Level        = $Evt.LevelDisplayName
                 Source       = $Evt.ProviderName
                 Computer     = $Evt.MachineName
-                Message      = ($Evt.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(800,$Evt.Message.Length))
+                Message      = ("$($Evt.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{800}).+$', '$1')
                 RecordID     = $Evt.RecordId
             })
         }

@@ -145,7 +145,7 @@ try {
             TimeCreated  = $E.TimeCreated.ToString("o")
             EventID      = $E.Id
             Level        = $E.LevelDisplayName
-            Message      = ($E.Message -split [System.Environment]::NewLine -join " ").Substring(0,[Math]::Min(250,$E.Message.Length))
+            Message      = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{250}).+$', '$1')
             IsSuspicious = $IsSusp
         })
     }
