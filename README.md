@@ -317,7 +317,7 @@ capture is kept as a raw `.etl` (pktmon converts it when available; etl2pcapng w
 
 **Step 1  -  Download**
 
-Download `windows-dfir-toolkit-v1.2.zip` from the releases page.
+Download `windows-dfir-toolkit-v1.3.zip` from the releases page.
 
 **Step 2  -  Extract**
 
@@ -359,7 +359,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 Get-FileHash .\HawkWindowsCollector.exe -Algorithm SHA256
 
 # Or verify the source zip
-Get-FileHash .\windows-dfir-toolkit-v1.2.zip -Algorithm SHA256
+Get-FileHash .\windows-dfir-toolkit-v1.3.zip -Algorithm SHA256
 ```
 
 The authoritative SHA256 for each artifact is published in
@@ -1467,7 +1467,7 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
 
 ## Changelog
 
-### Unreleased - results you can trust
+### v1.3 - results you can trust
 
 **Collection**
 - Autostart entries, user activity, Office and browser-related settings are read for **every user**,
