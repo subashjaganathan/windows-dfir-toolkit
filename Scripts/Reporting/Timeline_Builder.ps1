@@ -6,13 +6,14 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.1' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
 
 $Timestamp    = Get-Date -Format "yyyyMMdd_HHmmss"
-$Hostname     = $env:COMPUTERNAME
-$BasePath     = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" }
-$CaseNum      = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd)" }
-$Investigator = if ($env:DFIR_INV)  { $env:DFIR_INV  } else { $env:USERNAME }
+$BasePath  = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" }
+$CaseInfo  = Get-DfirCaseInfo $BasePath
+$Hostname  = $CaseInfo.SafeHost
+$CaseNum   = $CaseInfo.CaseNumber
+$Investigator = $CaseInfo.Investigator
 $ReportDir    = "$BasePath\Timeline_${Timestamp}"
 New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null
 $LogFile  = "$BasePath\Timeline_Execution.log"
@@ -38,7 +39,7 @@ function Get-COC {
 Write-Host "[*] Loading all evidence artifacts..." -ForegroundColor Cyan
 
 $EvidenceFiles = @(Get-ChildItem $BasePath -Filter "*.json" -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notmatch "\.hash\.json$|Manifest|Timeline|Report|IOC" })
+    Where-Object { $_.Name -notmatch '\.hash\.json$|^(Evidence|Timeline|IR_Report|IOC|Risk_Findings)_' })
 
 Write-Host "[*] Found $($EvidenceFiles.Count) evidence files" -ForegroundColor Cyan
 
@@ -635,7 +636,7 @@ $TopCatRows = ($TopCats | ForEach-Object { "<tr><td style='padding:4px 10px;font
 
 $HTML = @"
 <!DOCTYPE html><html><head><meta charset="UTF-8">
-<title>DFIR Timeline - $Hostname - $CaseNum</title>
+<title>DFIR Timeline - $(HtmlEnc $Hostname) - $(HtmlEnc $CaseNum)</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Segoe UI',Arial,sans-serif;background:#f8fafc}
