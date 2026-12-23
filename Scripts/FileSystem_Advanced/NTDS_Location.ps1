@@ -121,7 +121,7 @@ try {
             Available   = $true
             EventCount  = $DsEvents.Count
             Events      = @($DsEvents | Select-Object -First 20 | ForEach-Object {
-                [PSCustomObject]@{ Time=$_.TimeCreated.ToString("o"); ID=$_.Id; Message=($_.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(150,$_.Message.Length)) }
+                [PSCustomObject]@{ Time=$_.TimeCreated.ToString("o"); ID=$_.Id; Message=("$($_.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{150}).+$', '$1') }
             })
         }
     }

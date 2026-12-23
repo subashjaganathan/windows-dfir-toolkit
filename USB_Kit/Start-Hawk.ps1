@@ -93,11 +93,12 @@ $Safe = ($Case -replace '[^A-Za-z0-9_-]', '_'); if ($Safe.Length -gt 40) { $Safe
 $Out = "$Base\$($Safe)_$($env:COMPUTERNAME)_$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ'))"
 Write-Host "[3/4] Collecting ($Mode). Leave this window open..."
 $env:DFIR_CASE = $Case; $env:DFIR_INV = $Investigator; $env:DFIR_ALLOW_DOWNLOAD = '0'
+$env:VT_API_KEY = $null     # nothing is looked up online from a machine that may be hacked
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $Pmem = "$PSScriptRoot\Windows\Tools\winpmem_mini_$(if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }).exe"
 # The kit check above compared this file with the manifest, so its hash is the known-good one.
 if (Test-Path -LiteralPath $Pmem) { $env:DFIR_WINPMEM_SHA256 = Get-Sha256 $Pmem }
-$A = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\Windows\Run_IR_Collection.ps1", '-OutputPath', $Out)
+$A = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\Windows\Run_IR_Collection.ps1", '-OutputPath', $Out)
 if ($Mode -eq 'quick') { $A += '-Profile', 'Triage' }
 if ($Mode -ne 'memory') { $A += '-Skip', 'RAM_Dump' }
 $ErrorActionPreference = 'Continue'

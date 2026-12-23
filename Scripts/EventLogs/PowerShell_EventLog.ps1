@@ -119,7 +119,7 @@ try {
             TimeCreated = $Evt.TimeCreated.ToString("o")
             EventID     = 4103
             Computer    = $Evt.MachineName
-            Message     = ($Evt.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(500,$Evt.Message.Length))
+            Message     = ("$($Evt.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{500}).+$', '$1')
             RecordID    = $Evt.RecordId
         })
     }
@@ -141,7 +141,7 @@ try {
             TimeCreated = $Evt.TimeCreated.ToString("o")
             EventID     = $Evt.Id
             Level       = $Evt.LevelDisplayName
-            Message     = ($Evt.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(500,$Evt.Message.Length))
+            Message     = ("$($Evt.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{500}).+$', '$1')
             RecordID    = $Evt.RecordId
         })
     }
