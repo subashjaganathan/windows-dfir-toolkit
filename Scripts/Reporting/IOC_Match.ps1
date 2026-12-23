@@ -42,12 +42,13 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.1' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
-$Hostname  = $env:COMPUTERNAME
 $BasePath  = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" }
-$CaseNum   = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd)" }
+$CaseInfo  = Get-DfirCaseInfo $BasePath
+$Hostname  = $CaseInfo.SafeHost
+$CaseNum   = $CaseInfo.CaseNumber
 # Output named "IndicatorMatch_*" (not "IOC_*") so the IR report's evidence loader (which
 # skips IOC_* files) still picks it up.
 $LogFile   = "$BasePath\IndicatorMatch_Execution.log"
@@ -109,7 +110,7 @@ $IocHits = [System.Collections.Generic.List[PSCustomObject]]::new()
 $Scanned = 0
 if ($Indicators.Count -gt 0) {
     $EvidenceFiles = @(Get-ChildItem $BasePath -Filter *.json -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notmatch "\.hash\.json$|Manifest|_Report_|IndicatorMatch|IOC_" })
+        Where-Object { $_.Name -notmatch '\.hash\.json$|^(Evidence|IR_Report|IndicatorMatch|IOC|Risk_Findings)_' })
     foreach ($ef in $EvidenceFiles) {
         $text = $null
         try { $text = [System.IO.File]::ReadAllText($ef.FullName) } catch { continue }
