@@ -40,7 +40,7 @@
     Subash J
 
 .VERSION
-    1.0
+    1.2
 #>
 param(
     [Parameter(Mandatory=$true)][string]$EvidencePath,
@@ -59,7 +59,7 @@ $env:DFIR_OUTPUT = (Resolve-Path $EvidencePath).Path
 # Shared module: single source of truth for the tool version.
 $__DFIRMod = Join-Path $ToolkitRoot "Scripts\Infrastructure\DFIR_Common.psm1"
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.1" }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.2" }
 
 Write-Host "+==============================================================+" -ForegroundColor Magenta
 Write-Host "|         WINDOWS DFIR TOOLKIT - OFFLINE ANALYZER             |" -ForegroundColor Magenta
@@ -102,6 +102,14 @@ foreach ($step in $Pipeline) {
     catch { Write-Host "  [!] $($step.Name) failed: $_" -ForegroundColor Red; $failed++ }
     Write-Host ""
 }
+
+# 2. Plain-language summary on screen and beside the reports.
+try {
+    Import-Module (Join-Path $ToolkitRoot "Scripts\Infrastructure\Hawk_Analyst.psm1") -Force -ErrorAction Stop
+    $text = Get-HawkSummary $env:DFIR_OUTPUT
+    $text -replace "`n", "`r`n" | Out-File (Join-Path $env:DFIR_OUTPUT 'SUMMARY_analysis.txt') -Encoding UTF8
+    Write-Host $text; $ok++
+} catch { Write-Host "  [!] Summary failed: $_" -ForegroundColor Red; $failed++ }
 
 Write-Host "+==============================================================+" -ForegroundColor Magenta
 Write-Host "|                   ANALYSIS COMPLETE                         |" -ForegroundColor Magenta

@@ -15,13 +15,14 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.1' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
-$Hostname  = $env:COMPUTERNAME
 $BasePath  = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" }
-$CaseNum   = if ($env:DFIR_CASE)   { $env:DFIR_CASE   } else { "CASE-$(Get-Date -Format yyyyMMdd)" }
-$Investigator = if ($env:DFIR_INV) { $env:DFIR_INV    } else { $env:USERNAME }
+$CaseInfo  = Get-DfirCaseInfo $BasePath
+$Hostname  = $CaseInfo.SafeHost
+$CaseNum   = $CaseInfo.CaseNumber
+$Investigator = $CaseInfo.Investigator
 New-Item -ItemType Directory -Path $BasePath -Force | Out-Null
 $LogFile  = "$BasePath\IOC_ThreatIntel_Execution.log"
 $JsonFile = "$BasePath\IOC_ThreatIntel_${Hostname}_${Timestamp}.json"
@@ -91,7 +92,7 @@ function Is-ValidDomain {
 }
 
 $EvidenceFiles = @(Get-ChildItem $BasePath -Filter "*.json" -Recurse -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notmatch "\.hash\.json$|Manifest|IOC_ThreatIntel|IOC_DFIR" })
+    Where-Object { $_.Name -notmatch '\.hash\.json$|^(Evidence|IOC|Risk_Findings)_' })
 
 Write-Host "[*] Scanning $($EvidenceFiles.Count) evidence files..." -ForegroundColor Cyan
 
@@ -503,7 +504,7 @@ a{color:#2563eb;text-decoration:none}
 </style></head><body>
 <div class="header">
 <h1>IOC Threat Intelligence Enrichment Report</h1>
-<p>Case: $CaseNum | Host: $Hostname | Investigator: $Investigator | Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')</p>
+<p>Case: $(HtmlEnc $CaseNum) | Host: $(HtmlEnc $Hostname) | Investigator: $(HtmlEnc $Investigator) | Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')</p>
 </div>
 <div class="stats">
 <div class="stat"><div class="stat-num">$($IOCIPs.Count)</div><div class="stat-lbl">IPs Found</div></div>
@@ -531,7 +532,7 @@ $(foreach($D2 in $IOCDomains){"<tr><td>Domain</td><td style='font-family:monospa
 $($HashDisplayMax = 50; $HashList = @($IOCSHA256 | Sort-Object); ($HashList | Select-Object -First $HashDisplayMax | ForEach-Object {"<tr><td>SHA256</td><td style='font-family:monospace;font-size:10px'>$(HtmlEnc $_)</td></tr>"}))
 $(if($HashList.Count -gt $HashDisplayMax){"<tr><td colspan='2' style='padding:8px 12px;text-align:center;color:#b45309;font-size:11px'>showing $HashDisplayMax of $($HashList.Count) SHA256 hashes (truncated)</td></tr>"})
 </tbody></table></div>
-<div class="footer">Windows DFIR Toolkit v1.0 | VirusTotal API | Case: $CaseNum</div>
+<div class="footer">Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) | VirusTotal API | Case: $CaseNum</div>
 </body></html>
 "@
 $HTML | Out-File $HTMLFile -Encoding UTF8

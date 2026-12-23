@@ -14,11 +14,11 @@
     Defense Evasion / Anti-Forensics
 
 .MITRE_ATTCK
-    T1070.001 - Indicator Removal: Clear Windows Event Logs
+    T1685.005 - Indicator Removal: Clear Windows Event Logs
     T1070.002 - Indicator Removal: Clear Linux/Mac Logs (n/a)
-    T1562.001 - Impair Defenses: Disable or Modify Tools
-    T1562.002 - Impair Defenses: Disable Windows Event Logging
-    T1562.006 - Impair Defenses: Indicator Blocking
+    T1685 - Impair Defenses: Disable or Modify Tools
+    T1685.001 - Impair Defenses: Disable Windows Event Logging
+    T1685 - Impair Defenses: Indicator Blocking
     T1070.004 - Indicator Removal: File Deletion (USN/VSS)
 
 .FORENSIC_SAFETY
@@ -38,7 +38,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.1' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -85,7 +85,7 @@ foreach ($q in @(@{Log='Security';Id=1102}, @{Log='System';Id=104})) {
             try { $who = ($_.Properties[1].Value.ToString() + '\' + $_.Properties[0].Value.ToString()) } catch {}
             $rec = [PSCustomObject]@{ Log=$q.Log; EventID=$q.Id; TimeCreated=$_.TimeCreated.ToString("o"); ClearedBy=$who }
             $LogClearing.Add($rec)
-            Add-Finding "LogClearing" "HIGH" "$($q.Log) event log cleared (Event $($q.Id))" "Cleared by: $who" "T1070.001" $_.TimeCreated.ToString("o")
+            Add-Finding "LogClearing" "HIGH" "$($q.Log) event log cleared (Event $($q.Id))" "Cleared by: $who" "T1685.005" $_.TimeCreated.ToString("o")
         }
     } catch { Write-Log "1102/104 query on $($q.Log) failed (needs admin?): $_" "WARN" }
 }
@@ -106,7 +106,7 @@ foreach ($ch in $ImportantChannels) {
         if (-not $li) { continue }   # channel not present (e.g. Sysmon not installed) is not tampering
         $ChannelState.Add([PSCustomObject]@{ Channel=$ch; Enabled=$li.IsEnabled; MaxSizeMB=[math]::Round($li.MaximumSizeInBytes/1MB,1); RecordCount=$li.RecordCount })
         if (-not $li.IsEnabled) {
-            Add-Finding "LogChannelDisabled" "HIGH" "Event log channel disabled: $ch" "A normally-enabled log channel is turned off - detection blind spot" "T1562.002"
+            Add-Finding "LogChannelDisabled" "HIGH" "Event log channel disabled: $ch" "A normally-enabled log channel is turned off - detection blind spot" "T1685.001"
         }
     } catch {}
 }
@@ -122,7 +122,7 @@ foreach ($p in @(
     $val = Get-RegVal $p.K $p.V
     $PSLogging[$p.N] = if ($null -eq $val) { "NotConfigured" } elseif ($val -eq 1) { "Enabled" } else { "Disabled" }
     if ($val -eq 0) {
-        Add-Finding "PSLoggingDisabled" "MEDIUM" "PowerShell $($p.N) explicitly disabled by policy" "$($p.K)\$($p.V) = 0" "T1562.006"
+        Add-Finding "PSLoggingDisabled" "MEDIUM" "PowerShell $($p.N) explicitly disabled by policy" "$($p.K)\$($p.V) = 0" "T1685"
     }
 }
 
@@ -138,16 +138,16 @@ try {
         $DefenderState.AntivirusEnabled   = $mp.AntivirusEnabled
         # Realtime off is expected when a third-party AV owns protection; only notable otherwise.
         if (-not $mp.RealTimeProtectionEnabled -and -not $ThirdPartyAV) {
-            Add-Finding "DefenderTamper" "HIGH" "Defender real-time protection disabled" "No third-party AV registered - protection is off" "T1562.001"
+            Add-Finding "DefenderTamper" "HIGH" "Defender real-time protection disabled" "No third-party AV registered - protection is off" "T1685"
         }
         if ($mp.PSObject.Properties.Name -contains 'IsTamperProtected' -and -not $mp.IsTamperProtected -and -not $ThirdPartyAV) {
-            Add-Finding "DefenderTamper" "MEDIUM" "Defender Tamper Protection disabled" "Tamper Protection is off" "T1562.001"
+            Add-Finding "DefenderTamper" "MEDIUM" "Defender Tamper Protection disabled" "Tamper Protection is off" "T1685"
         }
     }
     if ($pr) {
         foreach ($tog in @('DisableRealtimeMonitoring','DisableBehaviorMonitoring','DisableScriptScanning','DisableIOAVProtection','DisableBlockAtFirstSeen')) {
             if ($pr.$tog -eq $true -and -not $ThirdPartyAV) {
-                Add-Finding "DefenderTamper" "MEDIUM" "Defender setting disabled: $tog" "Get-MpPreference.$tog = True" "T1562.001"
+                Add-Finding "DefenderTamper" "MEDIUM" "Defender setting disabled: $tog" "Get-MpPreference.$tog = True" "T1685"
             }
             $DefenderState[$tog] = $pr.$tog
         }
@@ -161,7 +161,7 @@ try {
     if ($ap) {
         $AmsiProviders = @($ap.GetSubKeyNames())
         if ($AmsiProviders.Count -eq 0) {
-            Add-Finding "AmsiTamper" "HIGH" "No AMSI providers registered" "AMSI has no scan provider - script scanning is blinded" "T1562.001"
+            Add-Finding "AmsiTamper" "HIGH" "No AMSI providers registered" "AMSI has no scan provider - script scanning is blinded" "T1685"
         }
     }
 } catch {}
@@ -188,7 +188,7 @@ $PrefetchState = [ordered]@{ EnablePrefetcher = $Pf; ServerOS = $IsServerOS }
 # On client SKUs prefetch is on by default; disabling it removes execution evidence. On Server
 # it is legitimately often disabled, so only flag on client OS.
 if ($Pf -eq 0 -and -not $IsServerOS) {
-    Add-Finding "PrefetchDisabled" "MEDIUM" "Prefetch is disabled" "EnablePrefetcher = 0 on a client OS removes program-execution evidence" "T1562.001"
+    Add-Finding "PrefetchDisabled" "MEDIUM" "Prefetch is disabled" "EnablePrefetcher = 0 on a client OS removes program-execution evidence" "T1685"
 }
 
 # -- (7) Audit policy changes --------------------------------------------------
@@ -201,7 +201,7 @@ try {
             $AuditChanges.Add([PSCustomObject]@{ TimeCreated=$_.TimeCreated.ToString("o"); Message=($_.Message -split "`r?`n" | Select-Object -First 1) })
         }
     if ($AuditChanges.Count -gt 0) {
-        Add-Finding "AuditPolicyChanged" "MEDIUM" "$($AuditChanges.Count) audit-policy change event(s) (4719)" "Correlate with authorized GPO changes; unexpected changes may indicate log evasion" "T1562.002"
+        Add-Finding "AuditPolicyChanged" "MEDIUM" "$($AuditChanges.Count) audit-policy change event(s) (4719)" "Correlate with authorized GPO changes; unexpected changes may indicate log evasion" "T1685.001"
     }
 } catch { Write-Log "4719 query failed (needs admin?): $_" "WARN" }
 
