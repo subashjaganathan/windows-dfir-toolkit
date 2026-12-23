@@ -165,7 +165,7 @@ $VSSAll = @(Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinue | For
         ID             = $_.ID
         VolumeName     = $_.VolumeName
         DeviceName     = $_.DeviceObject
-        CreationDate   = $_.InstallDate
+        CreationDate   = if ($_.InstallDate) { $_.InstallDate.ToUniversalTime().ToString("o") } else { $null }
         ClientAccessible = $_.ClientAccessible
         Count          = $_.Count
     }
