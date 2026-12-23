@@ -107,6 +107,19 @@ if (-not (Test-Path $Orchestrator)) {
         if (-not (Test-Path $path)) { $missing += $r }
     }
 
+    # -Profile Triage: every phase it names must be a real one, or it is dropped unnoticed.
+    $plan = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$ExecutionPlan' }, $true)
+    $phaseNames = @($plan.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true).KeyValuePairs | ForEach-Object { $_.Item1.Value })
+    $triage = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$TriagePhases' }, $true)
+    $triageNames = @($triage.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+    $unknown = @($triageNames | Where-Object { $phaseNames -notcontains $_ })
+    if (-not $triageNames.Count -or $unknown.Count) {
+        $fails++
+        Write-Host ("  [FAIL] triage profile names unknown phase(s): {0}" -f ($unknown -join ', ')) -ForegroundColor Red
+    } else {
+        Write-Host ("  [PASS] triage profile: {0} phases, all in the execution plan" -f $triageNames.Count) -ForegroundColor Green
+    }
+
     # Orphans: scripts on disk that the orchestrator never references (informational).
     $onDisk = @(Get-ChildItem $ScriptsRoot -Recurse -Filter *.ps1 | ForEach-Object {
         ($_.FullName.Substring($ScriptsRoot.Length).TrimStart('\')) -replace '\.ps1$', ''
