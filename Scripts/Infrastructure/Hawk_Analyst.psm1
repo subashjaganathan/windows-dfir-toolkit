@@ -65,7 +65,10 @@ function Read-HawkCase {
         $doc = $latest[$kind]; $coc = $doc.ChainOfCustody
         if (-not $case.host) { $case.host = Get-Clean $(if ($coc.Hostname) { $coc.Hostname } else { $doc.Hostname }) 120 }
         if (-not $case.case) { $case.case = Get-Clean $coc.CaseNumber 80 }
-        $at = "$($coc.CollectedAt)"; if ([string]::CompareOrdinal($at, $case.at) -gt 0) { $case.at = $at }
+        # Reports carry the time of the analysis, which can be days after the collection.
+        $made = 'RiskFindings', 'CorrelationFindings', 'IOC_Matches', 'IOC_ThreatIntel', 'ForensicTimeline'
+        $at = if ($kind -notin $made -or -not @($latest.Keys | Where-Object { $_ -notin $made }).Count) { "$($coc.CollectedAt)" } else { '' }
+        if ([string]::CompareOrdinal($at, $case.at) -gt 0) { $case.at = $at }
         $case.sources += Get-Clean $kind 60
         $i = 0
         foreach ($f in @($doc.Findings)) {

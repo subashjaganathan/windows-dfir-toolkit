@@ -159,6 +159,9 @@ def _load_linux(path, docs):
     return case
 
 
+_ANALYSIS_KINDS = {"RiskFindings", "CorrelationFindings", "IOC_Matches", "IOC_ThreatIntel", "ForensicTimeline"}
+
+
 def _load_windows(path, docs):
     case = _new_case("Windows DFIR Toolkit", path)
     latest = {}
@@ -168,7 +171,9 @@ def _load_windows(path, docs):
         coc = doc.get("ChainOfCustody") or {}
         case["host"] = case["host"] or _clean(coc.get("Hostname") or doc.get("Hostname"), 120)
         case["case"] = case["case"] or _clean(coc.get("CaseNumber"), 80)
-        case["collected_at"] = max(case["collected_at"], str(coc.get("CollectedAt") or ""))
+        # Reports carry the time of the analysis, which can be days after the collection.
+        if kind not in _ANALYSIS_KINDS or set(latest) <= _ANALYSIS_KINDS:
+            case["collected_at"] = max(case["collected_at"], str(coc.get("CollectedAt") or ""))
         case["tool_version"] = case["tool_version"] or _clean(coc.get("ToolVersion"), 20)
         case["sources"].append(_clean(kind, 60))
         limits = doc.get("Limits")
