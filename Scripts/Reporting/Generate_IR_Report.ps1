@@ -285,6 +285,8 @@ $ArtifactCatalog = @(
     @{T=@("RunningProcesses");              N="Running Processes";            C="Execution"}
     @{T=@("PrefetchFiles");                 N="Prefetch";                     C="Execution"}
     @{T=@("ExecutionHistory");              N="SRUM / Exec History";          C="Execution"}
+    @{T=@("ActivityTraces");                N="Recycle Bin and Activity";     C="Execution"}
+    @{T=@("ProgramHistory");                N="Program and File History";     C="Execution"}
     @{T=@("PSTranscriptCollection");        N="PowerShell Transcripts";       C="Execution"}
     @{T=@("RegistryRunKeys");               N="Registry Run Keys";            C="Persistence"}
     @{T=@("ScheduledTasks");                N="Scheduled Tasks";              C="Persistence"}
@@ -385,7 +387,9 @@ $RiskFindings = [System.Collections.Generic.List[PSCustomObject]]::new()
 function Add-Risk {
     param([string]$Cat,[string]$Finding,[string]$Sev,[int]$Score,[string]$Rec,[string]$MITRE="",
           [ValidateSet("Threat","Posture")][string]$Class="Threat", $When=$null, [string]$Detail="")
-    $utc = if ($When) { try { [datetime]::Parse("$When", [Globalization.CultureInfo]::InvariantCulture, 'AdjustToUniversal,AssumeUniversal').ToString("yyyy-MM-ddTHH:mm:ssZ") } catch { $null } }
+    # $null and not "nothing": PowerShell writes nothing as {} in JSON.
+    $utc = $null
+    if ($When) { try { $utc = [datetime]::Parse("$When", [Globalization.CultureInfo]::InvariantCulture, 'AdjustToUniversal,AssumeUniversal').ToString("yyyy-MM-ddTHH:mm:ssZ") } catch { $utc = $null } }
     if ($Class -eq "Posture") { $script:PostureScore += $Score } else { $script:RiskScore += $Score }
     $script:RiskFindings.Add([PSCustomObject]@{
         Category=$Cat; Finding=$Finding; Severity=$Sev
@@ -456,6 +460,10 @@ $CorrRec = @{
     C5 = "Reset the compromised account, block the source, and review everything done in that logon session"
     C6 = "Disable the new account, remove it from privileged groups, and investigate the account that created it"
     C8 = "Disconnect the machine now and protect the backups. Disable the account named here, and look for encrypted files on this and other machines"
+    C9 = "Reset the passwords of every account that signed in here, administrators first. On a domain controller, plan a reset of the whole domain"
+    C10 = "Check the other machines named here next, and disable the account until its owner confirms the work"
+    C11 = "Ask for firewall and proxy records for that day to learn where the data went, and tell whoever handles data breach duties"
+    C12 = "Disconnect the machine now, keep one encrypted file and the note, and check shared folders for the same ending"
     C7 = "Review the remote session end to end; reset the account and trace the source host"
 }
 foreach ($cf in $CorrFindings) {
@@ -466,6 +474,10 @@ foreach ($cf in $CorrFindings) {
 # Forensic paths (user traces, hidden autostarts, remote-control tools).
 foreach ($pf in @($Evidence["ForensicPaths"].Findings | Where-Object { $_.Severity -in 'HIGH','MEDIUM' })) {
     Add-Risk "Forensic paths" $pf.Title $pf.Severity $(if ($pf.Severity -eq 'HIGH') { 15 } else { 3 }) $pf.Recommendation ((@($pf.MITRE) | Where-Object { $_ }) -join ', ')
+}
+
+foreach ($pf in @($Evidence["ActivityTraces"].Findings | Where-Object { $_.Severity -in 'HIGH','MEDIUM' })) {
+    Add-Risk "Activity traces" $pf.Title $pf.Severity $(if ($pf.Severity -eq 'HIGH') { 15 } else { 3 }) $pf.Recommendation ((@($pf.MITRE) | Where-Object { $_ }) -join ', ') -When $pf.FirstSeenUtc -Detail $pf.Detail
 }
 
 # Saved for hawk.ps1, which explains, compares and answers questions about them.
@@ -574,7 +586,7 @@ foreach ($x in @($WebShell.SuspectedShells | Where-Object { $_ })) {
     Add-Indicator 'FilePath' $x.FullPath 'IIS_WebShell_Detection' 'Suspected web shell' $x.LastModified 'High'
     if ("$($x.SHA256)" -match '^[0-9A-Fa-f]{64}$') { Add-Indicator 'SHA256' "$($x.SHA256)".ToUpperInvariant() 'IIS_WebShell_Detection' 'Suspected web shell' $x.LastModified 'High' -File $x.FullPath }
 }
-foreach ($x in @($Evidence["ForensicPaths"].Findings | Where-Object { $_.Severity -eq 'HIGH' })) { foreach ($y in @(Get-DfirTextIndicators "$($x.Title)`n$($x.Detail)" $KnownV6)) { Add-Indicator $y.Type $y.Value 'ForensicPaths' "$($x.Title)" $null 'Medium' } }
+foreach ($x in @(@($Evidence["ForensicPaths"].Findings) + @($Evidence["ActivityTraces"].Findings) | Where-Object { $_.Severity -eq 'HIGH' })) { foreach ($y in @(Get-DfirTextIndicators "$($x.Title)`n$($x.Detail)" $KnownV6)) { Add-Indicator $y.Type $y.Value 'ForensicPaths' "$($x.Title)" $null 'Medium' } }
 # 4. Your own list matched.
 foreach ($x in @($IOCMatch.Matches | Where-Object { $_ })) {
     $k = switch ("$($x.Type)") { 'ip' { 'IP' } 'domain' { 'Domain' } 'sha256' { 'SHA256' } 'filename' { 'FileName' } default { "$($x.Type)".ToUpperInvariant() } }
@@ -889,6 +901,35 @@ if (-not $RunRows)   { $RunRows   = Get-EmptyRow 5 "RegistryRunKeys" "No run key
 if (-not $TaskRows)  { $TaskRows  = Get-EmptyRow 5 "ScheduledTaskXML" "No scheduled tasks in the evidence" }
 if (-not $DeepRows)  { $DeepRows  = Get-EmptyRow 4 "Registry_Deep_Persistence" "No deep persistence findings" }
 if (-not $DefRows)   { $DefRows   = Get-EmptyRow 5 "Defender_Scan_History" "No Defender detections found" }
+# Program and file history: what each source can and cannot say comes first.
+$HistData = $Evidence["ProgramHistory"]
+function Get-HistTable([string]$Title, [string[]]$Heads, $Rows, [scriptblock]$Cells, [string]$None, [int]$Total = 0) {
+    $body = (@($Rows | Where-Object { $_ }) | ForEach-Object { "<tr>" + ((@(& $Cells $_) | ForEach-Object { "<td style='padding:7px 12px;font-size:12px;overflow-wrap:anywhere'>$(HtmlEnc $_)</td>" }) -join '') + "</tr>" }) -join ''
+    if (-not $body) { $body = Get-EmptyRow $Heads.Count 'ProgramHistory' $None }
+    "<div style='padding:16px 18px 8px;font-size:12px;font-weight:600;color:#0f2744;border-top:1px solid #e2e8f0'>$(HtmlEnc $Title)</div><table><tr>$(($Heads | ForEach-Object { "<th>$_</th>" }) -join '')</tr>$body</table>" +
+        $(if ($Total -gt @($Rows).Count) { "<div class='table-note'>Showing $(@($Rows).Count) of $Total. The rest is in Program_History_*.json.</div>" })
+}
+function Get-Mb($n) { '{0:N1} MB' -f ([double]$n / 1MB) }
+function Get-Utc($t) { if ($t) { "$t" -replace 'T', ' ' -replace '\.\d+Z?$|Z$', '' } else { '-' } }
+$HistHtml = (Get-HistTable 'What was read' @('Source','Entries','What it means') $HistData.Sources { param($r) $r.Source; $(if ($r.Read) { $r.Entries } else { 'not read' }); $r.Note } 'Nothing was read')
+if ($HistData) {
+    if (@($HistData.MassRenames).Count) {
+        $HistHtml += Get-HistTable 'Many files given the same new ending' @('Ending','Files','Kinds','Folders','From (UTC)','To (UTC)','Note left behind') @($HistData.MassRenames | Select-Object -First 10) { param($r) $r.Extension; $r.Files; $r.KindsOfFile; $r.Folders; (Get-Utc $r.FirstUtc); (Get-Utc $r.LastUtc); $(if ($r.NoteName) { $r.NoteName } else { '-' }) } ''
+    }
+    $exe = @($HistData.ProgramFiles | Where-Object { $_.Path -match '\.(exe|dll|scr|com|sys|msi|hta|vbs|vbe|bat|cmd|ps1|lnk|iso|img|docm|xlsm)$' } | Sort-Object { -not $_.DownloadedFrom }, { $_.Path -notmatch '\.(exe|scr|msi|hta|vbs|docm|xlsm|iso)$' }, @{ Expression = 'CreatedUtc'; Descending = $true })
+    $HistHtml += Get-HistTable "New program files in places any user can write, last $($HistData.DaysBack) days" @('Made (UTC)','File','Still there','Downloaded from') @($exe | Select-Object -First 25) { param($r) (Get-Utc $r.CreatedUtc); $r.Path; $(if ($r.Deleted) { 'no, deleted' } else { 'yes' }); $(if ($r.DownloadedFrom) { $r.DownloadedFrom } else { '-' }) } 'None found, or the file table was not read (see above)' $exe.Count
+    $net = @($HistData.NetworkUse)
+    $HistHtml += Get-HistTable 'Programs that sent the most' @('Program','User','Sent','Received','Most in one day','Signature') @($net | Select-Object -First 15) { param($r) $r.Program; $r.User; (Get-Mb $r.BytesSent); (Get-Mb $r.BytesReceived); "$(Get-Mb $r.BytesSentBusiestDay) on $($r.BusiestDay)"; $(if ($r.Signature) { "$($r.Signature) $($r.Signer)" } else { '-' }) } 'SRUM was not read (see above)' $net.Count
+    $jl = @($HistData.JumpLists | Sort-Object LastOpenedUtc -Descending)
+    $HistHtml += Get-HistTable 'Files opened by users, newest first' @('Last opened (UTC)','User','File','Times') @($jl | Select-Object -First 15) { param($r) (Get-Utc $r.LastOpenedUtc); $r.User; $r.Path; $r.Count } 'None found' $jl.Count
+}
+$ActData = $Evidence["ActivityTraces"]
+if ($ActData) {
+    $bin = @($ActData.RecycleBin | Sort-Object DeletedUtc -Descending)
+    $HistHtml += Get-HistTable 'Files in the Recycle Bin, newest first' @('Deleted (UTC)','User','File','Still in the bin') @($bin | Select-Object -First 25) { param($r) (Get-Utc $r.DeletedUtc); $r.User; $r.Path; $(if ($r.StillInBin) { 'yes' } else { 'no' }) } 'Empty' $bin.Count
+    $HistHtml += Get-HistTable 'Networks this machine joined' @('Name','Kind','First joined (UTC)','Last joined (UTC)') @($ActData.Networks | Sort-Object LastJoinedUtc -Descending | Select-Object -First 15) { param($r) $r.Name; $r.Kind; (Get-Utc $r.FirstJoinedUtc); (Get-Utc $r.LastJoinedUtc) } 'None found or no access' @($ActData.Networks).Count
+    $HistHtml += Get-HistTable 'Activity sources' @('Source','Entries','Note') $ActData.Sources { param($r) $r.Source; $(if ($r.Read) { $r.Entries } else { 'not read' }); $r.Note } 'Nothing was read'
+}
 if (-not $USBRows)   { $USBRows   = Get-EmptyRow 5 "USB_Device_Driver_WER" "No USB storage devices found" }
 if (-not $LogonRows) { $LogonRows = Get-EmptyRow 6 "Logon_Sessions_Deep" "No logon events in the evidence" }
 if (-not $PSRows)    { $PSRows    = Get-EmptyRow 3 "PowerShellEventLog" "No suspicious PowerShell script blocks found" }
@@ -1141,6 +1182,7 @@ $BriefSection
   <a href="#s10"><span class="toc-num">10</span> Logon Activity</a>
   <a href="#s11"><span class="toc-num">11</span> Suspicious PowerShell Activity</a>
   <a href="#s12"><span class="toc-num">12</span> USB Device History</a>
+  <a href="#s12b"><span class="toc-num">12b</span> Program and File History</a>
   <a href="#s13"><span class="toc-num">13</span> IOC Summary</a>
   <a href="#s14"><span class="toc-num">14</span> Evidence Collection Summary</a>
   <a href="#s15"><span class="toc-num">15</span> Chain of Custody</a>
@@ -1310,6 +1352,12 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
   <tr><th>Friendly Name</th><th>Serial Number</th><th>Manufacturer</th><th>Type</th><th>Last Connected</th></tr>
   $USBRows
 </table>
+</div>
+
+<!-- S12b: Program and file history -->
+<div class="section" id="s12b">
+<div class="section-hdr"><h2>12b - Program and File History</h2>$(Get-SectionBadge 'ProgramHistory' "$(@($HistData.Sources | Where-Object { $_.Read }).Count) of $(@($HistData.Sources).Count) sources read")</div>
+$HistHtml
 </div>
 
 <!-- S13: IOC -->

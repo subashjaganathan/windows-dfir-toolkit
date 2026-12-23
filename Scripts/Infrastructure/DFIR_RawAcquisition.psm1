@@ -195,6 +195,61 @@ public static class DfirRawNtfs
         return rec;
     }
 
+    // A heavily fragmented file keeps parts of its cluster map in further $MFT records.
+    // Collects every part of one stream from the extracted $MFT, in order.
+    class Part { public long Vcn; public List<long[]> Runs; }
+    static void AddParts(byte[] w, string name, List<Part> to) {
+        int off = BitConverter.ToUInt16(w, 0x14);
+        while (off + 24 <= w.Length) {
+            uint t = BitConverter.ToUInt32(w, off);
+            if (t == 0xFFFFFFFF) break;
+            int len = (int)BitConverter.ToUInt32(w, off + 4);
+            if (len <= 0 || off + len > w.Length) break;
+            if (t == 0x80 && w[off + 8] != 0) {
+                int nl = w[off + 9];
+                string an = nl > 0 ? System.Text.Encoding.Unicode.GetString(w, off + BitConverter.ToUInt16(w, off + 10), nl * 2) : null;
+                if (an == name) to.Add(new Part { Vcn = BitConverter.ToInt64(w, off + 16), Runs = ParseRuns(w, off) });
+            }
+            off += len;
+        }
+    }
+    // Finds the file (by record number, or by name when recordNo is -1) and its stream parts. null: not found.
+    static List<long[]> StreamParts(Vol v, string mftPath, long recordNo, string fileName, string stream) {
+        var byBase = new Dictionary<long, List<Part>>();
+        using (var mft = new FileStream(mftPath, FileMode.Open, FileAccess.Read, FileShare.Read, 4 << 20, FileOptions.SequentialScan)) {
+            byte[] rec = new byte[v.RecSize];
+            long count = mft.Length / v.RecSize;
+            for (long i = 0; i < count; i++) {
+                if (mft.Read(rec, 0, v.RecSize) < v.RecSize) break;
+                if (!(rec[0] == 'F' && rec[1] == 'I' && rec[2] == 'L' && rec[3] == 'E')) continue;
+                if ((BitConverter.ToUInt16(rec, 0x16) & 0x01) == 0) continue;
+                long owner = BitConverter.ToInt64(rec, 0x20) & 0xFFFFFFFFFFFFL;
+                bool extension = BitConverter.ToInt64(rec, 0x20) != 0;
+                if (!extension && recordNo >= 0 && i != recordNo) continue;
+                if (extension && recordNo >= 0 && owner != recordNo) continue;
+                byte[] w = (byte[])rec.Clone();
+                ApplyFixup(w, v.Bps);
+                if (!extension) {
+                    if (recordNo < 0) { if (!HasFileName(w, fileName)) continue; recordNo = i; }
+                    owner = i;
+                }
+                var parts = new List<Part>(); AddParts(w, stream, parts);
+                if (parts.Count == 0) continue;
+                if (!byBase.ContainsKey(owner)) byBase[owner] = new List<Part>();
+                byBase[owner].AddRange(parts);
+            }
+        }
+        if (recordNo < 0 || !byBase.ContainsKey(recordNo)) return null;
+        var all = byBase[recordNo];
+        all.Sort(delegate(Part a, Part b) { return a.Vcn.CompareTo(b.Vcn); });
+        var runs = new List<long[]>(); long next = 0;
+        foreach (Part p in all) {
+            if (p.Vcn != next) throw new IOException("part of the cluster map is missing (expected " + next + ", found " + p.Vcn + ")");
+            foreach (long[] r in p.Runs) { runs.Add(r); next += r[1]; }
+        }
+        return runs;
+    }
+
     // Unnamed $DATA of a system file record: 0 = $MFT, 2 = $LogFile.
     public static long ExtractSystemFile(string device, long recordNo, string outPath) {
         Vol v = OpenVol(device);
@@ -202,34 +257,32 @@ public static class DfirRawNtfs
             byte[] rec = ReadRecord(v, recordNo);
             int a = FindAttr(rec, 0x80, null);
             if (a < 0) throw new IOException("$DATA not found in record " + recordNo);
+            long size = RealSize(rec, a), got;
             using (var fs = new FileStream(outPath, FileMode.Create, FileAccess.Write))
-                return StreamRuns(v.H, ParseRuns(rec, a), v.Cluster, RealSize(rec, a), fs, false);
+                got = StreamRuns(v.H, ParseRuns(rec, a), v.Cluster, size, fs, false);
+            // A fragmented $MFT: the part just read holds the records that describe the rest.
+            for (int guard = 0; recordNo == 0 && got < size && guard < 16; guard++) {
+                var runs = StreamParts(v, outPath, 0, null, null);
+                long before = got;
+                using (var fs = new FileStream(outPath, FileMode.Create, FileAccess.Write))
+                    got = StreamRuns(v.H, runs, v.Cluster, size, fs, false);
+                if (got <= before) break;
+            }
+            if (got < size) throw new IOException("only " + got + " of " + size + " bytes could be located - acquire from a full disk image");
+            return got;
         } finally { CloseHandle(v.H); }
     }
 
-    // Scans an extracted $MFT for $UsnJrnl and streams its $J stream. Sparse runs
+    // Finds $UsnJrnl in an extracted $MFT and streams its $J stream. Sparse runs
     // (the purged front of the journal) are SKIPPED: records are self-describing,
     // and the sparse prefix can be gigabytes of zeros. -1 if not found.
     public static long ExtractUsnJournal(string device, string mftPath, string outPath) {
         Vol v = OpenVol(device);
         try {
-            using (var mft = new FileStream(mftPath, FileMode.Open, FileAccess.Read)) {
-                byte[] rec = new byte[v.RecSize];
-                long count = mft.Length / v.RecSize;
-                for (long i = 0; i < count; i++) {
-                    if (mft.Read(rec, 0, v.RecSize) < v.RecSize) break;
-                    if (!(rec[0] == 'F' && rec[1] == 'I' && rec[2] == 'L' && rec[3] == 'E')) continue;
-                    if ((BitConverter.ToUInt16(rec, 0x16) & 0x01) == 0) continue;
-                    byte[] w = (byte[])rec.Clone();
-                    ApplyFixup(w, v.Bps);
-                    if (!HasFileName(w, "$UsnJrnl")) continue;
-                    int a = FindAttr(w, 0x80, "$J");
-                    if (a < 0) continue;
-                    using (var fs = new FileStream(outPath, FileMode.Create, FileAccess.Write))
-                        return StreamRuns(v.H, ParseRuns(w, a), v.Cluster, 0, fs, false);
-                }
-            }
-            return -1;
+            var runs = StreamParts(v, mftPath, -1, "$UsnJrnl", "$J");
+            if (runs == null) return -1;
+            using (var fs = new FileStream(outPath, FileMode.Create, FileAccess.Write))
+                return StreamRuns(v.H, runs, v.Cluster, 0, fs, false);
         } finally { CloseHandle(v.H); }
     }
 }

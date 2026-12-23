@@ -311,12 +311,22 @@ namespace HawkProc { public static class Image {
             if (NtQuerySystemInformation(88, ref q, Marshal.SizeOf(q), IntPtr.Zero) != 0 || q.Image.Length == 0) return null;
             string path = Marshal.PtrToStringUni(buffer, q.Image.Length / 2);
             foreach (string root in Directory.GetLogicalDrives()) {
-                StringBuilder device = new StringBuilder(1024);
-                if (QueryDosDevice(root.Substring(0, 2), device, 1024) != 0 && path.StartsWith(device + "\\", StringComparison.OrdinalIgnoreCase))
+                string device = Device(root);
+                if (device != null && path.StartsWith(device + "\\", StringComparison.OrdinalIgnoreCase))
                     return root.Substring(0, 2) + path.Substring(device.Length);
             }
             return path.StartsWith("\\") ? path : null;
         } finally { Marshal.FreeHGlobal(buffer); }
+    }
+    static string Device(string root) {
+        StringBuilder d = new StringBuilder(1024);
+        return QueryDosDevice(root.Substring(0, 2), d, 1024) != 0 ? d.ToString() : null;
+    }
+    // \Device\HarddiskVolume3 -> C:
+    public static string Drive(string device) {
+        foreach (string root in Directory.GetLogicalDrives())
+            if (string.Equals(Device(root), device, StringComparison.OrdinalIgnoreCase)) return root.Substring(0, 2);
+        return null;
     }
 } }
 '@

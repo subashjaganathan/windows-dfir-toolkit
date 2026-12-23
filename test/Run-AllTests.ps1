@@ -234,6 +234,13 @@ if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] correlation engine ($L
 else { Write-Host '  [PASS] correlation engine' -ForegroundColor Green }
 
 # ---------------------------------------------------------------------------
+Section 'Program history and activity traces (planted evidence, damaged files)'
+foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1') {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $t)
+    if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] $t ($LASTEXITCODE assertion(s))" -ForegroundColor Red }
+    else { Write-Host "  [PASS] $t" -ForegroundColor Green }
+}
+
 Section '7/7 Hawk analyst (summary, questions, compare, masking, MCP, report safety)'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-Hawk.ps1')
 if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] hawk analyst ($LASTEXITCODE assertion(s))" -ForegroundColor Red }

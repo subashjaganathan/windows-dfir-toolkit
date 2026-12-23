@@ -1,0 +1,121 @@
+{
+ "about": "What the correlation engine looks for in command lines and file names. Regular expressions, upper and lower case treated alike. Kept outside the scripts so antivirus software does not mistake the scripts for the tools they look for.",
+ "credentials": [
+  {
+   "kind": "memory of the sign-in process saved",
+   "technique": "T1003.001",
+   "command": "comsvcs(\\.dll)?\\W.{0,20}(minidump|#\\+?0*24)|procdump\\S*\\s.*lsass|lsass\\S*\\.dmp|nano[d]ump"
+  },
+  {
+   "kind": "password store copied from the registry",
+   "technique": "T1003.002",
+   "command": "\\breg(\\.exe)?\\\"?\\s+(save|export)\\s+\\\"?hk(lm|ey_local_machine)\\\\(sam|security)\\b"
+  },
+  {
+   "kind": "domain password database copied",
+   "technique": "T1003.003",
+   "command": "ntdsutil.*\\b(ifm|ntds)\\b|(copy|esentutl|robocopy|move)\\b.*\\bntds\\.dit"
+  },
+  {
+   "kind": "password theft tool",
+   "technique": "T1003",
+   "command": "mimi[k]atz|sekur[l]sa::|lsa[d]ump::|\\brubeus(\\.exe)?\\b|lazag[n]e|pypy[k]atz|invoke-kerbe[r]oast"
+  }
+ ],
+ "credential_files": [
+  {
+   "kind": "memory of the sign-in process saved",
+   "technique": "T1003.001",
+   "name": "^lsass.*\\.(dmp|zip|7z|rar)$"
+  },
+  {
+   "kind": "domain password database copied",
+   "technique": "T1003.003",
+   "name": "^ntds\\.dit$",
+   "not_path": "\\\\windows\\\\(ntds|winsxs|system32|servicing|softwaredistribution)\\\\|\\\\\\$windows\\.~"
+  },
+  {
+   "kind": "stolen sign-in tickets",
+   "technique": "T1558",
+   "name": "\\.kirbi$"
+  },
+  {
+   "kind": "password theft tool",
+   "technique": "T1003",
+   "name": "^(mimi[k]atz|lazag[n]e|rubeus)"
+  }
+ ],
+ "remote_commands": [
+  {
+   "kind": "PsExec or similar",
+   "technique": "T1021.002",
+   "command": "\\b(psexec(64)?|paexec|remcom)(\\.exe)?\\\"?\\s+.*?\\\\\\\\(?<to>[\\w.-]+)"
+  },
+  {
+   "kind": "WMI on another machine",
+   "technique": "T1047",
+   "command": "\\bwmic(\\.exe)?\\\"?\\s.*?/node:\\s*\\\"?(?<to>[\\w.,-]+)"
+  },
+  {
+   "kind": "remote shell",
+   "technique": "T1021.006",
+   "command": "\\bwinrs(\\.exe)?\\\"?\\s.*?[-/]r(emote)?:\\s*(https?://)?(?<to>[\\w.-]+)|\\b(Enter-PSSession|Invoke-Command|New-PSSession)\\b.*?-(cn|ComputerName)\\s+[\\\"']?(?<to>[\\w.-]+)"
+  },
+  {
+   "kind": "task on another machine",
+   "technique": "T1053.005",
+   "command": "\\bschtasks(\\.exe)?\\\"?\\s.*?/s\\s+\\\"?(?<to>[\\w.-]+)"
+  },
+  {
+   "kind": "service on another machine",
+   "technique": "T1569.002",
+   "command": "\\bsc(\\.exe)?\\\"?\\s+\\\\\\\\(?<to>[\\w.-]+)\\s+(create|start|config)"
+  },
+  {
+   "kind": "files sent to an administrator share",
+   "technique": "T1021.002",
+   "command": "\\b(net1?(\\.exe)?\\\"?\\s+use|copy|xcopy|robocopy|Copy-Item)\\b.*?\\\\\\\\(?<to>[\\w.-]+)\\\\(admin|c|d)\\$"
+  }
+ ],
+ "remote_service": {
+  "technique": "T1569.002",
+  "text": "PSEXESVC|\\bPAExec|\\bRemCom|\\\\\\\\127\\.0\\.0\\.1\\\\(ADMIN|C)\\$|%COMSPEC%.*(echo|\\bstart\\b)"
+ },
+ "theft": [
+  {
+   "kind": "files packed with a password",
+   "technique": "T1560.001",
+   "command": "\\b(7z[ar]?|rar|winrar)(\\.exe)?\\\"?\\s+a\\b.*\\s-h?p\\S+"
+  },
+  {
+   "kind": "upload tool used",
+   "technique": "T1567.002",
+   "command": "\\brclone(\\.exe)?\\\"?\\s+.*\\b(copy|sync|move)\\b|\\bmega(cmd|-put|put|sync)\\b|\\bwinscp(\\.com|\\.exe)?\\\"?\\s.*(/command|/script).*|\\bcurl(\\.exe)?\\\"?\\s.*(\\s-T\\s|--upload-file)|\\bazcopy(\\.exe)?\\\"?\\s+(copy|sync)\\b"
+  }
+ ],
+ "theft_files": [
+  {
+   "kind": "upload tool on disk",
+   "technique": "T1567.002",
+   "name": "^(rclone(\\.exe|\\.conf)|megacmd.*|megasync.*)$"
+  }
+ ],
+ "harmless_endings": [
+  ".bak",
+  ".old",
+  ".tmp",
+  ".gz",
+  ".zip",
+  ".orig",
+  ".part",
+  ".partial",
+  ".crdownload",
+  ".download",
+  ".xz",
+  ".zst",
+  ".br",
+  ".map",
+  ".new",
+  ".log"
+ ]
+}

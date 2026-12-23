@@ -280,6 +280,26 @@ foreach ($F in $EvidenceFiles) {
                     if ($U.LastRun) { Add-Event $U.LastRun "UserAssist" "UserActivity" "UserAssist: $($U.DecodedName)" "$($U.User)" "" "" "INFO" }
                 }
             }
+            "ActivityTraces" {
+                foreach ($R in @($Data.RecycleBin | Sort-Object DeletedUtc -Descending | Select-Object -First 500)) { Add-Event $R.DeletedUtc "RecycleBin" "FileSystem" "File moved to the Recycle Bin: $($R.Path)" "$($R.User)" "" "$($R.Size) bytes" "INFO" }
+                foreach ($R in $Data.Networks) {
+                    Add-Event $R.FirstJoinedUtc "NetworkList" "Network" "Joined a network for the first time: $($R.Name)" "" "" "$($R.Kind)" "INFO"
+                    Add-Event $R.LastJoinedUtc "NetworkList" "Network" "Last joined network: $($R.Name)" "" "" "$($R.Kind)" "INFO"
+                }
+                foreach ($R in @($Data.AutostartState | Where-Object { $_.SwitchedOffUtc })) { Add-Event $R.SwitchedOffUtc "Registry" "Persistence" "Autostart entry switched off: $($R.Name)" "$($R.User)" "" "" "INFO" }
+            }
+            "ProgramHistory" {
+                $Own = '(?i)\\(appdata|temp|downloads|public|programdata|perflogs|desktop|\$recycle\.bin)\\'
+                foreach ($R in $Data.Amcache) {
+                    if ($R.Path -match $Own) { Add-Event $R.RecordedUtc "Amcache" "Execution" "Windows took stock of a program: $($R.Path)" "" "" "SHA-1 $($R.Sha1) $($R.Publisher)" "INFO" "Key last changed" }
+                }
+                foreach ($R in $Data.JumpLists)    { Add-Event $R.LastOpenedUtc "JumpList" "UserActivity" "File opened: $($R.Path)" "$($R.User)" "" "opened $($R.Count) time(s)" "INFO" }
+                foreach ($R in $Data.NetworkUse)   {
+                    if ($R.Program -match $Own) { Add-Event $R.FirstUtc "SRUM" "Network" "First recorded network use: $($R.Program)" "$($R.User)" "" "sent $([math]::Round($R.BytesSent / 1MB, 1)) MB, received $([math]::Round($R.BytesReceived / 1MB, 1)) MB in all" "INFO" }
+                }
+                foreach ($R in $Data.ProgramFiles) { Add-Event $R.CreatedUtc "FileTable" "FileSystem" "Program file made: $($R.Path)$(if ($R.Deleted) { ' (deleted since)' })" "" "" "$(if ($R.DownloadedFrom) { "downloaded from $($R.DownloadedFrom)" })$(if ($R.TimesDisagree) { " shown creation time is $($R.ShownCreatedUtc): it may have been changed" })" "INFO" "File time" }
+                foreach ($R in $Data.FileChanges)  { Add-Event $R.TimeUtc "ChangeJournal" "FileSystem" "File $($R.What): $($R.Path)" "" "" "" "INFO" }
+            }
             "PrefetchFiles" {
                 # Parsed .pf files: one execution event per recorded last-run timestamp.
                 foreach ($P in $Data.Data) {
@@ -570,7 +590,7 @@ foreach ($F in $EvidenceFiles) {
                 }
             }
             "ExecutionHistory" {
-                Add-Event (Get-COC $Data) "SRUM" "Collection" "SRUM execution history collected" "" "" "" "INFO"
+                Add-Event (Get-COC $Data) "SRUM" "Collection" "SRUM and PowerShell history collected" "" "" "" "INFO"
             }
             "NTDS_Location" {
                 if ($Data.DCRole.IsDomainController) {

@@ -194,7 +194,7 @@ $Evidence = [PSCustomObject]@{
     VolumeResults  = $Results
     ShadowCopies   = $VSSAll
     VolumeInfo     = $VolumeInfo
-    ParseNote      = "Use MFTECmd.exe, MFTExplorer (Eric Zimmerman) for MFT parsing. Use MFTECmd.exe --usn for UsnJrnl."
+    ParseNote      = "Program_History reads these files for program files, deletions and mass renames. For every single record use MFTECmd (Eric Zimmerman)."
 }
 
 $Evidence | ConvertTo-Json -Depth 7 | Out-File -FilePath $JsonFile -Encoding UTF8

@@ -34,6 +34,7 @@ textarea{min-height:76px;resize:vertical}
 nav{display:flex;gap:6px;flex-wrap:wrap;margin:18px 0;border-bottom:1px solid var(--line);padding-bottom:12px}nav button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 ol,ul{padding-left:24px;margin:6px 0 14px}li{margin:6px 0;max-width:80ch;overflow-wrap:anywhere}
 .f{border-bottom:1px solid var(--line);padding:12px 0}.f summary{cursor:pointer;display:grid;grid-template-columns:84px minmax(0,1fr);gap:12px}.f summary span{overflow-wrap:anywhere}.f>div{padding:10px 0 4px 96px}
+input[type=checkbox]{min-height:0;width:18px;height:18px;vertical-align:-3px}label{display:block;margin:10px 0}.row label{margin:0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border-radius:10px;padding:16px;margin:12px 0;font:15px/1.55 inherit;max-height:70vh;overflow-y:auto}
 pre.code{font:13px/1.5 Consolas,ui-monospace,monospace}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}.row>*{flex:0 1 auto}.row>.grow{flex:1 1 220px}
@@ -100,18 +101,20 @@ async function home() {
     state.can_scan ? dropArea() : h("div", { class: "drop" }, h("h3", null, "Scan files for malware"),
       h("p", { class: "small mut" }, "Install Hawk Malware Scan to scan files on this page.")));
   const list = h("div", null, c.map(x => h("button", { class: "case", onclick: () => open(x.id) },
-    level(x.level), h("span", null, h("b", null, x.target), h("br"), h("span", { class: "small mut" }, x.headline)),
+    level(x.level), h("span", null, h("b", null, x.target), h("br"), h("span", { class: "small mut" }, x.headline, x.conclusion ? h("span", null, h("br"), CONCLUSION[x.conclusion] + (x.reviewed ? ", reviewed" : ", not reviewed yet")) : null)),
     h("span", { class: "small mut" }, x.tool.replace(" DFIR Toolkit", " computer").replace("Hawk Malware Scan", "File scan"), h("br"), when(x.at)))));
   const most = Math.max(1, ...d.stages.map(s => s.count));
   show(top,
     c.length ? [h("div", { class: "row" }, h("h2", { class: "grow" }, "Results"),
       h("button", { onclick: e => busy(e.currentTarget, home) }, "Refresh"),
       c.length > 1 ? h("button", { onclick: compareView }, "Compare two") : null,
-      h("button", { onclick: () => report(c.map(x => x.id)) }, "Save report")), list] : null,
+      saveButtons(c.map(x => x.id))), list] : null,
     d.stages.length ? [h("h2", null, "What attackers may have done"), d.stages.map(s => h("div", { class: "stage" },
       h("span", null, s.label, h("br"), h("span", { class: "small mut" }, s.plain)), bar(s, most), h("b", null, s.count)))] : null,
-    d.links.length ? [h("h2", null, "Seen in more than one place"),
-      h("ul", null, d.links.map(l => h("li", null, h("b", null, l.value), " on " + l.on.join(", "))))] : null,
+    d.links.length ? [h("h2", null, "How they belong together"),
+      h("ul", null, d.links.map(l => h("li", null, h("b", null, l.value), ` (${l.why}): ` + l.on.join(", "))))] : null,
+    d.missing.length ? [h("h2", null, "Machines to look at next"), h("p", { class: "mut" }, "These addresses are named in suspicious findings, but nothing was collected from them."),
+      h("ul", null, d.missing.map(m => h("li", null, h("b", null, m.value), " named in " + m.in.join(", "))))] : null,
     collect(!c.length));
 }
 const bar = (s, most) => { const b = h("div", { class: s.worst }, h("div", { class: "bar" })); b.firstChild.style.width = 100 * s.count / most + "%"; return b; };
@@ -140,19 +143,21 @@ const collect = open => h("details", { open }, h("summary", null, h("b", null, "
   h("p", null, "Windows, in PowerShell as administrator, from the Windows DFIR Toolkit folder:"), h("pre", { class: "code" }, ".\\Run_IR_Collection.ps1 -CaseNumber CASE-1"),
   h("p", null, "Linux, as root, from the Linux DFIR Toolkit folder:"), h("pre", { class: "code" }, "sudo ./collect.sh --case CASE-1 --output ./evidence"),
   h("p", null, "Copy the evidence folder into the folder shown at the top of this page, then press Refresh."));
-const report = ids => { location.href = "/report?key=" + encodeURIComponent(key) + "&ids=" + ids.join(","); };
+const report = (ids, word) => { location.href = "/report?key=" + encodeURIComponent(key) + "&ids=" + ids.join(",") + (word ? "&format=docx" : ""); };
+const saveButtons = ids => [h("button", { onclick: () => report(ids) }, "Save web report"), h("button", { onclick: () => report(ids, true) }, "Save Word report")];
+const CONCLUSION = { attack: "Attack confirmed", "no attack": "No attack", "more work": "More work needed" };
 
 // ---- one case ---------------------------------------------------------
-async function open(id) {
+async function open(id, first = "Summary") {
   let d;
   try { d = await call("case", { ids: [id] }); } catch (e) { say(e.message); return; }
   const a = d.analysis, body = h("section");
-  const tabs = { "Summary": () => summary(a), "Findings": () => findings(d), "Ask a question": () => ask(id), "NIST": () => nist(a), "Claude advice": () => claude([id]) };
+  const tabs = { "Summary": () => summary(a), "Findings": () => findings(id, d), "Ask a question": () => ask(id), "Notes": () => notes(id, d), "NIST": () => nist(a), "Claude advice": () => claude([id]) };
   const nav = h("nav", { role: "tablist" }, Object.keys(tabs).map(t => h("button", { role: "tab", "aria-selected": "false", onclick: () => go(t) }, t)));
   const go = t => { for (const b of nav.children) b.setAttribute("aria-selected", String(b.textContent === t)); body.replaceChildren(...[tabs[t]()].flat(Infinity).filter(Boolean)); };
-  show(h("div", { class: "row" }, h("button", { onclick: () => home().catch(e => say(e.message)) }, "Back to all results"), h("button", { onclick: () => report([id]) }, "Save report")),
+  show(h("div", { class: "row" }, h("button", { onclick: () => home().catch(e => say(e.message)) }, "Back to all results"), saveButtons([id])),
     h("h1", null, a.headline), h("p", { class: "mut" }, `${a.host || "Unknown"} · ${a.tool} · ${when(a.collected_at)}`), nav, body);
-  go("Summary");
+  go(first);
 }
 function summary(a) {
   return [h("p", null, level(a.level), "  How sure: " + a.confidence),
@@ -163,16 +168,39 @@ function summary(a) {
     a.groups.map(g => h("div", { class: "f" }, h("h3", null, level(g.worst), ` ${g.label}: ${g.plain} (${g.count})`), h("ul", null, g.examples.map(x => h("li", null, x))), g.could_be ? h("p", { class: "mut" }, "Could also be: " + g.could_be) : null)),
     a.limits.length ? [h("h2", null, "What could not be checked"), h("ul", null, a.limits.map(s => h("li", null, s)))] : null].flat(2).filter(Boolean);
 }
-function findings(d) {
+let analyst = "";
+const nameBox = () => h("label", null, "Your name", h("input", { type: "text", value: analyst, maxlength: "80", autocomplete: "off", oninput: e => { analyst = e.target.value; } }));
+const saveNote = (button, id, note, tab) => busy(button, async () => { await call("note", { ids: [id], by: analyst, ...note }); await open(id, tab); say("Saved."); });
+function decide(id, f, d) {
+  const now = f.decision || {}, reason = h("textarea", { maxlength: "2000", "aria-label": "Reason" }, now.comment || "");
+  const pick = h("select", { "aria-label": "Decision" }, Object.entries(d.choices.decision).map(([k, v]) => h("option", { value: k, selected: k === (now.decision || "open") }, v)));
+  return h("details", { class: "note" }, h("summary", null, now.decision ? `${d.choices.decision[now.decision]}, by ${now.by} on ${when(now.at)} UTC: ${now.comment}` : "Write down your decision"),
+    h("div", { class: "two" }, h("label", null, "Decision", pick), nameBox()), h("label", null, "Reason", reason),
+    h("div", { class: "row" }, h("button", { onclick: e => saveNote(e.currentTarget, id, { finding: f.id, decision: pick.value, comment: reason.value }, "Findings") }, "Save decision")));
+}
+function notes(id, d) {
+  const n = d.notes, area = (k, label) => { const t = h("textarea", { maxlength: "8000" }, n[k]); t.field = k; return [t, h("label", null, label, t)]; };
+  const parts = [area("scope", "Scope: which machines, users and days"), area("questions", "Questions this work must answer"), area("summary", "Your summary for the reader")];
+  const end = h("select", { "aria-label": "Conclusion" }, Object.entries(d.choices.conclusion).map(([k, v]) => h("option", { value: k, selected: k === n.conclusion }, v)));
+  const done = Object.values(n.decisions);
+  return [h("p", { class: "mut" }, "Your notes are kept in a folder called Hawk_Notes, never in the evidence. They are printed in both reports."),
+    n.review ? h("p", { class: "note" }, `Reviewed by ${n.reviewer} on ${when(n.reviewed_at)} UTC. Any change needs a new review.`) : null,
+    nameBox(), h("label", null, "Conclusion", end), parts.map(p => p[1]),
+    h("div", { class: "row" }, h("button", { class: "main", onclick: e => saveNote(e.currentTarget, id, { conclusion: end.value, ...Object.fromEntries(parts.map(p => [p[0].field, p[0].value])) }, "Notes") }, "Save notes"),
+      n.history.length && !n.review ? h("button", { onclick: e => saveNote(e.currentTarget, id, { review: true }, "Notes") }, "Confirm as second person") : null),
+    done.length ? [h("h2", null, "Decisions"), h("ul", null, done.map(x => h("li", null, h("b", null, x.id + " "), `${d.choices.decision[x.decision]}, by ${x.by}: ${x.comment}`)))] : null,
+    n.history.length ? h("details", null, h("summary", null, "Who changed what"), h("ul", null, n.history.slice().reverse().map(x => h("li", null, `${when(x.at)} ${x.by}: `, [x.what].flat().join("; "))))) : null].flat(2).filter(Boolean);
+}
+function findings(id, d) {
   const box = h("div"), search = h("input", { type: "search", id: "find", placeholder: "Search findings", "aria-label": "Search findings", oninput: () => draw() });
   const all = h("input", { type: "checkbox", id: "all", onchange: () => draw() });
   const draw = () => {
     const q = search.value.toLowerCase();
-    const rows = d.findings.filter(f => (all.checked || f.suspicious) && (f.title + f.detail + f.id).toLowerCase().includes(q));
+    const rows = d.findings.filter(f => (all.checked || f.suspicious || f.decision) && (f.title + f.detail + f.id).toLowerCase().includes(q));
     box.replaceChildren(h("p", { class: "mut small" }, `${rows.length} shown` + (rows.length > 300 ? ", first 300 listed" : "")), ...rows.slice(0, 300).map(f => h("details", { class: "f" },
-      h("summary", null, level(f.severity), h("span", null, f.title, f.posture ? h("span", { class: "mut small" }, " (setting to improve)") : null)),
+      h("summary", null, level(f.severity), h("span", null, f.title, f.decision ? h("b", null, ` (${d.choices.decision[f.decision.decision]})`) : null, f.posture ? h("span", { class: "mut small" }, " (setting to improve)") : null)),
       h("div", null, h("b", null, "Next step"), h("ul", null, f.next.map(s => h("li", null, s))),
-        f.detail ? h("p", null, f.detail) : null,
+        f.detail ? h("p", null, f.detail) : null, decide(id, f, d),
         h("p", { class: "small mut" }, [f.id, f.source, f.time, f.tactic_label, ...f.technique_names].filter(Boolean).join(" · "))))));
   };
   draw();

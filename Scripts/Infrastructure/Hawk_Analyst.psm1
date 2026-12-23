@@ -80,7 +80,7 @@ function Read-HawkCase {
             $i++
             if ($f -isnot [Management.Automation.PSCustomObject] -or -not $f.Severity) { continue }
             # These also appear in RiskFindings; keep the detailed copy once.
-            if ($kind -eq 'RiskFindings' -and "$($f.Category)" -match '^(Correlated|Forensic paths)') { continue }
+            if ($kind -eq 'RiskFindings' -and "$($f.Category)" -match '^(Correlated|Forensic paths|Activity traces)') { continue }
             $title = @($f.Title, $f.Finding, $f.Description | Where-Object { $_ })[0]
             if (-not $title) { continue }
             $detail = "$(@($f.Summary, $f.Detail | Where-Object { $_ })[0])"
