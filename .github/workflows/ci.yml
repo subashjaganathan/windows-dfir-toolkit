@@ -9,7 +9,7 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # PSScriptAnalyzer powers gate 3. Installed explicitly so the gate always
       # runs on CI (rather than being skipped as it is on a bare machine).
@@ -32,7 +32,7 @@ jobs:
   elevated-collection:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Real elevated collection (script + exe + CLM)
         shell: powershell
