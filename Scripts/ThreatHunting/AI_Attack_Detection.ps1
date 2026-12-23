@@ -506,20 +506,19 @@ try {
 Write-Info "Checking registry for AI tool artifacts..."
 
 $AIRegPaths = @(
-    "HKCU:\Software\Ollama",
-    "HKLM:\SOFTWARE\Ollama",
-    "HKCU:\Software\LM Studio",
-    "HKLM:\SOFTWARE\LM Studio",
-    "HKCU:\Software\GPT4All",
-    "HKCU:\Software\OpenAI",
-    "HKCU:\Software\Anthropic"
+    "HKLM:\SOFTWARE\Ollama"
+    "HKLM:\SOFTWARE\LM Studio"
+    foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+        foreach ($Tool in "Ollama", "LM Studio", "GPT4All", "OpenAI", "Anthropic") { "$($U.Root)\Software\$Tool" }
+    }
 )
 
 foreach ($RegPath in $AIRegPaths) {
     if (Test-Path $RegPath -ErrorAction SilentlyContinue) {
-        Add-Finding "AI_Tool_Registry" "LOW" "AI tool registry key found: $RegPath" "Evidence of AI tool installation" "T1112"
+        Add-Finding "AI_Tool_Registry" "LOW" "AI tool registry key found: $(Get-DfirRealKey $RegPath)" "Evidence of AI tool installation" "T1112"
     }
 }
+Dismount-DfirUserHives | Out-Null
 
 #  10. SUMMARIZE 
 $CriticalCount = @($Findings | Where-Object { $_.Severity -eq "CRITICAL" }).Count

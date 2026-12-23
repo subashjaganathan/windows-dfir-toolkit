@@ -87,9 +87,11 @@ $GPORegPaths = @(
     "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon",
     "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logoff",
     "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup",
-    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown",
-    "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon",
-    "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logoff"
+    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown"
+    foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+        "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon"
+        "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logoff"
+    }
 )
 
 foreach ($GRPath in $GPORegPaths) {
@@ -102,7 +104,7 @@ foreach ($GRPath in $GPORegPaths) {
                     Type         = Split-Path $GRPath -Leaf
                     ScriptPath   = $Props.Script
                     Parameters   = $Props.Parameters
-                    RegistryKey  = $_.PSPath
+                    RegistryKey  = Get-DfirRealKey $_.PSPath
                     ExecutionTime= $Props.ExecTime
                 })
             }
@@ -144,4 +146,5 @@ $Hash = Get-FileHash $JsonFile -Algorithm SHA256
 Write-Host "[+] GPO Cache collection complete | Scripts: $($GPOScripts.Count) | Suspicious: $($SuspiciousScripts.Count) | Config: $($GPOScriptConfig.Count)" -ForegroundColor Green
 Write-Host "[+] Output: $OutDir" -ForegroundColor Green
 Write-Host "[+] JSON  : $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

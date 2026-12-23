@@ -4,7 +4,7 @@
 
 **Professional Windows Incident Response Evidence Collection Platform**
 
-A comprehensive, forensically sound PowerShell toolkit for collecting digital evidence from Windows endpoints during incident response investigations. One command collects all forensic evidence and produces a professional HTML report with chain of custody documentation.
+A comprehensive PowerShell toolkit for collecting digital evidence from Windows endpoints during incident response investigations. One command collects all forensic evidence and produces a professional HTML report with chain of custody documentation.
 
 Lightweight, dependency-free, and built for the field: drop it on a target, run one command, walk away with a hashed evidence package. That is all this repository does and it does it well.
 
@@ -61,7 +61,7 @@ Lightweight, dependency-free, and built for the field: drop it on a target, run 
 
 ## Overview
 
-The Windows DFIR Toolkit is a PowerShell-based forensic evidence collection suite designed for incident response investigations on Windows endpoints. It collects volatile and non-volatile digital evidence in a single execution, following RFC 3227 order of volatility, and produces forensically sound output with SHA256 integrity verification and chain-of-custody supporting metadata.
+The Windows DFIR Toolkit is a PowerShell-based forensic evidence collection suite designed for incident response investigations on Windows endpoints. It collects volatile and non-volatile digital evidence in a single execution, following RFC 3227 order of volatility, and produces output with SHA256 integrity verification and chain-of-custody supporting metadata.
 
 > **On admissibility:** admissibility is decided by a court, not by a tool. This toolkit is
 > *designed to support* a forensically sound process — per-file hashing, an independently
@@ -208,7 +208,7 @@ Free Alternatives (limitations):
 Windows DFIR Toolkit:
   Free. MIT License.
   Zero dependencies.
-  Court-ready evidence.
+  Verifiable evidence (hash and manifest).
   Professional HTML report.
   End to end in one command.
 ```
@@ -1404,6 +1404,33 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
 
 ## Changelog
 
+### Unreleased - results you can trust
+
+**Collection**
+- Autostart entries, user activity, Office and browser-related settings are read for **every user**,
+  signed in or not. A signed-out user's settings file is copied and the copy is read, so the original
+  is not changed. This needs administrator rights. Users that could not be read are named in the report.
+- Protected processes keep their program path, hash and signature, `lsass` with LSA protection included.
+- When a user's settings cannot be read, the report gives the reason Windows gave.
+- Each Run key records its owner and when the key last changed.
+
+**Report**
+- Opens with what happened, in order of time, other explanations, what to do and when, and what is not known.
+- Evidence that was not collected says "Not collected", never 0 or a good setting. No posture grade
+  without the settings behind it. Coverage stands beside the verdict.
+- The indicator list holds only values named in a finding, with reason, first seen and confidence.
+  Everything else goes to a separate list marked "not assessed".
+- The custody section claims only what the tool can know, lists what a collection changes on the
+  machine, and has signature lines for people.
+- Findings show their time, the account and the exact command or log record.
+
+**Analysis**
+- New rule C8: Defender switched off, backups deleted and logs cleared close together, with the account
+  and the remote sign-in before it.
+- Timeline rows say what their time means: event, file, key last changed, or seen at collection.
+- Fewer false alarms: the toolkit no longer reports its own scripts, `-Encoding` is not taken for an
+  encoded command, and an empty PsExec check is not an event.
+
 ### v1.2 - plain-language results, deeper coverage, security review
 
 **New**
@@ -1518,7 +1545,7 @@ Collector** - for drop-and-run field use, via `Build\Build-Exe.ps1` (compiles wi
 .NET Framework `csc.exe`; no external toolchain). The exe self-elevates (UAC), extracts the full
 toolkit to a temp working folder preserving the `Scripts\` structure, then runs the orchestrator
 with `-ExecutionPolicy Bypass` so collection never fails on machine execution policy. It only
-unpacks and invokes, so collection stays deterministic and forensically sound. The build
+unpacks and invokes, so collection stays deterministic and reviewable. The build
 self-signs by default (use `-SignThumbprint` for a CA-issued cert). The compiled binary is a
 build artifact published on the **Releases** page, not committed to the tree. See
 `Build\README.md`.
@@ -1719,4 +1746,4 @@ integrity gate stays green. Run `.\test\Run-AllTests.ps1` before opening a PR.
 ---
 
 *Windows DFIR Toolkit v1.0  -  Professional incident response evidence collection for Windows endpoints.*
-*Free. Open Source. No dependencies. Forensically sound, independently verifiable output.*
+*Free. Open Source. No dependencies. Independently verifiable output.*

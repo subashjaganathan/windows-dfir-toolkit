@@ -311,31 +311,6 @@ function Copy-DfirFromShadow {
     $written
 }
 
-function Get-DfirUserProfiles {
-    <#
-      User profiles from the registry ProfileList (authoritative: catches profiles
-      redirected off C:\Users, renamed folders, domain / Entra ID accounts), plus
-      anything else under %SystemDrive%\Users. Objects: Sid ($null if disk-only), Name, Path.
-    #>
-    $seen = @{}; $out = @()
-    try {
-        foreach ($k in (Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction Stop)) {
-            $sid = $k.PSChildName
-            if ($sid -notmatch '^S-1-5-21-|^S-1-12-1-') { continue }
-            $img = (Get-ItemProperty -LiteralPath $k.PSPath -Name ProfileImagePath -ErrorAction SilentlyContinue).ProfileImagePath
-            if (-not $img) { continue }
-            $img = [Environment]::ExpandEnvironmentVariables($img)
-            if ($seen.ContainsKey($img.ToLowerInvariant())) { continue }
-            $seen[$img.ToLowerInvariant()] = $true
-            $out += [pscustomobject]@{ Sid = $sid; Name = (Split-Path $img -Leaf); Path = $img }
-        }
-    } catch {}
-    foreach ($u in (Get-ChildItem (Join-Path $env:SystemDrive 'Users') -Directory -ErrorAction SilentlyContinue)) {
-        if ($seen.ContainsKey($u.FullName.ToLowerInvariant()) -or $u.Name -in 'Public', 'Default', 'Default User', 'All Users') { continue }
-        $seen[$u.FullName.ToLowerInvariant()] = $true
-        $out += [pscustomobject]@{ Sid = $null; Name = $u.Name; Path = $u.FullName }
-    }
-    ,$out
-}
 
-Export-ModuleMember -Function Get-DfirShadow, Remove-DfirShadows, Copy-DfirFromShadow, Get-DfirUserProfiles
+# Get-DfirUserProfiles lives in DFIR_Common.psm1.
+Export-ModuleMember -Function Get-DfirShadow, Remove-DfirShadows, Copy-DfirFromShadow

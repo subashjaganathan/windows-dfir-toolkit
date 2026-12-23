@@ -74,8 +74,6 @@ $RunKeyPaths = @(
     # Standard Run / RunOnce
     "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run",
     "HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce",
-    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
-    "HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce",
     # 32-bit on 64-bit OS
     "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
     "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
@@ -98,19 +96,30 @@ Write-Log "Enumerating registry run key paths ($($RunKeyPaths.Count) paths)"
 
 $RunKeyData = [System.Collections.Generic.List[PSCustomObject]]::new()
 
-foreach ($Path in $RunKeyPaths) {
+# Run / RunOnce of EVERY user, not only of the account that runs the toolkit.
+$Targets = @($RunKeyPaths | ForEach-Object { [PSCustomObject]@{ Path = $_; User = $null } })
+foreach ($U in @(Get-DfirUserHives)) {
+    if (-not $U.Readable) { Write-Log "User $($U.User) not checked: $($U.Reason)"; Write-Warning "[!] Autostart entries of $($U.User) not checked: $($U.Reason)"; continue }
+    foreach ($Name in 'Run', 'RunOnce') { $Targets += [PSCustomObject]@{ Path = "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\$Name"; User = $U } }
+}
+Write-Log "Registry paths to read, all users included: $($Targets.Count)"
+
+foreach ($Target in $Targets) {
+    $Path = $Target.Path
     try {
         if (-not (Test-Path $Path)) {
             Write-Log "Path not found (expected): $Path"
             continue
         }
 
-        $Values = Get-ItemProperty -Path $Path -ErrorAction Stop
+        $Key     = Get-Item -LiteralPath $Path -ErrorAction Stop
+        $KeyTime = Get-DfirKeyTime $Path
 
-        foreach ($Property in $Values.PSObject.Properties) {
-
-            # Skip PowerShell metadata properties
-            if ($Property.Name -match "^PS") { continue }
+        foreach ($ValueName in $Key.GetValueNames()) {
+            if ($ValueName -eq '') { continue }
+            # Unexpanded: %APPDATA% must become the folder of the owner of the entry.
+            $Raw = $Key.GetValue($ValueName, $null, 'DoNotExpandEnvironmentNames')
+            $Property = [PSCustomObject]@{ Name = $ValueName; TypeNameOfValue = $(if ($null -ne $Raw) { $Raw.GetType().FullName }); Value = $(if ($Raw -is [string]) { Expand-DfirUserPath $Raw $Target.User } else { $Raw }) }
 
             # For Winlogon / Windows keys, only capture known persistence fields
             $IsWinlogon = $Path -match "Winlogon"
@@ -121,12 +130,15 @@ foreach ($Path in $RunKeyPaths) {
             $RunKeyData.Add([PSCustomObject]@{
                 Hostname        = $Hostname
                 CollectionTime  = ([DateTime]::UtcNow).ToString("o")
-                RegistryPath    = $Path
+                RegistryPath    = $(if ($Target.User) { Get-DfirRealKey $Path } else { $Path })
+                User            = $(if ($Target.User) { $Target.User.User } else { 'All users' })
+                KeyLastChangedUtc = $KeyTime
                 ValueName       = $Property.Name
                 ValueType       = ($Property.TypeNameOfValue -replace "^System\.", "")
                 Command         = $Property.Value
             })
         }
+        $Key.Dispose()
 
         Write-Log "Processed: $Path"
 
@@ -151,8 +163,10 @@ $Evidence = [PSCustomObject]@{
     CollectedAt  = ([DateTime]::UtcNow).ToString("o")
     ToolVersion=$Global:DFIR_ToolVersion
     EntryCount   = $RunKeyData.Count
+    UsersChecked = @(Get-DfirUserCoverage)
     Data         = $RunKeyData
 }
+Dismount-DfirUserHives | ForEach-Object { Write-Log "Temporary registry copy still loaded until restart: $_" }
 
 $Evidence | ConvertTo-Json -Depth 5 |
     Out-File -FilePath $JsonFile -Encoding UTF8

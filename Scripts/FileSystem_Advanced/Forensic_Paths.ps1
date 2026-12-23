@@ -178,8 +178,7 @@ foreach ($u in $Profiles) {
     }
 }
 
-# --- 4. Registry traces of signed-in users --------------------------------------------
-$Names = @{}; foreach ($u in $Profiles) { if ($u.Sid) { $Names[$u.Sid] = $u.Name } }
+# --- 4. Registry traces of every user -------------------------------------------------
 function Get-RegValues($Root,[string]$Path) {
     $k = $null
     try { $k = $Root.OpenSubKey($Path) } catch { return }
@@ -193,8 +192,9 @@ function Get-RegSubKeys($Root,[string]$Path) {
 }
 $HKU = [Microsoft.Win32.Registry]::Users
 $HKLM = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64')
-foreach ($sid in @($HKU.GetSubKeyNames() | Where-Object { $_ -match '^S-1-(5-21|12-1)-[\d-]+$' })) {
-    $n = if ($Names[$sid]) { $Names[$sid] } else { $sid }
+foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+    $sid = $U.Root -replace '^Registry::HKEY_USERS\\', ''   # key name below HKEY_USERS (a loaded copy for signed-out users)
+    $n = $U.User
     $Act = { param($Kind,$Item,$Time,$Detail='') if ("$Item") { $Activity.Add([PSCustomObject]@{ User=$n; Kind=$Kind; Item="$Item"; TimeUtc=$Time; Detail="$Detail" }) } }
     $Ex  = "$sid\Software\Microsoft\Windows\CurrentVersion\Explorer"
 
@@ -236,15 +236,15 @@ foreach ($sid in @($HKU.GetSubKeyNames() | Where-Object { $_ -match '^S-1-(5-21|
     }
     foreach ($v in Get-RegValues $HKU "$sid\Environment") {
         if ($v.Name -eq 'UserInitMprLogonScript' -and $v.Value) {
-            $Autostart.Add([PSCustomObject]@{ User=$n; Kind='Logon script'; Location="HKU\$sid\Environment"; Value="$($v.Value)" })
+            $Autostart.Add([PSCustomObject]@{ User=$n; Kind='Logon script'; Location=(Get-DfirRealKey "HKEY_USERS\$sid\Environment"); Value="$($v.Value)" })
             Add-Finding 'FP-LOGONSCRIPT' 'HIGH' "A hidden logon script runs for $n`: $($v.Value)" "UserInitMprLogonScript" @('T1037.001') 'Check the script. Normal software rarely uses this setting.' } }
     foreach ($v in Get-RegValues $HKU "$sid\Control Panel\Desktop") {
         if ($v.Name -eq 'SCRNSAVE.EXE' -and $v.Value) {
-            $Autostart.Add([PSCustomObject]@{ User=$n; Kind='Screensaver'; Location="HKU\$sid\Control Panel\Desktop"; Value="$($v.Value)" })
+            $Autostart.Add([PSCustomObject]@{ User=$n; Kind='Screensaver'; Location=(Get-DfirRealKey "HKEY_USERS\$sid\Control Panel\Desktop"); Value="$($v.Value)" })
             if ($v.Value -match $Writable) { Add-Finding 'FP-SCREENSAVER' 'HIGH' "The screensaver of $n runs from a user folder: $($v.Value)" '' @('T1546.002') 'Check the file and its signature.' } } }
     foreach ($v in Get-RegValues $HKU "$sid\Software\Microsoft\Command Processor") {
         if ($v.Name -eq 'AutoRun' -and $v.Value) {
-            $Autostart.Add([PSCustomObject]@{ User=$n; Kind='Command Prompt autorun'; Location="HKU\$sid\Software\Microsoft\Command Processor"; Value="$($v.Value)" })
+            $Autostart.Add([PSCustomObject]@{ User=$n; Kind='Command Prompt autorun'; Location=(Get-DfirRealKey "HKEY_USERS\$sid\Software\Microsoft\Command Processor"); Value="$($v.Value)" })
             Add-Finding 'FP-CMDAUTORUN' 'MEDIUM' "A command runs each time $n opens Command Prompt: $($v.Value)" '' @('T1546') 'Tools such as conda use this too. Check the command.' } }
 }
 foreach ($v in Get-RegValues $HKLM 'SOFTWARE\Microsoft\Command Processor') {
@@ -312,7 +312,7 @@ $Evidence = [PSCustomObject]@{
     ArtifactType   = "ForensicPaths"
     TotalFiles     = $Files.Count
     TotalFindings  = $Findings.Count
-    Limits         = @("Registry traces cover signed-in users only."; if (-not $IsAdmin) { "Not run as administrator: other users and protected folders were not read." })
+    Limits         = @(foreach ($C in @(Get-DfirUserCoverage | Where-Object { -not $_.Checked })) { "Registry traces of $($C.User) were not read: $($C.Note)." }; if (-not $IsAdmin) { "Not run as administrator: other users and protected folders were not read." })
     Findings       = $Findings
     RemoteAccess   = $Remote
     Autostart      = $Autostart
@@ -323,4 +323,5 @@ $Evidence | ConvertTo-Json -Depth 5 | Out-File -FilePath $JsonFile -Encoding UTF
 [PSCustomObject]@{ FileName=$JsonFile; Hash=(Get-FileHash -LiteralPath $JsonFile -Algorithm SHA256).Hash; Generated=([DateTime]::UtcNow).ToString("o") } |
     ConvertTo-Json | Out-File "$JsonFile.hash.json" -Encoding UTF8
 Write-Host "[+] Forensic paths: $($Files.Count) files, $($Activity.Count) user traces, $($Remote.Count) remote tool(s), $($Findings.Count) finding(s)" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed: $($Files.Count) files, $($Activity.Count) traces, $($Findings.Count) findings"

@@ -119,7 +119,8 @@ $PSToolSignatures = [System.Collections.Generic.List[PSCustomObject]]::new()
 try {
     $PSFilter = @{ LogName="Microsoft-Windows-PowerShell/Operational"; Id=4104; StartTime=$SinceDate }
     $PSEvents = @(Get-WinEvent -FilterHashtable $PSFilter -ErrorAction SilentlyContinue |
-        Where-Object { $_.Message -match "dcs" + "ync|Invoke-Mi" + "mikatz|lsa" + "dump::dcs" + "ync|Get-DomainUser.*SPN|DC" + "Sync|Replication" })
+        Where-Object { $_.Message -match "dcs" + "ync|Invoke-Mi" + "mikatz|lsa" + "dump::dcs" + "ync|DC" + "Sync|DS-Replication-Get-Changes" } |
+        Where-Object { -not (Test-DfirOwnScript $(try { [string]$_.Properties[2].Value } catch { '' })) })
     foreach ($E in $PSEvents) {
         $PSToolSignatures.Add([PSCustomObject]@{
             TimeCreated = $E.TimeCreated.ToString("o")

@@ -218,15 +218,15 @@ if (Test-Path $KnownDLLsKey) {
 # Logon Scripts
 Write-Host "[*] Checking Logon Scripts..." -ForegroundColor Cyan
 $LogonScriptPaths = @(
-    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon",
-    "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon",
+    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon"
+    foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) { "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Logon" }
     "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System\Scripts"
 )
 foreach ($LSPath in $LogonScriptPaths) {
     if (Test-Path $LSPath) {
         Get-ChildItem $LSPath -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
             $Props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
-            if ($Props.Script) { Add-Finding "LogonScript" $_.PSPath $Props.Script "HIGH" }
+            if ($Props.Script) { Add-Finding "LogonScript" (Get-DfirRealKey $_.PSPath) $Props.Script "HIGH" }
         }
     }
 }
@@ -234,10 +234,12 @@ foreach ($LSPath in $LogonScriptPaths) {
 # Shellbags
 Write-Host "[*] Collecting Shellbags metadata..." -ForegroundColor Cyan
 $ShellbagPaths = @(
-    "HKCU:\SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags",
-    "HKCU:\SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\Shell\BagMRU",
-    "HKCU:\SOFTWARE\Microsoft\Windows\Shell\BagMRU",
-    "HKCU:\SOFTWARE\Microsoft\Windows\Shell\Bags"
+    foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+        foreach ($B in "Bags", "BagMRU") {
+            if ($U.Classes) { "$($U.Classes)\Local Settings\Software\Microsoft\Windows\Shell\$B" }
+            "$($U.Root)\Software\Microsoft\Windows\Shell\$B"
+        }
+    }
 )
 $ShellbagCount = 0
 foreach ($SBPath in $ShellbagPaths) {
@@ -249,7 +251,7 @@ foreach ($SBPath in $ShellbagPaths) {
 $ShellbagInfo = [PSCustomObject]@{
     TotalEntries = $ShellbagCount
     Note         = "Shellbags record every folder ever browsed. Use ShellBagsExplorer (Eric Zimmerman) for full parsing."
-    Paths        = $ShellbagPaths
+    Paths        = @($ShellbagPaths | ForEach-Object { Get-DfirRealKey $_ })
 }
 
 # Recycle Bin metadata
@@ -293,4 +295,5 @@ $Hash = Get-FileHash -Path $JsonFile -Algorithm SHA256
 
 Write-Host "[+] Deep registry persistence complete | CRITICAL: $CriticalCount | HIGH: $HighCount | Shellbags: $ShellbagCount | RecycleBin: $($RecycleBinData.Count)" -ForegroundColor Green
 Write-Host "[+] JSON: $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

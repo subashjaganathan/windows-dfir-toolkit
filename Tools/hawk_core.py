@@ -103,11 +103,16 @@ def _tactic(tech, category):
     named = KNOW["category"].get(str(category or "").strip().lower())
     if named and (named in options or not options):
         return named
-    # Autostart techniques list several tactics; persistence is the useful one.
-    for preferred in ("persistence", "credential-access"):
-        if preferred in options:
-            return preferred
-    return options[0] if options else named
+    # The first technique names what was seen; later ones add detail. Autostart techniques
+    # list several tactics; persistence is the useful one.
+    for tid in tech:
+        own = KNOW["techniques"].get(tid, ["", []])[1]
+        for preferred in ("persistence", "credential-access"):
+            if preferred in own:
+                return preferred
+        if own:
+            return own[0]
+    return named
 
 
 def _finding(fid, title, severity, suspicious, source, detail="", tech=(), category="",
@@ -360,6 +365,36 @@ def steps_for(f):
     return seen[:3] or ["Check with the owner whether this is expected."]
 
 
+def _stamp(value):
+    """'2026-12-18 04:12' from an ISO time, or "" when there is none."""
+    m = re.match(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)", value or "")
+    return "%s %s" % m.groups() if m else ""
+
+
+def events_of(case):
+    """Dated findings in the order they happened. The Linux and file tools note when they
+    looked, not when it happened, so their times are not used as event times."""
+    if case["tool"] != "Windows DFIR Toolkit":
+        return []
+    rows = [{"time": _stamp(f["time"]), "level": f["severity"], "id": f["id"], "title": f["title"],
+             "detail": f["detail"][:300]}
+            for f in suspicious(case) if not f["posture"] and _stamp(f["time"])]
+    return sorted(rows, key=lambda r: r["time"])[:15]
+
+
+def _unknown(level, tactics, events):
+    """Questions a reader will ask that this evidence does not settle."""
+    if level not in ("high", "critical"):
+        return []
+    out = ["How it started is not proven. " + (
+        "The earliest dated sign is: %s (%s UTC)." % (events[0]["title"], events[0]["time"]) if events else
+        "None of the findings has an event time.")]
+    if not {"collection", "exfiltration"} & tactics:
+        out.append("No sign of data theft was found in what was collected. That does not rule it out: check firewall and cloud logs.")
+    out.append("Whether other machines are affected cannot be answered from this machine alone.")
+    return out
+
+
 def analyse(case):
     """Plain-language analysis of one case. Rules only: no network and no AI."""
     sus = suspicious(case)
@@ -370,12 +405,12 @@ def analyse(case):
         fs = [f for f in threats if f["tactic"] == tid]
         if fs:
             groups.append({"tactic": tid, "label": TACTICS[tid]["label"],
-                           "plain": TACTICS[tid]["plain"], "count": len(fs),
+                           "plain": TACTICS[tid]["plain"], "could_be": TACTICS[tid]["could_be"], "count": len(fs),
                            "worst": SEV[max(_rank(f) for f in fs)],
                            "examples": [f["title"] for f in fs[:3]]})
     other = [f for f in threats if not f["tactic"]]
     if other:
-        groups.append({"tactic": "", "label": "Other", "plain": "needs a closer look",
+        groups.append({"tactic": "", "label": "Other", "plain": "needs a closer look", "could_be": "",
                        "count": len(other), "worst": SEV[max(_rank(f) for f in other)],
                        "examples": [f["title"] for f in other[:3]]})
 
@@ -415,10 +450,14 @@ def analyse(case):
                 "Limited to what was collected.")
 
     todo = []
+    today = 99 if level in ("high", "critical") else 0      # how many of the steps are urgent
     if level in ("high", "critical"):
         todo.append("Keep the file in an isolated place and do not delete the original evidence."
                     if is_scan else
-                    "Disconnect the machine from the network, but do not switch it off or clean it yet.")
+                    "Disconnect the machine from the network, but do not switch it off or clean it yet."
+                    if worst == 4 else
+                    "Ask the owner about the items below. If nobody can explain them, disconnect the machine "
+                    "from the network, but do not switch it off.")
     if is_scan and level in ("medium", "high", "critical"):
         todo.append("Search other machines for the same SHA-256: %s" % case["sha256"])
         if case.get("iocs", {}).get("domain") or case.get("iocs", {}).get("ipv4"):
@@ -430,18 +469,26 @@ def analyse(case):
         for f in [f for f in threats if _rank(f) >= 3][:3]:
             todo.append("Check %s: %s" % (f["id"], f["title"][:110]))
     for f in threats[:12]:
+        if _rank(f) < 3:
+            today = min(today, len(todo))
         for s in steps_for(f)[:2]:
             if s not in todo and not (todo and s.startswith("Disconnect the machine")):
                 todo.append(s)
     if not todo:
         todo = ["Keep this result as a baseline and compare it with the next one."]
     posture = [f for f in sus if f["posture"]]
+    todo = todo[:9 if posture else 10]
+    plan = ["Today" if i < today else "This week" for i in range(len(todo))]
     if posture:
+        plan.append("Later")
         todo.append("Later, fix the %d security setting(s) that were weak: they are not proof of an attack."
                     % len(posture))
+    events = events_of(case)
     return {"tool": case["tool"], "host": case["host"], "case": case["case"],
             "collected_at": case["collected_at"], "level": level, "headline": head,
-            "confidence": sure, "groups": groups, "next_steps": todo[:10],
+            "confidence": sure, "groups": groups, "next_steps": todo,
+            "plan": plan, "events": events,
+            "unknown": [] if is_scan else _unknown(level, {g["tactic"] for g in groups}, events),
             "counts": {s: sum(1 for f in sus if f["severity"] == s) for s in reversed(SEV)},
             "total": len(case["findings"]), "sources": len(case["sources"]),
             "limits": case["notes"][:10], "nist": nist(case)}
@@ -477,9 +524,17 @@ def render(a):
         for g in a["groups"]:
             out.append("   - %s (%s; worst: %s, %d finding(s))" % (g["label"], g["plain"], g["worst"], g["count"]))
             out += ["       %s" % e for e in g["examples"]]
+            if g["could_be"]:
+                out.append("       Could also be: %s" % g["could_be"])
+        out.append("")
+    if a["events"]:
+        out.append("  In order of time (UTC)")
+        out += ["   %s  %-8s  %s" % (e["time"], e["level"], e["title"]) for e in a["events"]]
         out.append("")
     out.append("  What to do next")
-    out += ["   %d. %s" % (i + 1, s) for i, s in enumerate(a["next_steps"])]
+    out += ["   %d. [%s] %s" % (i + 1, a["plan"][i], s) for i, s in enumerate(a["next_steps"])]
+    if a["unknown"]:
+        out += ["", "  What is not known"] + ["   - %s" % n for n in a["unknown"]]
     if a["nist"]:
         out += ["", "  Related NIST outcomes (guidance, not a compliance result)"]
         out += ["   %-9s %s (%d)" % (r["id"], r["name"], r["findings"]) for r in a["nist"][:8]]
@@ -932,6 +987,29 @@ def shared_indicators(cases):
     return sorted(((v, sorted(ix)) for v, ix in seen.items() if len(ix) > 1), key=lambda x: (-len(x[1]), x[0]))[:200]
 
 
+def briefing_html(a):
+    """What happened, in what order, what to do and what is not known, for one case.
+    Plain tags only, so each report can use its own style."""
+    p = []
+    if a["groups"]:
+        p.append("<h3>What was found</h3><ul>%s</ul>" % "".join(
+            "<li><b>%s</b> (%s): %s%s</li>" % (
+                _e(g["label"]), _e(g["plain"]), _e("; ".join(g["examples"])),
+                "<div class='mut'>Could also be: %s</div>" % _e(g["could_be"]) if g["could_be"] else "")
+            for g in a["groups"]))
+    if a["events"]:
+        p.append("<h3>In order of time (UTC)</h3><div class='scroll'><table><tr><th>Time</th><th>Level</th><th>What</th></tr>%s</table></div>"
+                 % "".join("<tr><td>%s</td><td>%s</td><td>%s<div class='mut'>%s</div></td></tr>" % (
+                     _e(e["time"]), _badge(e["level"]), _e(e["title"]),
+                     _e(e["id"] + (": " + e["detail"] if e["detail"] else ""))) for e in a["events"]))
+    p.append("<h3>What to do next</h3><div class='scroll'><table><tr><th>When</th><th>Step</th><th>Owner</th><th>Done on</th></tr>%s</table></div>"
+             % "".join("<tr><td>%s</td><td>%d. %s</td><td></td><td></td></tr>" % (_e(a["plan"][i]), i + 1, _e(s))
+                       for i, s in enumerate(a["next_steps"])))
+    if a["unknown"]:
+        p.append("<h3>What is not known</h3><ul>%s</ul>" % "".join("<li>%s</li>" % _e(s) for s in a["unknown"]))
+    return "".join(p)
+
+
 def build_html(cases, title="Hawk case report", ai=None):
     data = [(c, analyse(c)) for c in cases]
     data.sort(key=lambda x: -SEV.index(x[1]["level"]))
@@ -990,7 +1068,7 @@ def build_html(cases, title="Hawk case report", ai=None):
     for i, (c, a) in enumerate(data):
         p.append("<h2 id='t%d'>%s %s</h2><div class='card'><h3>%s</h3><p class='mut'>How sure: %s</p>" % (
             i, _e(a["host"] or "unknown"), _badge(a["level"]), _e(a["headline"]), _e(a["confidence"])))
-        p.append("<h3>What to do next</h3><ol>%s</ol>" % "".join("<li>%s</li>" % _e(s) for s in a["next_steps"]))
+        p.append(briefing_html(a))
         if a["limits"]:
             p.append("<h3>What could not be checked</h3><ul>%s</ul>" % "".join("<li>%s</li>" % _e(s) for s in a["limits"]))
         sus = suspicious(c)

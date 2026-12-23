@@ -101,6 +101,35 @@ $AFData    = $Evidence["AntiForensics"]
 $IOCMatch  = $Evidence["IOC_Matches"]
 $CorrData  = $Evidence["CorrelationFindings"]   # Correlation_Engine.ps1: cross-artifact attack chains
 
+# --- "Not collected" is not "nothing found" ------------------------------------------------
+# A number is shown only when the evidence behind it was collected. Counts stay 0 inside the
+# script (they feed the scores), but the reader never sees that 0 for missing evidence.
+$NoData = "Not collected"
+# Without administrator rights Windows refuses the Security log: "0 records" then means "not readable".
+$NoAdmin  = @($Evidence.Values | Where-Object { $_.ChainOfCustody.IsAdmin -eq $false }).Count -gt 0
+$NeedLog  = @{ SecurityEventLog = 'EventCount'; Logon_Sessions_Deep = 'LogonCount'; Kerberoasting_Evidence = 'KerberoastCandidateCount'; DCSync_Detection = 'DCSyncCandidateCount' }
+function Test-Have { param([string[]]$Types)
+    foreach ($x in $Types) {
+        if (-not $Evidence.Contains($x) -or "$($Evidence[$x].Status)" -eq "Skipped") { continue }
+        if ($NoAdmin -and $NeedLog[$x] -and -not $Evidence[$x].($NeedLog[$x])) { continue }
+        return $true
+    }
+    return $false }
+function Show { param($Value, [string[]]$Types) if ((Test-Have $Types) -and $null -ne $Value -and "$Value" -ne "") { "$Value" } else { $NoData } }
+# One tile of the key figures.
+function Get-Stat { param($Value, [string[]]$Types, [string]$Label, [string]$Class = '')
+    $v = Show $Value $Types
+    if ($v -eq $NoData) { "<div class='stat na'><div class='num'>$NoData</div><div class='lbl'>$Label</div></div>" }
+    else { "<div class='stat $Class'><div class='num'>$v</div><div class='lbl'>$Label</div></div>" } }
+# Badge of a report section: grey "not collected" instead of a green zero.
+function Get-SectionBadge { param([string[]]$Types, [string]$Text, [bool]$Bad = $false, [string]$Good = '')
+    if (-not (Test-Have $Types)) { return "<span class='badge badge-none'>not collected</span>" }
+    "<span class='badge $(if ($Bad) { 'badge-red' } else { $Good })'>$Text</span>" }
+# Empty table: say whether nothing was found or nobody looked.
+function Get-EmptyRow { param([int]$Cols, [string[]]$Types, [string]$None)
+    if (Test-Have $Types) { "<tr><td colspan='$Cols' style='padding:16px;text-align:center;color:#6b7280'>$None</td></tr>" }
+    else { "<tr><td colspan='$Cols' style='padding:16px;text-align:center;color:#92400e;background:#fffbeb'><b>Not collected.</b> This evidence is not part of this case, so nothing can be said about it.</td></tr>" } }
+
 Write-Host "[*] Extracting metrics..." -ForegroundColor Cyan
 
 # System metrics
@@ -110,7 +139,7 @@ $LastBoot   = try { $SysInfo.System.LastBootTime }  catch { "Unknown" }
 $UptimeDays = try { $SysInfo.System.UptimeDays }    catch { "Unknown" }
 $DomainName = try { $SysInfo.Domain.Domain }    catch { "Unknown" }
 $DomainRole = try { $SysInfo.Domain.DomainRole }    catch { "Unknown" }
-$TotalRAM   = try { "$($SysInfo.System.TotalRAMGB) GB" } catch { "Unknown" }
+$TotalRAM   = if ($SysInfo.System.TotalRAMGB) { "$($SysInfo.System.TotalRAMGB) GB" } else { $NoData }
 $CPU        = try { $SysInfo.System.CPUName }     catch { "Unknown" }
 $TimeZone   = try { $SysInfo.System.Timezone }      catch { "Unknown" }
 
@@ -165,7 +194,10 @@ $HighPers     = if ($DeepPers){ $DeepPers.HighFindings }     else { 0 }
 # Credentials
 $WDigest       = try { $CredData.LSASSProtection.WDigestEnabled } catch { $null }
 $WDigestRisk   = ($WDigest -eq 1)
-$LSASSProtected= try { $CredData.LSASSProtection.RunAsPPL -eq 1 } catch { $false }
+# 1 = on with firmware lock, 2 = on without it. $null = not known, which is not "off".
+$PPL           = $CredData.LSASSProtection.RunAsPPL
+$LSASSKnown    = [bool]$CredData.LSASSProtection
+$LSASSProtected= $PPL -in 1, 2
 $CredMgrCount  = if ($CredData) { Get-SafeCount $CredData.CredentialManager } else { 0 }
 $DPAPIKeys     = try { @($CredData.DPAPIKeyFiles | Where-Object { $_ }).Count } catch { 0 }
 
@@ -208,6 +240,8 @@ $AdminUsers   = if ($UserData) { @($UserData.Users | Where-Object { $_.IsAdmin }
 # Logon
 $TotalLogons  = try { $LogonData.LogonCount } catch { 0 }
 $FailedLogons = try { $LogonData.FailedLogonCount } catch { 0 }
+# The Security log alone also holds the failed logons.
+if (-not $LogonData -and $SecLog) { $FailedLogons = @($SecLog.Data | Where-Object { $_.EventID -eq 4625 }).Count }
 $BruteForce   = try { $LogonData.BruteForceIPCount } catch { 0 }
 
 # Kerberoasting / DCSync
@@ -226,398 +260,9 @@ $SecureBootOn  = try { $TPMData.SecureBoot.SecureBootEnabled } catch { "Unknown"
 $BitLockerCount= try { @($TPMData.BitLocker | Where-Object { $_ }).Count } catch { 0 }
 
 # RAM / Network capture
-$RAMSize    = try { "$($RAMData.DumpResult.SizeGB) GB" } catch { "Not collected" }
+$RAMSize    = if ($RAMData.DumpResult.SizeGB) { "$($RAMData.DumpResult.SizeGB) GB" } else { $NoData }
 $RAMHash    = try { $RAMData.DumpResult.SHA256.Substring(0,16) + "..." } catch { "-" }
-$CaptureETL = try { "$($NetCapt.ETLSizeMB) MB" } catch { "Not collected" }
-
-Write-Host "[*] Calculating risk score..." -ForegroundColor Cyan
-
-# Two independent scores so hardening posture never inflates the active-threat level:
-#   $RiskScore    = Threat score  - active-compromise indicators (drives the headline risk level)
-#   $PostureScore = Posture score - hardening/config gaps (reported separately, informational)
-$RiskScore    = 0
-$PostureScore = 0
-$RiskFindings = [System.Collections.Generic.List[PSCustomObject]]::new()
-
-function Add-Risk {
-    param([string]$Cat,[string]$Finding,[string]$Sev,[int]$Score,[string]$Rec,[string]$MITRE="",
-          [ValidateSet("Threat","Posture")][string]$Class="Threat")
-    if ($Class -eq "Posture") { $script:PostureScore += $Score } else { $script:RiskScore += $Score }
-    $script:RiskFindings.Add([PSCustomObject]@{
-        Category=$Cat; Finding=$Finding; Severity=$Sev
-        Score=$Score; Recommendation=$Rec; MITRE=$MITRE; Class=$Class
-    })
-}
-
-# Critical
-if ($WDigestRisk)       { Add-Risk "Credential Access" "WDigest enabled - plaintext credentials in LSASS memory" "CRITICAL" 40 "Set HKLM\System\...\WDigest\UseLogonCredential = 0 and reboot" "T1003.001" -Class "Posture" }
-if ($CritPers -gt 0)    { Add-Risk "Persistence" "$CritPers critical registry persistence (IFEO/SSP/AppCert DLL)" "CRITICAL" 35 "Investigate and remove unauthorized registry entries immediately" "T1546" }
-if ($RogueCerts -gt 0)  { Add-Risk "Defense Evasion" "$RogueCerts unauthorized root certificate(s) installed" "CRITICAL" 30 "Remove from Trusted Root Certification Authorities store" "T1553.004" }
-if ($WebShellCount -gt 0){ Add-Risk "Initial Access" "$WebShellCount web shell(s) detected in IIS web root" "CRITICAL" 35 "Immediately quarantine and remove identified web shell files" "T1505.003" }
-if ($DCSyncCands -gt 0) { Add-Risk "Credential Access" "$DCSyncCands DCSync candidate(s) detected - unauthorized replication" "CRITICAL" 40 "Revoke replication permissions from non-DC accounts immediately" "T1003.006" }
-if ($DefDisabled -gt 0) { Add-Risk "Defense Evasion" "Defender disabled event(s) detected ($DefDisabled events)" "HIGH" 30 "Re-enable Defender immediately and investigate disable source" "T1685" }
-if ($BackupKills -gt 0) { Add-Risk "Impact" "$BackupKills command(s) that delete backups or switch off recovery were run (ransomware sign)" "CRITICAL" 35 "Disconnect the machine now, protect the offline backups, and find what ran the command" "T1490" }
-if ($LogClears -gt 0)   { Add-Risk "Defense Evasion" "$LogClears event log clearing event(s) detected (anti-forensics)" "CRITICAL" 35 "Identify who cleared logs and when; treat surrounding timeline as suspect" "T1685.005" }
-if ($IOCHitInd -gt 0)   { Add-Risk "Indicator Match" "$IOCHitInd user-supplied IOC(s) matched collected evidence ($IOCHitCount hit(s))" "CRITICAL" 40 "Investigate every artifact containing a matched indicator; treat host as compromised pending review" "T1587" }
-if ($BruteForce -gt 0)  { Add-Risk "Credential Access" "$BruteForce source IP(s) performing brute force attacks" "CRITICAL" 30 "Block source IPs and investigate compromised account access" "T1110" }
-
-# High
-if ($UnsignedDrvs -gt 0){ Add-Risk "Defense Evasion" "$UnsignedDrvs unsigned kernel driver(s) running" "HIGH" 25 "Investigate unsigned drivers - potential rootkit or malicious driver" "T1014" }
-if ($AFHighOther -gt 0) { Add-Risk "Defense Evasion" "$AFHighOther anti-forensic tamper indicator(s) (log channel / Defender / AMSI disabled)" "HIGH" 20 "Review disabled log channels and Defender/AMSI tamper state" "T1685" }
-if ($LOLBASHits -gt 0)  { Add-Risk "Execution" "$LOLBASHits LOLBAS binary abuse event(s) in event logs" "HIGH" 20 "Review event logs for context around each LOLBAS execution" "T1218" }
-if ($COMHijacks -gt 0)  { Add-Risk "Persistence" "$COMHijacks COM hijacking candidate(s) in HKCU" "HIGH" 20 "Review HKCU\Software\Classes\CLSID for unauthorized entries" "T1546.015" }
-if ($UACDisabled)       { Add-Risk "Privilege Escalation" "UAC is disabled - no elevation barrier" "HIGH" 20 "Re-enable UAC via Group Policy or registry" "T1548.002" -Class "Posture" }
-if ($SuspPipes -gt 0)   { Add-Risk "Command and Control" "$SuspPipes suspicious named pipe(s) matching C2 patterns" "HIGH" 15 "Investigate named pipes matching known C2 framework patterns (Cobalt Strike etc)" "T1071" }
-if ($KerbCandidates -gt 0){ Add-Risk "Credential Access" "$KerbCandidates Kerberoasting RC4 TGS request(s) detected" "HIGH" 20 "Rotate service account passwords and enforce AES-only encryption" "T1558.003" }
-if ($DefDetections -gt 0){ Add-Risk "Malware" "$DefDetections historical Defender detection(s) including $DefCritical critical" "HIGH" 20 "Review all detections and verify successful remediation" "T1587" -Class "Posture" }
-if ($CritPatch -gt 0)   { Add-Risk "Vulnerability" "$CritPatch critical security patch(es) missing" "HIGH" 15 "Apply missing patches immediately - risk of exploitation" "T1190" -Class "Posture" }
-
-# Medium
-if (-not $LSASSProtected){ Add-Risk "Credential Access" "LSASS not running as Protected Process (PPL disabled)" "MEDIUM" 10 "Enable RunAsPPL: HKLM\SYSTEM\...\Lsa\RunAsPPL = 1" "T1003.001" -Class "Posture" }
-if ($WMISubCount -gt 0)  { Add-Risk "Persistence" "$WMISubCount WMI event subscription(s) active" "MEDIUM" 10 "Review all WMI subscriptions for unauthorized entries" "T1546.003" }
-if ($UnsignedProcs -gt 0){ Add-Risk "Execution" "$UnsignedProcs unsigned process executable(s) running" "MEDIUM" 10 "Investigate unsigned processes especially in user-writable paths" "T1204" -Class "Posture" }
-if ($DefExclCount -gt 0) { Add-Risk "Defense Evasion" "$DefExclCount Defender exclusion(s) configured" "MEDIUM" 10 "Verify all exclusions are legitimate and authorized" "T1685" -Class "Posture" }
-if ($AFMed -gt 0)        { Add-Risk "Defense Evasion" "$AFMed anti-forensic configuration indicator(s) (logging/prefetch/USN/audit policy)" "MEDIUM" 8 "Review PowerShell logging, prefetch, USN journal and audit-policy changes" "T1685" }
-if ($HighPers -gt 0)     { Add-Risk "Persistence" "$HighPers high-risk deep registry persistence entries" "MEDIUM" 10 "Review SSP, time providers, port monitors, logon scripts" "T1547" }
-if ($SuspDLLs -gt 0)     { Add-Risk "Defense Evasion" "$SuspDLLs suspicious DLL(s) loaded from non-standard paths" "MEDIUM" 10 "Investigate DLLs from TEMP/AppData into system processes" "T1574" }
-if ($SuspTasks -gt 0)    { Add-Risk "Persistence" "$SuspTasks suspicious scheduled task(s) with encoded/download commands" "MEDIUM" 10 "Review and remove unauthorized scheduled tasks" "T1053.005" }
-if ($SuspPS -gt 0)       { Add-Risk "Execution" "$SuspPS suspicious PowerShell script block(s) logged" "MEDIUM" 10 "Review PowerShell event log for malicious command patterns" "T1059.001" }
-if ($FailedLogons -gt 5) { Add-Risk "Credential Access" "$FailedLogons failed logon attempts recorded" "MEDIUM" 5 "Investigate source of failed logons - possible credential stuffing" "T1110" -Class "Posture" }
-
-# Correlated attack chains (Correlation_Engine.ps1). Each joins >= 2 independent artifacts,
-# so it is scored as an active-threat finding in its own right.
-# @(...) around the whole if: a one-element result is otherwise unrolled to a scalar, and a
-# [pscustomobject] has no .Count in Windows PowerShell 5.1 (the section then read "none").
-$CorrFindings = @(if ($CorrData) { $CorrData.Findings | Where-Object { $_ } })
-$CorrRec = @{
-    C1 = "Isolate the host; recover the parent process's input (web request / document) and every child command"
-    C2 = "Block the remote address(es), capture the process (memory + binary) and trace how it was launched"
-    C3 = "Disable the persistence entry, acquire the binary for analysis, and find the initial installation"
-    C4 = "Treat the downloaded file as malicious until analysed; trace the download source (ReferrerUrl/HostUrl)"
-    C5 = "Reset the compromised account, block the source, and review everything done in that logon session"
-    C6 = "Disable the new account, remove it from privileged groups, and investigate the account that created it"
-    C7 = "Review the remote session end to end; reset the account and trace the source host"
-}
-foreach ($cf in $CorrFindings) {
-    $pts = switch ($cf.Severity) { 'CRITICAL' { 35 } 'HIGH' { 20 } default { 10 } }
-    Add-Risk "Correlated ($($cf.RuleId))" $cf.Title $cf.Severity $pts $CorrRec["$($cf.RuleId)"] ((@($cf.MITRE) | Where-Object { $_ }) -join ', ')
-}
-
-# Forensic paths (user traces, hidden autostarts, remote-control tools).
-foreach ($pf in @($Evidence["ForensicPaths"].Findings | Where-Object { $_.Severity -in 'HIGH','MEDIUM' })) {
-    Add-Risk "Forensic paths" $pf.Title $pf.Severity $(if ($pf.Severity -eq 'HIGH') { 15 } else { 3 }) $pf.Recommendation ((@($pf.MITRE) | Where-Object { $_ }) -join ', ')
-}
-
-# Saved for hawk.ps1, which explains, compares and answers questions about them.
-$RiskJson = "$BasePath\Risk_Findings_${Hostname}_${Timestamp}.json"
-[PSCustomObject]@{
-    ChainOfCustody = [PSCustomObject]@{ CaseNumber=$CaseNum; Investigator=$Investigator; Hostname=$Hostname; CollectedAt=([DateTime]::UtcNow).ToString("o"); ToolVersion=$Global:DFIR_ToolVersion }
-    ArtifactType   = "RiskFindings"
-    Findings       = @($RiskFindings)
-} | ConvertTo-Json -Depth 5 | Out-File $RiskJson -Encoding UTF8
-
-if ($RiskScore -gt 100)    { $RiskScore = 100 }
-if ($PostureScore -gt 100) { $PostureScore = 100 }
-# Headline risk level is driven ONLY by active-threat indicators, so a well-collected but
-# merely-unhardened machine reads LOW/MEDIUM rather than falsely CRITICAL.
-$RiskLevel = if ($RiskScore -ge 60) { "CRITICAL" } elseif ($RiskScore -ge 30) { "HIGH" } elseif ($RiskScore -ge 10) { "MEDIUM" } else { "LOW" }
-$RiskColor = switch ($RiskLevel) { "CRITICAL"{"#991b1b"} "HIGH"{"#c2410c"} "MEDIUM"{"#b45309"} default{"#15803d"} }
-$PostureLevel = if ($PostureScore -ge 60) { "WEAK" } elseif ($PostureScore -ge 30) { "FAIR" } elseif ($PostureScore -ge 10) { "GOOD" } else { "STRONG" }
-$PostureColor = switch ($PostureLevel) { "WEAK"{"#991b1b"} "FAIR"{"#b45309"} "GOOD"{"#15803d"} default{"#15803d"} }
-$ThreatFindingCount  = @($RiskFindings | Where-Object { $_.Class -ne "Posture" }).Count
-$PostureFindingCount = @($RiskFindings | Where-Object { $_.Class -eq "Posture" }).Count
-
-Write-Host "[*] Extracting IOCs..." -ForegroundColor Cyan
-
-$IOCIPs     = [System.Collections.Generic.HashSet[string]]::new()
-$IOCDomains = [System.Collections.Generic.HashSet[string]]::new()
-$IOCSHA256  = [System.Collections.Generic.HashSet[string]]::new()
-$IOCUsers   = [System.Collections.Generic.HashSet[string]]::new()
-
-try { $NetData.Data | Where-Object { $_.RemoteAddress -and $_.RemoteAddress -notmatch "^(0\.0\.0\.0|127\.|::1|^$)" } | ForEach-Object { $IOCIPs.Add($_.RemoteAddress) | Out-Null } } catch {}
-try { $ProcData.Data | Where-Object { $_.SHA256 } | ForEach-Object { $IOCSHA256.Add($_.SHA256) | Out-Null } } catch {}
-try { $SvcData.Data  | Where-Object { $_.SHA256 } | ForEach-Object { $IOCSHA256.Add($_.SHA256) | Out-Null } } catch {}
-try { $DNSData.Data  | Where-Object { $_.EntryName -and $_.EntryName -notmatch "^(\d{1,3}\.){3}\d{1,3}$" } | ForEach-Object { $IOCDomains.Add($_.EntryName) | Out-Null } } catch {}
-try { $UserData.Users | Where-Object { $_.Enabled -and $_.UserName -notin @("Administrator","DefaultAccount","Guest","WDAGUtilityAccount") } | ForEach-Object { $IOCUsers.Add($_.UserName) | Out-Null } } catch {}
-try { $LogonData.BruteForceIPs | ForEach-Object { $IOCIPs.Add($_.SourceIP) | Out-Null } } catch {}
-
-$IOCData = [PSCustomObject]@{
-    CaseNumber="$CaseNum"; Hostname="$Hostname"; GeneratedAt=([DateTime]::UtcNow).ToString("o")
-    ExternalIPs=@($IOCIPs); Domains=@($IOCDomains); SHA256Hashes=@($IOCSHA256)
-    LocalUsers=@($IOCUsers); TotalIOCs=$IOCIPs.Count+$IOCDomains.Count+$IOCSHA256.Count
-}
-$IOCData | ConvertTo-Json -Depth 4 | Out-File $IOCJson -Encoding UTF8
-$IOCCsvRows = [System.Collections.Generic.List[PSCustomObject]]::new()
-foreach ($IP in $IOCIPs)     { $IOCCsvRows.Add([PSCustomObject]@{Type="IP";Value=$IP;Source="NetworkConnections";Case=$CaseNum}) }
-foreach ($D  in $IOCDomains) { $IOCCsvRows.Add([PSCustomObject]@{Type="Domain";Value=$D;Source="DNSCache";Case=$CaseNum}) }
-foreach ($H  in $IOCSHA256)  { $IOCCsvRows.Add([PSCustomObject]@{Type="SHA256";Value=$H;Source="Processes/Services";Case=$CaseNum}) }
-$IOCCsvRows | Export-Csv $IOCCsv -NoTypeInformation -Encoding UTF8
-Write-Log "IOCs: IPs=$($IOCIPs.Count) Domains=$($IOCDomains.Count) Hashes=$($IOCSHA256.Count)"
-
-Write-Host "[*] Generating professional HTML report..." -ForegroundColor Cyan
-$GenDate    = Get-Date -Format "dd MMMM yyyy HH:mm:ss"                                  # local time (labelled local)
-$GenDateUtc = (Get-Date).ToUniversalTime().ToString("dd MMMM yyyy HH:mm:ss")            # UTC (labelled UTC)
-
-# Real collection-start time: earliest artifact collection timestamp (UTC), not last boot.
-$CollectionStart = try {
-    $earliest = $Evidence.Values |
-        ForEach-Object { try { $_.ChainOfCustody.CollectedAtUTC } catch { $null } } |
-        Where-Object { $_ } | Sort-Object | Select-Object -First 1
-    if ($earliest) { ([datetime]$earliest).ToString("dd MMMM yyyy HH:mm:ss") + " UTC" } else { "Unknown" }
-} catch { "Unknown" }
-
-# Helper: HTML-encode any evidence-derived string before interpolating it into the report,
-# so attacker-controlled artifact content (commands, paths, script text) cannot break or
-# inject markup. Returns "" for null so empty cells stay empty.
-
-# Helper: build badge
-function Get-Badge { param([string]$Text,[string]$Color) "<span style='background:$Color;color:white;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:600'>$Text</span>" }
-function Get-SevBadge { param([string]$Sev) switch($Sev){"CRITICAL"{Get-Badge "CRITICAL" "#991b1b"}"HIGH"{Get-Badge "HIGH" "#c2410c"}"MEDIUM"{Get-Badge "MEDIUM" "#b45309"}default{Get-Badge "LOW" "#15803d"}} }
-
-# Risk findings rows
-$RiskRows = ($RiskFindings | Sort-Object Score -Descending | ForEach-Object {
-    $RowBG = switch($_.Severity){"CRITICAL"{"#fff5f5"}"HIGH"{"#fff7ed"}"MEDIUM"{"#fffbeb"}default{"#f0fdf4"}}
-    $Border = switch($_.Severity){"CRITICAL"{"#991b1b"}"HIGH"{"#c2410c"}"MEDIUM"{"#b45309"}default{"#15803d"}}
-    "<tr style='background:$RowBG;border-left:4px solid $Border'>
-        <td style='padding:10px 14px'>$(Get-SevBadge $_.Severity)</td>
-        <td style='padding:10px 14px;font-weight:500'>$(HtmlEnc $_.Category)</td>
-        <td style='padding:10px 14px'>$(HtmlEnc $_.Finding)</td>
-        <td style='padding:10px 14px;font-size:11px;color:#6b7280'>$(HtmlEnc $_.Recommendation)</td>
-        <td style='padding:10px 14px;font-size:11px;font-family:monospace;color:#3b82f6'>$(HtmlEnc $_.MITRE)</td>
-    </tr>"
-}) -join ""
-$CorrRows = ($CorrFindings | ForEach-Object {
-    $sc = switch ($_.Severity) { 'CRITICAL' { 'color:#991b1b' } 'HIGH' { 'color:#c2410c' } default { 'color:#b45309' } }
-    $evl = (@($_.Evidence) | ForEach-Object { "<li><b>$(HtmlEnc $_.Artifact)</b>: $(HtmlEnc $_.Detail)</li>" }) -join ''
-    "<tr><td style='padding:7px 12px;font-weight:600;$sc'>$(HtmlEnc $_.Severity)</td><td style='padding:7px 12px'>$(HtmlEnc $_.RuleId)</td>" +
-    "<td style='padding:7px 12px'><div style='font-weight:600'>$(HtmlEnc $_.Title)</div><div style='font-size:12px;color:#475569'>$(HtmlEnc $_.Summary)</div>" +
-    "<ul style='margin:6px 0 0 18px;font-size:11px;word-break:break-all'>$evl</ul></td>" +
-    "<td style='padding:7px 12px;font-size:12px'>$(HtmlEnc ((@($_.MITRE) | Where-Object { $_ }) -join ', '))</td><td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.FirstSeenUtc)</td></tr>"
-}) -join "`n"
-$CorrSection = if (-not $CorrData) {
-    "<div class='section' id='scorr'><div class='section-hdr'><h2>Correlated Attack Chains</h2><span class='badge'>not run</span></div><p style='padding:12px'>Correlation_Engine.ps1 did not run for this evidence set.</p></div>"
-} elseif (-not $CorrFindings.Count) {
-    "<div class='section' id='scorr'><div class='section-hdr'><h2>Correlated Attack Chains</h2><span class='badge badge-green'>none</span></div><p style='padding:12px;color:#15803d'>No cross-artifact attack chain matched ($(HtmlEnc (@($CorrData.RulesEvaluated) -join '; '))).</p></div>"
-} else {
-    "<div class='section' id='scorr'><div class='section-hdr'><h2>Correlated Attack Chains</h2><span class='badge badge-red'>$($CorrFindings.Count) chain(s)</span></div>" +
-    "<p style='padding:8px 12px;font-size:13px;color:#475569'>Each finding joins two or more independent artifacts (process tree, network, persistence, Mark-of-the-Web, Security events). Evidence records are listed under each chain.</p>" +
-    "<table><tr><th style='width:90px'>Severity</th><th style='width:50px'>Rule</th><th>Chain and evidence</th><th style='width:130px'>MITRE</th><th style='width:170px'>First seen (UTC)</th></tr>$CorrRows</table></div>"
-}
-
-if (-not $RiskRows) { $RiskRows = "<tr><td colspan='5' style='padding:20px;text-align:center;color:#15803d;font-weight:500'>No significant risk findings detected</td></tr>" }
-
-# Network connections
-$NetRows = ""
-if ($NetData) {
-    $Ext = @($NetData.Data | Where-Object { $_.RemoteAddress -and $_.RemoteAddress -notmatch "^(0\.0\.0\.0|127\.|::1|^$)" -and $_.State -eq "Established" } | Select-Object -First 30)
-    $NetRows = ($Ext | ForEach-Object {
-        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
-        $RemColor = if ($_.IsSuspicious) { "color:#991b1b;font-weight:600" } else { "" }
-        "<tr style='$Susp'>
-            <td style='padding:7px 12px;font-size:12px'>$(if($_.IsSuspicious){'<span style=''background:#991b1b;color:white;padding:1px 5px;border-radius:3px;font-size:9px''>SUSP</span> '})$(HtmlEnc $_.ProcessName)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.PID)</td>
-            <td style='padding:7px 12px;font-size:12px;font-family:monospace'>$(HtmlEnc $_.LocalAddress):$($_.LocalPort)</td>
-            <td style='padding:7px 12px;font-size:12px;font-family:monospace;$RemColor'>$(HtmlEnc $_.RemoteAddress)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.RemotePort)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.State)</td>
-            <td style='padding:7px 12px;font-size:10px;color:#6b7280;max-width:200px;overflow:hidden;text-overflow:ellipsis'>$(HtmlEnc $_.ProcessPath)</td>
-        </tr>"
-    }) -join ""
-    if (-not $NetRows) { $NetRows = "<tr><td colspan='7' style='padding:16px;text-align:center;color:#6b7280'>No established external connections found</td></tr>" }
-}
-
-# Running processes
-$ProcRows = ""
-if ($ProcData) {
-    $Procs = @($ProcData.Data | Where-Object { $_.IsSuspicious -or ($_.SignatureStatus -in $RealUnsigned) } | Select-Object -First 30)
-    if (-not $Procs) { $Procs = @($ProcData.Data | Select-Object -First 20) }
-    $ProcRows = ($Procs | ForEach-Object {
-        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
-        $SigColor = if ($_.SignatureStatus -notin @("Valid","Unknown","")) { "color:#991b1b" } else { "color:#15803d" }
-        "<tr style='$Susp'>
-            <td style='padding:7px 12px;font-size:12px'>$(if($_.IsSuspicious){'<span style=''background:#991b1b;color:white;padding:1px 5px;border-radius:3px;font-size:9px''>!</span> '})$(HtmlEnc $_.ProcessName)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.PID)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.PPID)</td>
-            <td style='padding:7px 12px;font-size:12px;$SigColor'>$(if($_.SignatureStatus){HtmlEnc $_.SignatureStatus}else{'N/A'})</td>
-            <td style='padding:7px 12px;font-size:11px;word-break:break-all'>$(HtmlEnc $_.ExecutablePath)</td>
-            <td style='padding:7px 12px;font-size:11px;font-family:monospace;color:#6b7280'>$(if($_.SHA256){HtmlEnc ($_.SHA256.Substring(0,12)+'...')}else{'-'})</td>
-            <td style='padding:7px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc $_.Owner)</td>
-        </tr>"
-    }) -join ""
-    if (-not $ProcRows) { $ProcRows = "<tr><td colspan='7' style='padding:16px;text-align:center;color:#6b7280'>No processes loaded</td></tr>" }
-}
-
-# Services
-$SvcRows = ""
-if ($SvcData) {
-    $SvcList = @($SvcData.Data | Where-Object { $_.IsSuspicious -or ($_.SignatureStatus -and $_.SignatureStatus -notin @("Valid","Unknown")) } | Select-Object -First 20)
-    if (-not $SvcList) { $SvcList = @($SvcData.Data | Where-Object { $_.State -eq "Running" } | Select-Object -First 20) }
-    $SvcRows = ($SvcList | ForEach-Object {
-        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
-        "<tr style='$Susp'>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.ServiceName)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.DisplayName)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.State)</td>
-            <td style='padding:7px 12px;font-size:11px;word-break:break-all'>$(HtmlEnc $_.BinaryPath)</td>
-            <td style='padding:7px 12px;font-size:11px'>$(HtmlEnc $_.RunAsAccount)</td>
-        </tr>"
-    }) -join ""
-    if (-not $SvcRows) { $SvcRows = "<tr><td colspan='5' style='padding:16px;text-align:center;color:#6b7280'>No services loaded</td></tr>" }
-}
-
-# Users
-$UserRows = ""
-if ($UserData) {
-    $UserRows = ($UserData.Users | ForEach-Object {
-        $AdminBadge = if ($_.IsAdmin) { "<span style='background:#c2410c;color:white;padding:1px 5px;border-radius:3px;font-size:9px'>ADMIN</span> " } else { "" }
-        $EnabledColor = if (-not $_.Enabled) { "color:#6b7280" } else { "" }
-        "<tr style='$EnabledColor'>
-            <td style='padding:7px 12px;font-size:12px'>$AdminBadge$(HtmlEnc $_.UserName)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(if($_.Enabled){'<span style=''color:#15803d''>Active</span>'}else{'<span style=''color:#6b7280''>Disabled</span>'})</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.LastLogon)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.PasswordLastSet)</td>
-            <td style='padding:7px 12px;font-size:11px;font-family:monospace;color:#6b7280'>$(HtmlEnc $_.SID)</td>
-        </tr>"
-    }) -join ""
-    if (-not $UserRows) { $UserRows = "<tr><td colspan='5' style='padding:16px;text-align:center;color:#6b7280'>No users found</td></tr>" }
-}
-
-# Persistence - run keys
-$RunRows = ""
-if ($RegRun) {
-    $RunRows = ($RegRun.Data | Select-Object -First 20 | ForEach-Object {
-        "<tr>
-            <td style='padding:7px 12px;font-size:12px;font-weight:500'>$(HtmlEnc $_.ValueName)</td>
-            <td style='padding:7px 12px;font-size:11px;word-break:break-all'>$(HtmlEnc $_.Command)</td>
-            <td style='padding:7px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc ($_.RegistryPath -replace 'HKEY_LOCAL_MACHINE','HKLM' -replace 'HKEY_CURRENT_USER','HKCU'))</td>
-        </tr>"
-    }) -join ""
-    if (-not $RunRows) { $RunRows = "<tr><td colspan='3' style='padding:16px;text-align:center;color:#6b7280'>No run key entries found</td></tr>" }
-}
-
-# Suspicious tasks
-$TaskRows = ""
-if ($TasksXML) {
-    $SuspTaskList = @($TasksXML.AllTasks | Where-Object { $_.IsSuspicious } | Select-Object -First 20)
-    if (-not $SuspTaskList) { $SuspTaskList = @($TasksXML.AllTasks | Select-Object -First 15) }
-    $TaskRows = ($SuspTaskList | ForEach-Object {
-        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
-        "<tr style='$Susp'>
-            <td style='padding:7px 12px;font-size:12px'>$(if($_.IsSuspicious){'<span style=''background:#991b1b;color:white;padding:1px 5px;border-radius:3px;font-size:9px''>!</span> '})$(HtmlEnc $_.TaskName)</td>
-            <td style='padding:7px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc $_.TaskPath)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.State)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.RunAs)</td>
-            <td style='padding:7px 12px;font-size:11px;color:#c2410c'>$(HtmlEnc $_.SuspiciousReasons)</td>
-        </tr>"
-    }) -join ""
-    if (-not $TaskRows) { $TaskRows = "<tr><td colspan='5' style='padding:16px;text-align:center;color:#6b7280'>No suspicious tasks found</td></tr>" }
-}
-
-# Deep persistence
-$DeepRows = ""
-if ($DeepPers -and $DeepPers.PersistenceFindings) {
-    $DeepRows = ($DeepPers.PersistenceFindings | Select-Object -First 20 | ForEach-Object {
-        $Color = if ($_.RiskLevel -eq "CRITICAL") { "background:#fff5f5" } elseif ($_.RiskLevel -eq "HIGH") { "background:#fff7ed" } else { "" }
-        "<tr style='$Color'>
-            <td style='padding:7px 12px;font-size:12px'>$(Get-SevBadge $_.RiskLevel)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.Category)</td>
-            <td style='padding:7px 12px;font-size:12px;word-break:break-all'>$(HtmlEnc $_.RegistryKey)</td>
-            <td style='padding:7px 12px;font-size:11px;color:#6b7280;word-break:break-all'>$(HtmlEnc $_.Value)</td>
-        </tr>"
-    }) -join ""
-    if (-not $DeepRows) { $DeepRows = "<tr><td colspan='4' style='padding:16px;text-align:center;color:#15803d'>No deep persistence findings</td></tr>" }
-}
-
-# Defender detections
-$DefRows = ""
-if ($DefData -and $DefData.ThreatHistory) {
-    $DefRows = ($DefData.ThreatHistory | Select-Object -First 20 | ForEach-Object {
-        $Sev = if ($_.Severity -in @("Severe","High")) { "background:#fff5f5" } else { "" }
-        "<tr style='$Sev'>
-            <td style='padding:7px 12px;font-size:12px;font-weight:500'>$(HtmlEnc $_.ThreatName)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(Get-SevBadge $_.Severity)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.InitialDetectionTime)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(if($_.ActionSuccess){'<span style=''color:#15803d''>Remediated</span>'}else{'<span style=''color:#991b1b''>FAILED</span>'})</td>
-            <td style='padding:7px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc ($_.Resources -join ','))</td>
-        </tr>"
-    }) -join ""
-    if (-not $DefRows) { $DefRows = "<tr><td colspan='5' style='padding:16px;text-align:center;color:#15803d'>No Defender detections found</td></tr>" }
-}
-
-# USB history
-$USBRows = ""
-if ($USBData -and $USBData.USBStorHistory) {
-    $USBRows = ($USBData.USBStorHistory | Select-Object -First 15 | ForEach-Object {
-        "<tr>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.FriendlyName)</td>
-            <td style='padding:7px 12px;font-size:11px;font-family:monospace'>$(HtmlEnc $_.SerialNumber)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.Manufacturer)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.DeviceType)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.LastArrival)</td>
-        </tr>"
-    }) -join ""
-    if (-not $USBRows) { $USBRows = "<tr><td colspan='5' style='padding:16px;text-align:center;color:#6b7280'>No USB storage devices found</td></tr>" }
-}
-
-# Logon events (suspicious)
-$LogonRows = ""
-if ($LogonData -and $LogonData.LogonEvents) {
-    $SuspLogons = @($LogonData.LogonEvents | Where-Object { $_.IsSuspicious } | Select-Object -First 20)
-    if (-not $SuspLogons) { $SuspLogons = @($LogonData.LogonEvents | Select-Object -Last 15) }
-    $LogonRows = ($SuspLogons | ForEach-Object {
-        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
-        "<tr style='$Susp'>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.TimeCreated)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.TargetUser)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.LogonTypeName)</td>
-            <td style='padding:7px 12px;font-size:12px;font-family:monospace'>$(HtmlEnc $_.SourceIP)</td>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.AuthPackage)</td>
-            <td style='padding:7px 12px;font-size:11px;color:#c2410c'>$(HtmlEnc $_.SuspiciousReasons)</td>
-        </tr>"
-    }) -join ""
-    if (-not $LogonRows) { $LogonRows = "<tr><td colspan='6' style='padding:16px;text-align:center;color:#6b7280'>No logon events loaded</td></tr>" }
-}
-
-# PS suspicious
-$PSRows = ""
-if ($PSLog -and $PSLog.ScriptBlockEvents) {
-    $SuspPS2 = @($PSLog.ScriptBlockEvents | Where-Object { $_.IsSuspicious } | Select-Object -First 15)
-    $PSRows = ($SuspPS2 | ForEach-Object {
-        "<tr style='background:#fff5f5'>
-            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.TimeCreated)</td>
-            <td style='padding:7px 12px;font-size:11px;color:#c2410c'>$(HtmlEnc ($_.SuspiciousIndicators -join ', '))</td>
-            <td style='padding:7px 12px;font-size:11px;font-family:monospace;word-break:break-all;max-width:400px'>$(if($_.ScriptText){HtmlEnc $_.ScriptText.Substring(0,[Math]::Min(200,$_.ScriptText.Length))})</td>
-        </tr>"
-    }) -join ""
-    if (-not $PSRows) { $PSRows = "<tr><td colspan='3' style='padding:16px;text-align:center;color:#15803d'>No suspicious PowerShell script blocks detected</td></tr>" }
-}
-
-# Evidence collection table
-$EvidRows = ($Evidence.Keys | Sort-Object | ForEach-Object {
-    $D = $Evidence[$_]
-    $Cnt = try {
-        if     ($D.EventCount)      { $D.EventCount }
-        elseif ($D.ProcessCount)    { $D.ProcessCount }
-        elseif ($D.ConnectionCount) { $D.ConnectionCount }
-        elseif ($D.ServiceCount)    { $D.ServiceCount }
-        elseif ($D.TaskCount)       { $D.TaskCount }
-        elseif ($D.RuleCount)       { $D.RuleCount }
-        elseif ($D.EntryCount)      { $D.EntryCount }
-        elseif ($D.TotalEntries)    { $D.TotalEntries }
-        elseif ($D.HotfixCount)     { $D.HotfixCount }
-        elseif ($D.USBCount)        { $D.USBCount }
-        elseif ($D.TotalDetections) { $D.TotalDetections }
-        else { "-" }
-    } catch { "-" }
-    $ColTime = try { $D.ChainOfCustody.CollectedAt.ToString() -replace "T"," " -replace "\.\d+.*","" } catch { "-" }
-    $SHA = try { $D.ChainOfCustody.SHA256 } catch { "" }
-    "<tr>
-        <td style='padding:8px 12px;font-size:12px;font-weight:500'>$(HtmlEnc $_)</td>
-        <td style='padding:8px 12px;text-align:center'><span style='color:#15803d;font-weight:600'>Collected</span></td>
-        <td style='padding:8px 12px;text-align:center;font-size:12px'>$Cnt</td>
-        <td style='padding:8px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc $ColTime)</td>
-    </tr>"
-}) -join ""
+$CaptureETL = if ($NetCapt.ETLSizeMB) { "$($NetCapt.ETLSizeMB) MB" } else { $NoData }
 
 # -- Collection Coverage ------------------------------------------------------
 # Compare the full catalog of artifacts the toolkit can collect against what actually
@@ -722,6 +367,565 @@ $CovPctSkip   = if ($CovTotal) { [math]::Round(($CovCollected + $CovSkipped) / $
 # Completeness bands: >=90% green, >=70% amber, else red.
 $CovRingColor = if ($CovPct -ge 90) { "#15803d" } elseif ($CovPct -ge 70) { "#b45309" } else { "#991b1b" }
 
+Write-Host "[*] Calculating risk score..." -ForegroundColor Cyan
+
+# Settings in words. "Disabled (Secure)" may only be said when the setting was read.
+$WDigestText = if (-not $CredData.LSASSProtection) { $NoData } elseif ($WDigestRisk) { 'ENABLED - CRITICAL: Plaintext creds in LSASS' } else { 'Disabled (Secure)' }
+$PPLText     = if (-not $LSASSKnown) { $NoData } elseif ($LSASSProtected) { 'Enabled (Protected Process)' } else { 'Not Protected - credential dump risk' }
+$UACText     = if ($null -eq $THData.UACConfig.UACDisabled) { $NoData } elseif ($UACDisabled) { 'DISABLED - HIGH RISK' } else { 'Enabled' }
+$PatchText   = if (Test-Have 'PatchLevel') { "$PatchCount installed | $(Show $PendingPatch 'PatchLevel') pending | $(Show $CritPatch 'PatchLevel') critical missing" } else { $NoData }
+
+# Two independent scores so hardening posture never inflates the active-threat level:
+#   $RiskScore    = Threat score  - active-compromise indicators (drives the headline risk level)
+#   $PostureScore = Posture score - hardening/config gaps (reported separately, informational)
+$RiskScore    = 0
+$PostureScore = 0
+$RiskFindings = [System.Collections.Generic.List[PSCustomObject]]::new()
+
+function Add-Risk {
+    param([string]$Cat,[string]$Finding,[string]$Sev,[int]$Score,[string]$Rec,[string]$MITRE="",
+          [ValidateSet("Threat","Posture")][string]$Class="Threat", $When=$null, [string]$Detail="")
+    $utc = if ($When) { try { [datetime]::Parse("$When", [Globalization.CultureInfo]::InvariantCulture, 'AdjustToUniversal,AssumeUniversal').ToString("yyyy-MM-ddTHH:mm:ssZ") } catch { $null } }
+    if ($Class -eq "Posture") { $script:PostureScore += $Score } else { $script:RiskScore += $Score }
+    $script:RiskFindings.Add([PSCustomObject]@{
+        Category=$Cat; Finding=$Finding; Severity=$Sev
+        Score=$Score; Recommendation=$Rec; MITRE=$MITRE; Class=$Class
+        RuleId="R{0:d2}" -f ($script:RiskFindings.Count + 1); FirstSeenUtc=$utc; Detail=$Detail
+    })
+}
+
+# The records behind a counted finding, oldest first: when, who, and what exactly.
+function Get-Proof($Rows, [string]$Artifact, [scriptblock]$Text, [scriptblock]$Who = { '' }) {
+    $r = @($Rows | Where-Object { $_ } | Sort-Object { "$($_.TimeCreated)" })
+    if (-not $r.Count) { return @{ When = $null; Detail = '' } }
+    $lines = @($r | Select-Object -First 5 | ForEach-Object {
+        $w = "$(& $Who $_)"; "$($_.TimeCreated)$(if ($w) { " by $w" }): $(& $Text $_)" })
+    if ($r.Count -gt 5) { $lines += "and $($r.Count - 5) more" }
+    @{ When = $r[0].TimeCreated; Detail = "$Artifact | " + ($lines -join ' | ') }
+}
+$DefProof  = Get-Proof @($DefData.DefenderEvents | Where-Object { $_.EventID -in 5001,5004,5010,5012,2002 }) 'Defender log' { "event $($_.EventID) $($_.Message)" }
+$KillProof = Get-Proof $Evidence["Backup_VSS_Deep"].VSSDeletionCommands 'Security log' { "$($_.CommandLine)" } { $_.SubjectUser }
+$LogProof  = Get-Proof $AFData.LogClearing 'Event log' { "$($_.Log) log cleared (event $($_.EventID))" } { $_.ClearedBy }
+$PSProof   = Get-Proof @($PSLog.ScriptBlockEvents | Where-Object { $_.IsSuspicious }) 'PowerShell log' { $t = "$($_.ScriptText)"; "record $($_.RecordID): $($t.Substring(0, [Math]::Min(160, $t.Length)))" } { $_.UserSID }
+
+# Critical
+if ($WDigestRisk)       { Add-Risk "Credential Access" "WDigest enabled - plaintext credentials in LSASS memory" "CRITICAL" 40 "Set HKLM\System\...\WDigest\UseLogonCredential = 0 and reboot" "T1003.001" -Class "Posture" }
+if ($CritPers -gt 0)    { Add-Risk "Persistence" "$CritPers critical registry persistence (IFEO/SSP/AppCert DLL)" "CRITICAL" 35 "Investigate and remove unauthorized registry entries immediately" "T1546" }
+if ($RogueCerts -gt 0)  { Add-Risk "Defense Evasion" "$RogueCerts unauthorized root certificate(s) installed" "CRITICAL" 30 "Remove from Trusted Root Certification Authorities store" "T1553.004" }
+if ($WebShellCount -gt 0){ Add-Risk "Initial Access" "$WebShellCount web shell(s) detected in IIS web root" "CRITICAL" 35 "Immediately quarantine and remove identified web shell files" "T1505.003" }
+if ($DCSyncCands -gt 0) { Add-Risk "Credential Access" "$DCSyncCands DCSync candidate(s) detected - unauthorized replication" "CRITICAL" 40 "Revoke replication permissions from non-DC accounts immediately" "T1003.006" }
+if ($DefDisabled -gt 0) { Add-Risk "Defense Evasion" "Defender disabled event(s) detected ($DefDisabled events)" "HIGH" 30 "Re-enable Defender immediately and investigate disable source" "T1685" -When $DefProof.When -Detail $DefProof.Detail }
+if ($BackupKills -gt 0) { Add-Risk "Impact" "$BackupKills command(s) that delete backups or switch off recovery were run (ransomware sign)" "CRITICAL" 35 "Disconnect the machine now, protect the offline backups, and find what ran the command" "T1490" -When $KillProof.When -Detail $KillProof.Detail }
+if ($LogClears -gt 0)   { Add-Risk "Defense Evasion" "$LogClears event log clearing event(s) detected (anti-forensics)" "CRITICAL" 35 "Identify who cleared logs and when; treat surrounding timeline as suspect" "T1685.005" -When $LogProof.When -Detail $LogProof.Detail }
+if ($IOCHitInd -gt 0)   { Add-Risk "Indicator Match" "$IOCHitInd user-supplied IOC(s) matched collected evidence ($IOCHitCount hit(s))" "CRITICAL" 40 "Investigate every artifact containing a matched indicator; treat host as compromised pending review" "T1587" }
+if ($BruteForce -gt 0)  { Add-Risk "Credential Access" "$BruteForce source IP(s) performing brute force attacks" "CRITICAL" 30 "Block source IPs and investigate compromised account access" "T1110" }
+
+# High
+if ($UnsignedDrvs -gt 0){ Add-Risk "Defense Evasion" "$UnsignedDrvs unsigned kernel driver(s) running" "HIGH" 25 "Investigate unsigned drivers - potential rootkit or malicious driver" "T1014" }
+if ($AFHighOther -gt 0) { Add-Risk "Defense Evasion" "$AFHighOther anti-forensic tamper indicator(s) (log channel / Defender / AMSI disabled)" "HIGH" 20 "Review disabled log channels and Defender/AMSI tamper state" "T1685" }
+if ($LOLBASHits -gt 0)  { Add-Risk "Execution" "$LOLBASHits LOLBAS binary abuse event(s) in event logs" "HIGH" 20 "Review event logs for context around each LOLBAS execution" "T1218" }
+if ($COMHijacks -gt 0)  { Add-Risk "Persistence" "$COMHijacks COM hijacking candidate(s) in HKCU" "HIGH" 20 "Review HKCU\Software\Classes\CLSID for unauthorized entries" "T1546.015" }
+if ($UACDisabled)       { Add-Risk "Privilege Escalation" "UAC is disabled - no elevation barrier" "HIGH" 20 "Re-enable UAC via Group Policy or registry" "T1548.002" -Class "Posture" }
+if ($SuspPipes -gt 0)   { Add-Risk "Command and Control" "$SuspPipes suspicious named pipe(s) matching C2 patterns" "HIGH" 15 "Investigate named pipes matching known C2 framework patterns (Cobalt Strike etc)" "T1071" }
+if ($KerbCandidates -gt 0){ Add-Risk "Credential Access" "$KerbCandidates Kerberoasting RC4 TGS request(s) detected" "HIGH" 20 "Rotate service account passwords and enforce AES-only encryption" "T1558.003" }
+if ($DefDetections -gt 0){ Add-Risk "Malware" "$DefDetections historical Defender detection(s) including $DefCritical critical" "HIGH" 20 "Review all detections and verify successful remediation" "T1587" -Class "Posture" }
+if ($CritPatch -gt 0)   { Add-Risk "Vulnerability" "$CritPatch critical security patch(es) missing" "HIGH" 15 "Apply missing patches immediately - risk of exploitation" "T1190" -Class "Posture" }
+
+# Medium
+if ($LSASSKnown -and -not $LSASSProtected){ Add-Risk "Credential Access" "LSASS not running as Protected Process (PPL disabled)" "MEDIUM" 10 "Enable RunAsPPL: HKLM\SYSTEM\...\Lsa\RunAsPPL = 1" "T1003.001" -Class "Posture" }
+if ($WMISubCount -gt 0)  { Add-Risk "Persistence" "$WMISubCount WMI event subscription(s) active" "MEDIUM" 10 "Review all WMI subscriptions for unauthorized entries" "T1546.003" }
+if ($UnsignedProcs -gt 0){ Add-Risk "Execution" "$UnsignedProcs unsigned process executable(s) running" "MEDIUM" 10 "Investigate unsigned processes especially in user-writable paths" "T1204" -Class "Posture" }
+if ($DefExclCount -gt 0) { Add-Risk "Defense Evasion" "$DefExclCount Defender exclusion(s) configured" "MEDIUM" 10 "Verify all exclusions are legitimate and authorized" "T1685" -Class "Posture" }
+if ($AFMed -gt 0)        { Add-Risk "Defense Evasion" "$AFMed anti-forensic configuration indicator(s) (logging/prefetch/USN/audit policy)" "MEDIUM" 8 "Review PowerShell logging, prefetch, USN journal and audit-policy changes" "T1685" }
+if ($HighPers -gt 0)     { Add-Risk "Persistence" "$HighPers high-risk deep registry persistence entries" "MEDIUM" 10 "Review SSP, time providers, port monitors, logon scripts" "T1547" }
+if ($SuspDLLs -gt 0)     { Add-Risk "Defense Evasion" "$SuspDLLs suspicious DLL(s) loaded from non-standard paths" "MEDIUM" 10 "Investigate DLLs from TEMP/AppData into system processes" "T1574" }
+if ($SuspTasks -gt 0)    { Add-Risk "Persistence" "$SuspTasks suspicious scheduled task(s) with encoded/download commands" "MEDIUM" 10 "Review and remove unauthorized scheduled tasks" "T1053.005" }
+if ($SuspPS -gt 0)       { Add-Risk "Execution" "$SuspPS suspicious PowerShell script block(s) logged" "MEDIUM" 10 "Review PowerShell event log for malicious command patterns" "T1059.001" -When $PSProof.When -Detail $PSProof.Detail }
+if ($FailedLogons -gt 5) { Add-Risk "Credential Access" "$FailedLogons failed logon attempts recorded" "MEDIUM" 5 "Investigate source of failed logons - possible credential stuffing" "T1110" -Class "Posture" }
+
+# Correlated attack chains (Correlation_Engine.ps1). Each joins >= 2 independent artifacts,
+# so it is scored as an active-threat finding in its own right.
+# @(...) around the whole if: a one-element result is otherwise unrolled to a scalar, and a
+# [pscustomobject] has no .Count in Windows PowerShell 5.1 (the section then read "none").
+$CorrFindings = @(if ($CorrData) { $CorrData.Findings | Where-Object { $_ } })
+$CorrRec = @{
+    C1 = "Isolate the host; recover the parent process's input (web request / document) and every child command"
+    C2 = "Block the remote address(es), capture the process (memory + binary) and trace how it was launched"
+    C3 = "Disable the persistence entry, acquire the binary for analysis, and find the initial installation"
+    C4 = "Treat the downloaded file as malicious until analysed; trace the download source (ReferrerUrl/HostUrl)"
+    C5 = "Reset the compromised account, block the source, and review everything done in that logon session"
+    C6 = "Disable the new account, remove it from privileged groups, and investigate the account that created it"
+    C8 = "Disconnect the machine now and protect the backups. Disable the account named here, and look for encrypted files on this and other machines"
+    C7 = "Review the remote session end to end; reset the account and trace the source host"
+}
+foreach ($cf in $CorrFindings) {
+    $pts = switch ($cf.Severity) { 'CRITICAL' { 35 } 'HIGH' { 20 } default { 10 } }
+    Add-Risk "Correlated ($($cf.RuleId))" $cf.Title $cf.Severity $pts $CorrRec["$($cf.RuleId)"] ((@($cf.MITRE) | Where-Object { $_ }) -join ', ') -When $cf.FirstSeenUtc -Detail $cf.Summary
+}
+
+# Forensic paths (user traces, hidden autostarts, remote-control tools).
+foreach ($pf in @($Evidence["ForensicPaths"].Findings | Where-Object { $_.Severity -in 'HIGH','MEDIUM' })) {
+    Add-Risk "Forensic paths" $pf.Title $pf.Severity $(if ($pf.Severity -eq 'HIGH') { 15 } else { 3 }) $pf.Recommendation ((@($pf.MITRE) | Where-Object { $_ }) -join ', ')
+}
+
+# Saved for hawk.ps1, which explains, compares and answers questions about them.
+$RiskJson = "$BasePath\Risk_Findings_${Hostname}_${Timestamp}.json"
+[PSCustomObject]@{
+    ChainOfCustody = [PSCustomObject]@{ CaseNumber=$CaseNum; Investigator=$Investigator; Hostname=$Hostname; CollectedAt=([DateTime]::UtcNow).ToString("o"); ToolVersion=$Global:DFIR_ToolVersion }
+    ArtifactType   = "RiskFindings"
+    Findings       = @($RiskFindings)
+} | ConvertTo-Json -Depth 5 | Out-File $RiskJson -Encoding UTF8
+
+if ($RiskScore -gt 100)    { $RiskScore = 100 }
+if ($PostureScore -gt 100) { $PostureScore = 100 }
+# Headline risk level is driven ONLY by active-threat indicators, so a well-collected but
+# merely-unhardened machine reads LOW/MEDIUM rather than falsely CRITICAL.
+$RiskLevel = if ($RiskScore -ge 60) { "CRITICAL" } elseif ($RiskScore -ge 30) { "HIGH" } elseif ($RiskScore -ge 10) { "MEDIUM" } else { "LOW" }
+# "LOW" is a statement about the machine, so it needs the evidence that would show an attack.
+$ThreatNeeds = [ordered]@{ RunningProcesses = "running processes"; NetworkConnections = "network connections"; SecurityEventLog = "Security event log"; RegistryRunKeys = "autostart entries" }
+$ThreatGaps  = @($ThreatNeeds.Keys | Where-Object { -not (Test-Have $_) } | ForEach-Object { $ThreatNeeds[$_] })
+if ($RiskLevel -eq "LOW" -and $ThreatGaps.Count) { $RiskLevel = "NOT ASSESSED" }
+$RiskColor = switch ($RiskLevel) { "CRITICAL"{"#991b1b"} "HIGH"{"#c2410c"} "MEDIUM"{"#b45309"} "NOT ASSESSED"{"#475569"} default{"#15803d"} }
+$PostureLevel = if ($PostureScore -ge 60) { "WEAK" } elseif ($PostureScore -ge 30) { "FAIR" } elseif ($PostureScore -ge 10) { "GOOD" } else { "STRONG" }
+# A good grade needs the settings to have been read. A bad one stands on what was found.
+$PostureNeeds = [ordered]@{ CredentialArtifacts = "password protection settings"; ThreatHunting = "UAC and Defender exclusions"; PatchLevel = "missing patches"; Defender_Scan_History = "Defender history" }
+$PostureGaps  = @($PostureNeeds.Keys | Where-Object { -not (Test-Have $_) } | ForEach-Object { $PostureNeeds[$_] })
+if ($PostureLevel -ne "WEAK" -and $PostureGaps.Count) { $PostureLevel = "NOT ASSESSED" }
+$PostureShown = if ($PostureLevel -eq "NOT ASSESSED") { $PostureLevel } else { "$PostureLevel ($PostureScore/100)" }
+$PostureColor = switch ($PostureLevel) { "WEAK"{"#991b1b"} "FAIR"{"#b45309"} "NOT ASSESSED"{"#475569"} default{"#15803d"} }
+# Settings of these users could not be read (Registry_RunKeys.ps1).
+$UsersNotRead = @($RegRun.UsersChecked | Where-Object { $_ -and -not $_.Checked })
+# One sentence about how far the verdict reaches, shown next to it.
+$VerdictLimit = "Based on $CovCollected of $CovTotal evidence types ($CovPct%)."
+if ($ThreatGaps.Count)   { $VerdictLimit += " Not collected: $($ThreatGaps -join ', ')." }
+if ($PostureGaps.Count)  { $VerdictLimit += " Posture cannot be graded without: $($PostureGaps -join ', ')." }
+if ($NoAdmin)            { $VerdictLimit += " Collected without administrator rights: the Security log and protected files could not be read." }
+if ($UsersNotRead.Count) { $VerdictLimit += " Settings of these users were not read: $(($UsersNotRead | ForEach-Object { $_.User }) -join ', ')." }
+$ThreatFindingCount  = @($RiskFindings | Where-Object { $_.Class -ne "Posture" }).Count
+$PostureFindingCount = @($RiskFindings | Where-Object { $_.Class -eq "Posture" }).Count
+
+Write-Host "[*] Extracting IOCs..." -ForegroundColor Cyan
+
+# Two lists that must never be mixed:
+#   indicators - named in a finding, each with its reason. Safe to load into a firewall or SIEM after review.
+#   observed   - everything else seen on the machine. Mostly normal programs; for enrichment only.
+$Indicators = [ordered]@{}
+$ConfRank   = @{ High = 3; Medium = 2; Low = 1 }
+function Add-Indicator {
+    param([string]$Type, [string]$Value, [string]$Source, [string]$Reason, $FirstSeen, [string]$Confidence = "Medium", [string]$Assessment = "Suspicious", [string]$File = "")
+    $Value = "$Value".Trim()
+    if (-not $Value -or $Value -in '-', 'N/A') { return }
+    if ($Type -eq 'IP' -and -not (Test-DfirPublicIp $Value)) { $null = $script:InternalSeen.Add("$Value|$Reason"); return }
+    $When = ""
+    if ($FirstSeen) { try { $When = $(if ($FirstSeen -is [datetime]) { $FirstSeen.ToUniversalTime() } else { [datetimeoffset]::Parse("$FirstSeen", [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal').UtcDateTime }).ToString("yyyy-MM-dd HH:mm:ss") } catch {} }
+    $Key = "$Type|$Value".ToLowerInvariant()
+    $Old = $Indicators[$Key]
+    if (-not $Old) {
+        $Indicators[$Key] = [PSCustomObject]@{ Type = $Type; Value = $Value; Source = $Source; Case = $CaseNum; Assessment = $Assessment; Confidence = $Confidence; FirstSeenUtc = $When; Reason = $Reason; File = $File }
+        return
+    }
+    if ($Old.Source -notlike "*$Source*") { $Old.Source += "; $Source" }
+    if (-not $Old.Reason.Contains($Reason)) { $Old.Reason += "; $Reason" }
+    if ($When -and (-not $Old.FirstSeenUtc -or $When -lt $Old.FirstSeenUtc)) { $Old.FirstSeenUtc = $When }
+    if ($ConfRank[$Confidence] -gt $ConfRank[$Old.Confidence]) { $Old.Confidence = $Confidence }
+    if ($Assessment -eq 'Known bad (your list)') { $Old.Assessment = $Assessment }
+}
+$InternalSeen = [System.Collections.Generic.HashSet[string]]::new()
+$KnownV6 = @(@($NetData.Data.RemoteAddress) + @($SecLog.Data.EventData.IpAddress) + @($LogonData.LogonEvents.SourceIP) + @($LogonData.FailedLogons.SourceIP) | Where-Object { "$_" -like '*:*' } | Select-Object -Unique)
+$ProgByPath = @{}
+foreach ($x in @($ProcData.Data | Where-Object { $_.ExecutablePath })) { $ProgByPath["$($x.ExecutablePath)".ToLowerInvariant()] = $x }
+
+# 1. Attack chains: addresses, links and the unsigned programs they name.
+foreach ($cf in $CorrFindings) {
+    $Src  = "Correlation $($cf.RuleId)"
+    $Conf = if ($cf.Severity -eq 'MEDIUM') { 'Low' } elseif ($cf.Confidence -in 'High', 'Medium') { "$($cf.Confidence)" } else { 'Medium' }
+    $Text = (@($cf.Title, $cf.Summary) + @($cf.Evidence | ForEach-Object { $_.Detail })) -join "`n"
+    foreach ($m in [regex]::Matches($Text, '(?<![\d.])(?:10|127|172|192|169)\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])')) { Add-Indicator 'IP' $m.Value $Src "$($cf.Title)" }
+    foreach ($x in @(Get-DfirTextIndicators $Text $KnownV6)) { Add-Indicator $x.Type $x.Value $Src "$($cf.Title)" $cf.FirstSeenUtc $Conf }
+    $Low = $Text.ToLowerInvariant()
+    foreach ($k in $ProgByPath.Keys) {
+        $x = $ProgByPath[$k]
+        # Windows' own signed programs (powershell.exe ...) are used by attackers but are no indicator.
+        if ($x.SignatureStatus -notin $RealUnsigned -or -not $Low.Contains($k)) { continue }
+        Add-Indicator 'FilePath' $x.ExecutablePath $Src "$($cf.Title)" $x.StartTime $Conf
+        if ("$($x.SHA256)" -match '^[0-9A-Fa-f]{64}$') { Add-Indicator 'SHA256' "$($x.SHA256)".ToUpperInvariant() $Src "$($cf.Title)" $x.StartTime $Conf -File $x.ExecutablePath }
+    }
+}
+# 2. Unsigned programs that run from a folder any user can write to.
+foreach ($x in @($ProcData.Data | Where-Object { $_.IsSuspicious })) {
+    Add-Indicator 'FilePath' $x.ExecutablePath 'RunningProcesses' 'Unsigned program running from a user-writable folder' $x.StartTime 'Medium'
+    if ("$($x.SHA256)" -match '^[0-9A-Fa-f]{64}$') { Add-Indicator 'SHA256' "$($x.SHA256)".ToUpperInvariant() 'RunningProcesses' 'Unsigned program running from a user-writable folder' $x.StartTime 'Medium' -File $x.ExecutablePath }
+}
+foreach ($x in @($SvcData.Data | Where-Object { $_.IsSuspicious })) {
+    if ("$($x.SHA256)" -match '^[0-9A-Fa-f]{64}$') { Add-Indicator 'SHA256' "$($x.SHA256)".ToUpperInvariant() 'WindowsServices' 'Unsigned service program in a user-writable folder' $null 'Medium' -File $x.BinaryPath }
+}
+# 3. Logons, scripts, web shells and other findings.
+foreach ($x in @($LogonData.BruteForceIPs | Where-Object { $_ }))  { Add-Indicator 'IP' $x.SourceIP 'Logon_Sessions_Deep' "$($x.FailCount) failed logons from this address" $null 'High' }
+foreach ($x in @($LogonData.LogonEvents | Where-Object { $_.IsSuspicious -and $_.SourceIP })) { Add-Indicator 'IP' $x.SourceIP 'Logon_Sessions_Deep' "Suspicious $($x.LogonTypeName) logon as $($x.TargetUser)" $x.TimeCreated 'Medium' }
+foreach ($x in @($KerbData.KerberoastCandidates | Where-Object { $_.ClientAddress })) { Add-Indicator 'IP' $x.ClientAddress 'Kerberoasting_Evidence' 'Asked for weakly encrypted service tickets' $x.TimeCreated 'Medium' }
+foreach ($x in @($PSLog.ScriptBlockEvents | Where-Object { $_.IsSuspicious })) {
+    foreach ($y in @(Get-DfirTextIndicators "$($x.ScriptText)" $KnownV6)) {
+        if ($y.Value -match '(?i)^(https?://)?([\w-]+\.)*(microsoft|windows|windowsupdate|w3|xmlsoap)\.(com|org)(/|$)') { continue }
+        Add-Indicator $y.Type $y.Value 'PowerShellEventLog' 'Named in a suspicious PowerShell script' $x.TimeCreated 'Medium'
+    }
+}
+foreach ($x in @($THData.LOLBASHits | Where-Object { $_ })) { foreach ($y in @(Get-DfirTextIndicators "$($x.CommandLine)" $KnownV6)) { Add-Indicator $y.Type $y.Value 'ThreatHunting' "Named in a $($x.MatchedBin) command" $x.TimeCreated 'Medium' } }
+foreach ($x in @($WebShell.SuspectedShells | Where-Object { $_ })) {
+    Add-Indicator 'FilePath' $x.FullPath 'IIS_WebShell_Detection' 'Suspected web shell' $x.LastModified 'High'
+    if ("$($x.SHA256)" -match '^[0-9A-Fa-f]{64}$') { Add-Indicator 'SHA256' "$($x.SHA256)".ToUpperInvariant() 'IIS_WebShell_Detection' 'Suspected web shell' $x.LastModified 'High' -File $x.FullPath }
+}
+foreach ($x in @($Evidence["ForensicPaths"].Findings | Where-Object { $_.Severity -eq 'HIGH' })) { foreach ($y in @(Get-DfirTextIndicators "$($x.Title)`n$($x.Detail)" $KnownV6)) { Add-Indicator $y.Type $y.Value 'ForensicPaths' "$($x.Title)" $null 'Medium' } }
+# 4. Your own list matched.
+foreach ($x in @($IOCMatch.Matches | Where-Object { $_ })) {
+    $k = switch ("$($x.Type)") { 'ip' { 'IP' } 'domain' { 'Domain' } 'sha256' { 'SHA256' } 'filename' { 'FileName' } default { "$($x.Type)".ToUpperInvariant() } }
+    Add-Indicator $k $(if ($k -match '^(SHA|MD)') { "$($x.Indicator)".ToUpperInvariant() } else { $x.Indicator }) 'IOC_Matches' "On your indicator list ($($x.Source)), found in $($x.ArtifactType)" $null 'High' 'Known bad (your list)'
+}
+
+$IOCRows    = @($Indicators.Values | Sort-Object @{E={ -$ConfRank[$_.Confidence] }}, Type, Value)
+$IOCIPs     = @($IOCRows | Where-Object { $_.Type -eq 'IP' } | ForEach-Object { $_.Value })
+$IOCDomains = @($IOCRows | Where-Object { $_.Type -eq 'Domain' } | ForEach-Object { $_.Value })
+$IOCSHA256  = @($IOCRows | Where-Object { $_.Type -eq 'SHA256' } | ForEach-Object { $_.Value })
+$IOCUsers   = @($UserData.Users | Where-Object { $_.Enabled -and $_.UserName -and $_.UserName -notin @("Administrator","DefaultAccount","Guest","WDAGUtilityAccount") } | ForEach-Object { $_.UserName } | Select-Object -Unique)
+$IOCInternal= @($InternalSeen | ForEach-Object { $a, $r = $_ -split '\|', 2; if ($a -as [Net.IPAddress] -and $a -notmatch '^(127\.|0\.|::1?$)') { [PSCustomObject]@{ Address = $a; Reason = $r } } })
+
+# Everything else that was seen, with what is known about it.
+$Observed = [ordered]@{}
+function Add-Observed([string]$Type, [string]$Value, [string]$Source, [string]$Assessment) {
+    $k = "$Type|$Value".ToLowerInvariant()
+    if ($Value -and -not $Indicators.Contains($k) -and -not $Observed.Contains($k)) { $Observed[$k] = [PSCustomObject]@{ Type = $Type; Value = $Value; Source = $Source; Assessment = $Assessment } }
+}
+foreach ($x in @($NetData.Data | Where-Object { $_ })) { if (Test-DfirPublicIp "$($x.RemoteAddress)") { Add-Observed 'IP' $x.RemoteAddress "NetworkConnections ($($x.ProcessName))" 'Not assessed' } }
+foreach ($x in @(@($ProcData.Data) + @($SvcData.Data) | Where-Object { "$($_.SHA256)" -match '^[0-9A-Fa-f]{64}$' })) {
+    Add-Observed 'SHA256' "$($x.SHA256)".ToUpperInvariant() $(if ($x.ExecutablePath) { $x.ExecutablePath } else { $x.BinaryPath }) $(if ($x.SignatureStatus -eq 'Valid') { 'Signed, signature valid' } elseif ($x.SignatureStatus -in $RealUnsigned) { 'Unknown: not validly signed' } else { 'Unknown' })
+}
+foreach ($x in @($DNSData.Data | Where-Object { $_.EntryName -and $_.EntryName -match '\.' -and $_.EntryName -notmatch '^(\d{1,3}\.){3}\d{1,3}$|\.(arpa|local|lan|corp|internal)$' })) { Add-Observed 'Domain' "$($x.EntryName)".ToLowerInvariant() 'DNSCache' 'Not assessed' }
+
+$IOCData = [PSCustomObject]@{
+    CaseNumber="$CaseNum"; Hostname="$Hostname"; GeneratedAt=([DateTime]::UtcNow).ToString("o")
+    Note="Indicators are named in a finding; review them before blocking. Observed values are not assessed and must not be blocked."
+    Indicators=$IOCRows; InternalAddresses=$IOCInternal
+    ExternalIPs=$IOCIPs; Domains=$IOCDomains; SHA256Hashes=$IOCSHA256
+    LocalUsers=$IOCUsers; TotalIOCs=$IOCRows.Count; ObservedCount=$Observed.Count
+}
+$IOCData | ConvertTo-Json -Depth 4 | Out-File $IOCJson -Encoding UTF8
+if ($IOCRows.Count) { $IOCRows | Export-Csv $IOCCsv -NoTypeInformation -Encoding UTF8 }
+else { '"Type","Value","Source","Case","Assessment","Confidence","FirstSeenUtc","Reason","File"' | Out-File $IOCCsv -Encoding UTF8 }
+$ObservedCsv = "$ReportDir\Observed_not_assessed_${Hostname}_${Timestamp}.csv"
+if ($Observed.Count) { @($Observed.Values) | Export-Csv $ObservedCsv -NoTypeInformation -Encoding UTF8 }
+else { '"Type","Value","Source","Assessment"' | Out-File $ObservedCsv -Encoding UTF8 }
+Write-Log "Indicators: $($IOCRows.Count) (IPs=$($IOCIPs.Count) Domains=$($IOCDomains.Count) Hashes=$($IOCSHA256.Count)) | observed, not assessed: $($Observed.Count)"
+
+# Honest list for the custody section: a live collection always leaves traces.
+$SignedOutRead = @($RegRun.UsersChecked | Where-Object { $_.Checked -and -not $_.SignedIn })
+$KnownChanges = @(
+    "PowerShell and other Windows programs were started: this adds entries to memory, Prefetch and the event logs, and can push out old ones."
+    "Reading files can update their last-access time."
+    "The evidence was written to $BasePath. If that is on the examined disk, it can overwrite deleted data."
+    "If raw files were needed, Windows made temporary shadow copies and they were removed afterwards (the evidence manifest lists them)."
+    if ($SignedOutRead.Count) { "Copies of the saved settings of $($SignedOutRead.Count) signed-out user(s) were loaded into the registry for reading and unloaded again. The original files were not opened for writing." }
+    "Memory and network captures, if chosen, load a driver or start a trace."
+)
+
+Write-Host "[*] Generating HTML report..." -ForegroundColor Cyan
+$GenDate    = Get-Date -Format "dd MMMM yyyy HH:mm:ss"                                  # local time (labelled local)
+$GenDateUtc = (Get-Date).ToUniversalTime().ToString("dd MMMM yyyy HH:mm:ss")            # UTC (labelled UTC)
+
+# Real collection-start time: earliest artifact collection timestamp (UTC), not last boot.
+$CollectionStart = try {
+    $earliest = $Evidence.Values | Where-Object { $_.ArtifactType -notin "CorrelationFindings", "IOC_Matches", "IOC_ThreatIntel", "ForensicTimeline", "RiskFindings" } |
+        ForEach-Object { try { $x = $_.ChainOfCustody.CollectedAt; if ($x -is [datetime]) { $x.ToUniversalTime() } elseif ($x) { [datetimeoffset]::Parse("$x", [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal').UtcDateTime } } catch { $null } } |
+        Where-Object { $_ } | Sort-Object | Select-Object -First 1
+    if ($earliest) { ([datetime]$earliest).ToString("dd MMMM yyyy HH:mm:ss") + " UTC (first evidence file)" } else { "Unknown" }
+} catch { "Unknown" }
+
+# Helper: HTML-encode any evidence-derived string before interpolating it into the report,
+# so attacker-controlled artifact content (commands, paths, script text) cannot break or
+# inject markup. Returns "" for null so empty cells stay empty.
+
+# Helper: build badge
+function Get-Badge { param([string]$Text,[string]$Color) "<span style='background:$Color;color:white;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:600'>$Text</span>" }
+function Get-SevBadge { param([string]$Sev) switch($Sev){"CRITICAL"{Get-Badge "CRITICAL" "#991b1b"}"HIGH"{Get-Badge "HIGH" "#c2410c"}"MEDIUM"{Get-Badge "MEDIUM" "#b45309"}default{Get-Badge "LOW" "#15803d"}} }
+
+# Risk findings rows
+$RiskRows = ($RiskFindings | Sort-Object Score -Descending | ForEach-Object {
+    $RowBG = switch($_.Severity){"CRITICAL"{"#fff5f5"}"HIGH"{"#fff7ed"}"MEDIUM"{"#fffbeb"}default{"#f0fdf4"}}
+    $Border = switch($_.Severity){"CRITICAL"{"#991b1b"}"HIGH"{"#c2410c"}"MEDIUM"{"#b45309"}default{"#15803d"}}
+    "<tr style='background:$RowBG;border-left:4px solid $Border'>
+        <td style='padding:10px 14px'>$(Get-SevBadge $_.Severity)</td>
+        <td style='padding:10px 14px;font-weight:500'>$(HtmlEnc $_.Category)</td>
+        <td style='padding:10px 14px'>$(HtmlEnc $_.Finding)<div style='font-size:11px;color:#64748b;margin-top:3px;word-break:break-word'>$(HtmlEnc $_.RuleId)$(if ($_.FirstSeenUtc) { " | $(($_.FirstSeenUtc -replace 'T', ' ') -replace 'Z$', ' UTC')" })$(if ($_.Detail) { " | $(HtmlEnc $_.Detail)" })</div></td>
+        <td style='padding:10px 14px;font-size:11px;color:#6b7280'>$(HtmlEnc $_.Recommendation)</td>
+        <td style='padding:10px 14px;font-size:11px;font-family:monospace;color:#3b82f6'>$(HtmlEnc $_.MITRE)</td>
+    </tr>"
+}) -join ""
+$CorrRows = ($CorrFindings | ForEach-Object {
+    $sc = switch ($_.Severity) { 'CRITICAL' { 'color:#991b1b' } 'HIGH' { 'color:#c2410c' } default { 'color:#b45309' } }
+    $evl = (@($_.Evidence) | ForEach-Object { "<li><b>$(HtmlEnc $_.Artifact)</b>: $(HtmlEnc $_.Detail)</li>" }) -join ''
+    "<tr><td style='padding:7px 12px;font-weight:600;$sc'>$(HtmlEnc $_.Severity)</td><td style='padding:7px 12px'>$(HtmlEnc $_.RuleId)</td>" +
+    "<td style='padding:7px 12px'><div style='font-weight:600'>$(HtmlEnc $_.Title)</div><div style='font-size:12px;color:#475569'>$(HtmlEnc $_.Summary)</div>" +
+    "<ul style='margin:6px 0 0 18px;font-size:11px;word-break:break-all'>$evl</ul></td>" +
+    "<td style='padding:7px 12px;font-size:12px'>$(HtmlEnc ((@($_.MITRE) | Where-Object { $_ }) -join ', '))</td><td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.FirstSeenUtc)</td></tr>"
+}) -join "`n"
+$CorrSection = if (-not $CorrData) {
+    "<div class='section' id='scorr'><div class='section-hdr'><h2>Correlated Attack Chains</h2><span class='badge'>not run</span></div><p style='padding:12px'>Correlation_Engine.ps1 did not run for this evidence set.</p></div>"
+} elseif (-not $CorrFindings.Count) {
+    "<div class='section' id='scorr'><div class='section-hdr'><h2>Correlated Attack Chains</h2><span class='badge badge-green'>none</span></div><p style='padding:12px;color:#15803d'>No cross-artifact attack chain matched ($(HtmlEnc (@($CorrData.RulesEvaluated) -join '; '))).</p></div>"
+} else {
+    "<div class='section' id='scorr'><div class='section-hdr'><h2>Correlated Attack Chains</h2><span class='badge badge-red'>$($CorrFindings.Count) chain(s)</span></div>" +
+    "<p style='padding:8px 12px;font-size:13px;color:#475569'>Each finding joins two or more independent artifacts (process tree, network, persistence, Mark-of-the-Web, Security events). Evidence records are listed under each chain.</p>" +
+    "<table><tr><th style='width:90px'>Severity</th><th style='width:50px'>Rule</th><th>Chain and evidence</th><th style='width:130px'>MITRE</th><th style='width:170px'>First seen (UTC)</th></tr>$CorrRows</table></div>"
+}
+
+if (-not $RiskRows) { $RiskRows = "<tr><td colspan='5' style='padding:20px;text-align:center;color:#15803d;font-weight:500'>No significant risk findings detected</td></tr>" }
+
+# Page one: what happened, in what order, what to do, what is not known.
+$Brief = $null; $BriefSection = ""
+try {
+    Import-Module (Join-Path $PSScriptRoot '..\Infrastructure\Hawk_Analyst.psm1') -Force -ErrorAction Stop
+    $Brief = Get-HawkBriefing $BasePath
+} catch { Write-Host "[!] The summary page could not be made: $($_.Exception.Message)" -ForegroundColor Yellow }
+if ($Brief) {
+    $cell = "style='padding:7px 12px;font-size:12px;vertical-align:top'"
+    $small = "style='font-size:11px;color:#64748b'"
+    $h3 = "style='margin:18px 0 6px;font-size:14px;color:#0f2744'"
+    $gl = foreach ($g in $Brief.groups) {
+        "<li style='margin:5px 0'><b>$(HtmlEnc $g.label)</b> ($(HtmlEnc $g.plain)): $(HtmlEnc ($g.examples -join '; '))$(if ($g.could_be) { "<div $small>Could also be: $(HtmlEnc $g.could_be)</div>" })</li>" }
+    $el = foreach ($e in $Brief.events) {
+        "<tr><td $cell>$(HtmlEnc $e.time)</td><td $cell>$(Get-SevBadge $e.level.ToUpperInvariant())</td><td $cell>$(HtmlEnc $e.title)<div $small>$(HtmlEnc $e.id)$(if ($e.detail) { ": $(HtmlEnc $e.detail)" })</div></td></tr>" }
+    $i = 0
+    $pl = foreach ($s in $Brief.next_steps) { "<tr><td $cell><b>$($Brief.plan[$i])</b></td><td $cell>$($i + 1). $(HtmlEnc $s)</td><td $cell></td><td $cell></td></tr>"; $i++ }
+    $BriefSection = "<div class='section' id='sbrief'><div class='section-hdr'><h2>What Happened</h2></div><div style='padding:16px 20px;font-size:13px;line-height:1.55'>" +
+        "<p style='font-size:16px;font-weight:600;color:#0f2744'>$(HtmlEnc $Brief.headline)</p><p $small>How sure: $(HtmlEnc $Brief.confidence)</p>" +
+        $(if ($gl) { "<h3 $h3>What was found</h3><ul style='padding-left:20px'>$($gl -join '')</ul>" }) +
+        $(if ($el) { "<h3 $h3>In order of time (UTC)</h3><table><tr><th style='width:130px'>Time</th><th style='width:90px'>Level</th><th>What</th></tr>$($el -join '')</table>" }) +
+        "<h3 $h3>What to do next</h3><table><tr><th style='width:90px'>When</th><th>Step</th><th style='width:130px'>Owner</th><th style='width:110px'>Done on</th></tr>$($pl -join '')</table>" +
+        $(if ($Brief.unknown.Count) { "<h3 $h3>What is not known</h3><ul style='padding-left:20px'>$(($Brief.unknown | ForEach-Object { "<li>$(HtmlEnc $_)</li>" }) -join '')</ul>" }) +
+        "<p $small style='margin-top:12px'>Written by rules in the toolkit from the findings below. A person must confirm it before it is used.</p></div></div>"
+}
+
+# Network connections
+$NetRows = ""
+if ($NetData) {
+    $Ext = @($NetData.Data | Where-Object { $_.RemoteAddress -and $_.RemoteAddress -notmatch "^(0\.0\.0\.0|127\.|::1|^$)" -and $_.State -eq "Established" } | Select-Object -First 30)
+    $NetRows = ($Ext | ForEach-Object {
+        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
+        $RemColor = if ($_.IsSuspicious) { "color:#991b1b;font-weight:600" } else { "" }
+        "<tr style='$Susp'>
+            <td style='padding:7px 12px;font-size:12px'>$(if($_.IsSuspicious){'<span style=''background:#991b1b;color:white;padding:1px 5px;border-radius:3px;font-size:9px''>SUSP</span> '})$(HtmlEnc $_.ProcessName)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.PID)</td>
+            <td style='padding:7px 12px;font-size:12px;font-family:monospace'>$(HtmlEnc $_.LocalAddress):$($_.LocalPort)</td>
+            <td style='padding:7px 12px;font-size:12px;font-family:monospace;$RemColor'>$(HtmlEnc $_.RemoteAddress)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.RemotePort)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.State)</td>
+            <td style='padding:7px 12px;font-size:10px;color:#6b7280;max-width:200px;overflow:hidden;text-overflow:ellipsis'>$(HtmlEnc $_.ProcessPath)</td>
+        </tr>"
+    }) -join ""
+}
+
+# Running processes
+$ProcRows = ""
+if ($ProcData) {
+    $Procs = @($ProcData.Data | Where-Object { $_.IsSuspicious -or ($_.SignatureStatus -in $RealUnsigned) } | Select-Object -First 30)
+    if (-not $Procs) { $Procs = @($ProcData.Data | Select-Object -First 20) }
+    $ProcRows = ($Procs | ForEach-Object {
+        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
+        $SigColor = if ($_.SignatureStatus -notin @("Valid","Unknown","")) { "color:#991b1b" } else { "color:#15803d" }
+        "<tr style='$Susp'>
+            <td style='padding:7px 12px;font-size:12px'>$(if($_.IsSuspicious){'<span style=''background:#991b1b;color:white;padding:1px 5px;border-radius:3px;font-size:9px''>!</span> '})$(HtmlEnc $_.ProcessName)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.PID)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.PPID)</td>
+            <td style='padding:7px 12px;font-size:12px;$SigColor'>$(if($_.SignatureStatus){HtmlEnc $_.SignatureStatus}else{'N/A'})</td>
+            <td style='padding:7px 12px;font-size:11px;word-break:break-all'>$(HtmlEnc $_.ExecutablePath)</td>
+            <td style='padding:7px 12px;font-size:11px;font-family:monospace;color:#6b7280'>$(if($_.SHA256){HtmlEnc ($_.SHA256.Substring(0,12)+'...')}else{'-'})</td>
+            <td style='padding:7px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc $_.Owner)</td>
+        </tr>"
+    }) -join ""
+}
+
+# Services
+$SvcRows = ""
+if ($SvcData) {
+    $SvcList = @($SvcData.Data | Where-Object { $_.IsSuspicious -or ($_.SignatureStatus -and $_.SignatureStatus -notin @("Valid","Unknown")) } | Select-Object -First 20)
+    if (-not $SvcList) { $SvcList = @($SvcData.Data | Where-Object { $_.State -eq "Running" } | Select-Object -First 20) }
+    $SvcRows = ($SvcList | ForEach-Object {
+        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
+        "<tr style='$Susp'>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.ServiceName)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.DisplayName)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.State)</td>
+            <td style='padding:7px 12px;font-size:11px;word-break:break-all'>$(HtmlEnc $_.BinaryPath)</td>
+            <td style='padding:7px 12px;font-size:11px'>$(HtmlEnc $_.RunAsAccount)</td>
+        </tr>"
+    }) -join ""
+}
+
+# Users
+$UserRows = ""
+if ($UserData) {
+    $UserRows = ($UserData.Users | ForEach-Object {
+        $AdminBadge = if ($_.IsAdmin) { "<span style='background:#c2410c;color:white;padding:1px 5px;border-radius:3px;font-size:9px'>ADMIN</span> " } else { "" }
+        $EnabledColor = if (-not $_.Enabled) { "color:#6b7280" } else { "" }
+        "<tr style='$EnabledColor'>
+            <td style='padding:7px 12px;font-size:12px'>$AdminBadge$(HtmlEnc $_.UserName)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(if($_.Enabled){'<span style=''color:#15803d''>Active</span>'}else{'<span style=''color:#6b7280''>Disabled</span>'})</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.LastLogon)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.PasswordLastSet)</td>
+            <td style='padding:7px 12px;font-size:11px;font-family:monospace;color:#6b7280'>$(HtmlEnc $_.SID)</td>
+        </tr>"
+    }) -join ""
+}
+
+# Persistence - run keys
+$RunRows = ""
+if ($RegRun) {
+    $RunRows = ($RegRun.Data | Select-Object -First 40 | ForEach-Object {
+        "<tr>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $(if ($_.User) { $_.User } else { 'not recorded' }))</td>
+            <td style='padding:7px 12px;font-size:12px;font-weight:500'>$(HtmlEnc $_.ValueName)</td>
+            <td style='padding:7px 12px;font-size:11px;word-break:break-all'>$(HtmlEnc $_.Command)</td>
+            <td style='padding:7px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc ($_.RegistryPath -replace 'HKEY_LOCAL_MACHINE','HKLM' -replace 'HKEY_CURRENT_USER','HKCU'))</td>
+            <td style='padding:7px 12px;font-size:11px'>$(HtmlEnc $(if ($_.KeyLastChangedUtc) { "$($_.KeyLastChangedUtc)" -replace 'T',' ' -replace '\.\d+Z?$','' } else { 'not recorded' }))</td>
+        </tr>"
+    }) -join ""
+}
+
+# Suspicious tasks
+$TaskRows = ""
+if ($TasksXML) {
+    $SuspTaskList = @($TasksXML.AllTasks | Where-Object { $_.IsSuspicious } | Select-Object -First 20)
+    if (-not $SuspTaskList) { $SuspTaskList = @($TasksXML.AllTasks | Select-Object -First 15) }
+    $TaskRows = ($SuspTaskList | ForEach-Object {
+        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
+        "<tr style='$Susp'>
+            <td style='padding:7px 12px;font-size:12px'>$(if($_.IsSuspicious){'<span style=''background:#991b1b;color:white;padding:1px 5px;border-radius:3px;font-size:9px''>!</span> '})$(HtmlEnc $_.TaskName)</td>
+            <td style='padding:7px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc $_.TaskPath)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.State)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.RunAs)</td>
+            <td style='padding:7px 12px;font-size:11px;color:#c2410c'>$(HtmlEnc $_.SuspiciousReasons)</td>
+        </tr>"
+    }) -join ""
+}
+
+# Deep persistence
+$DeepRows = ""
+if ($DeepPers -and $DeepPers.PersistenceFindings) {
+    $DeepRows = ($DeepPers.PersistenceFindings | Select-Object -First 20 | ForEach-Object {
+        $Color = if ($_.RiskLevel -eq "CRITICAL") { "background:#fff5f5" } elseif ($_.RiskLevel -eq "HIGH") { "background:#fff7ed" } else { "" }
+        "<tr style='$Color'>
+            <td style='padding:7px 12px;font-size:12px'>$(Get-SevBadge $_.RiskLevel)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.Category)</td>
+            <td style='padding:7px 12px;font-size:12px;word-break:break-all'>$(HtmlEnc $_.RegistryKey)</td>
+            <td style='padding:7px 12px;font-size:11px;color:#6b7280;word-break:break-all'>$(HtmlEnc $_.Value)</td>
+        </tr>"
+    }) -join ""
+}
+
+# Defender detections
+$DefRows = ""
+if ($DefData -and $DefData.ThreatHistory) {
+    $DefRows = ($DefData.ThreatHistory | Select-Object -First 20 | ForEach-Object {
+        $Sev = if ($_.Severity -in @("Severe","High")) { "background:#fff5f5" } else { "" }
+        "<tr style='$Sev'>
+            <td style='padding:7px 12px;font-size:12px;font-weight:500'>$(HtmlEnc $_.ThreatName)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(Get-SevBadge $_.Severity)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.InitialDetectionTime)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(if($_.ActionSuccess){'<span style=''color:#15803d''>Remediated</span>'}else{'<span style=''color:#991b1b''>FAILED</span>'})</td>
+            <td style='padding:7px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc ($_.Resources -join ','))</td>
+        </tr>"
+    }) -join ""
+}
+
+# USB history
+$USBRows = ""
+if ($USBData -and $USBData.USBStorHistory) {
+    $USBRows = ($USBData.USBStorHistory | Select-Object -First 15 | ForEach-Object {
+        "<tr>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.FriendlyName)</td>
+            <td style='padding:7px 12px;font-size:11px;font-family:monospace'>$(HtmlEnc $_.SerialNumber)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.Manufacturer)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.DeviceType)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.LastArrival)</td>
+        </tr>"
+    }) -join ""
+}
+
+# Logon events (suspicious)
+$LogonRows = ""
+if ($LogonData -and $LogonData.LogonEvents) {
+    $SuspLogons = @($LogonData.LogonEvents | Where-Object { $_.IsSuspicious } | Select-Object -First 20)
+    if (-not $SuspLogons) { $SuspLogons = @($LogonData.LogonEvents | Select-Object -Last 15) }
+    $LogonRows = ($SuspLogons | ForEach-Object {
+        $Susp = if ($_.IsSuspicious) { "background:#fff5f5" } else { "" }
+        "<tr style='$Susp'>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.TimeCreated)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.TargetUser)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.LogonTypeName)</td>
+            <td style='padding:7px 12px;font-size:12px;font-family:monospace'>$(HtmlEnc $_.SourceIP)</td>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.AuthPackage)</td>
+            <td style='padding:7px 12px;font-size:11px;color:#c2410c'>$(HtmlEnc $_.SuspiciousReasons)</td>
+        </tr>"
+    }) -join ""
+}
+
+# PS suspicious
+$PSRows = ""
+if ($PSLog -and $PSLog.ScriptBlockEvents) {
+    $SuspPS2 = @($PSLog.ScriptBlockEvents | Where-Object { $_.IsSuspicious } | Select-Object -First 15)
+    $PSRows = ($SuspPS2 | ForEach-Object {
+        "<tr style='background:#fff5f5'>
+            <td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.TimeCreated)</td>
+            <td style='padding:7px 12px;font-size:11px;color:#c2410c'>$(HtmlEnc ($_.SuspiciousIndicators -join ', '))</td>
+            <td style='padding:7px 12px;font-size:11px;font-family:monospace;word-break:break-all;max-width:400px'>$(if($_.ScriptText){HtmlEnc $_.ScriptText.Substring(0,[Math]::Min(200,$_.ScriptText.Length))})</td>
+        </tr>"
+    }) -join ""
+}
+
+# Tables without rows: nothing found, or not collected.
+if (-not $NetRows)   { $NetRows   = Get-EmptyRow 7 "NetworkConnections" "No established external connections found" }
+if (-not $ProcRows)  { $ProcRows  = Get-EmptyRow 7 "RunningProcesses" "No processes in the evidence" }
+if (-not $SvcRows)   { $SvcRows   = Get-EmptyRow 5 "WindowsServices" "No services in the evidence" }
+if (-not $UserRows)  { $UserRows  = Get-EmptyRow 5 "LocalUsersAndGroups" "No users in the evidence" }
+if (-not $RunRows)   { $RunRows   = Get-EmptyRow 5 "RegistryRunKeys" "No run key entries found" }
+if (-not $TaskRows)  { $TaskRows  = Get-EmptyRow 5 "ScheduledTaskXML" "No scheduled tasks in the evidence" }
+if (-not $DeepRows)  { $DeepRows  = Get-EmptyRow 4 "Registry_Deep_Persistence" "No deep persistence findings" }
+if (-not $DefRows)   { $DefRows   = Get-EmptyRow 5 "Defender_Scan_History" "No Defender detections found" }
+if (-not $USBRows)   { $USBRows   = Get-EmptyRow 5 "USB_Device_Driver_WER" "No USB storage devices found" }
+if (-not $LogonRows) { $LogonRows = Get-EmptyRow 6 "Logon_Sessions_Deep" "No logon events in the evidence" }
+if (-not $PSRows)    { $PSRows    = Get-EmptyRow 3 "PowerShellEventLog" "No suspicious PowerShell script blocks found" }
+$IOCRowsHtml = ($IOCRows | Select-Object -First 50 | ForEach-Object {
+    $cc = switch ($_.Confidence) { 'High' { '#991b1b' } 'Medium' { '#b45309' } default { '#64748b' } }
+    "<tr><td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.Type)</td><td style='padding:7px 12px;font-size:12px;font-family:monospace;word-break:break-all'>$(HtmlEnc $_.Value)$(if ($_.File) { "<div style='color:#64748b;font-size:11px'>$(HtmlEnc $_.File)</div>" })</td><td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.Assessment)</td><td style='padding:7px 12px;font-size:12px;font-weight:600;color:$cc'>$(HtmlEnc $_.Confidence)</td><td style='padding:7px 12px;font-size:12px;white-space:nowrap'>$(if ($_.FirstSeenUtc) { HtmlEnc $_.FirstSeenUtc } else { 'not recorded' })</td><td style='padding:7px 12px;font-size:12px'>$(HtmlEnc $_.Reason)</td></tr>"
+}) -join ""
+if (-not $IOCRowsHtml) { $IOCRowsHtml = "<tr><td colspan='6' style='padding:16px;text-align:center;color:#6b7280'>No finding names an indicator$(if ($ThreatGaps.Count) { '. Not collected: ' + (HtmlEnc ($ThreatGaps -join ', ')) })</td></tr>" }
+$InternalHtml = if ($IOCInternal.Count) { "<p style='padding:0 18px 12px;font-size:12px;color:#475569'><strong>Internal addresses named in findings</strong> (computers to check next, not to block): $(HtmlEnc (($IOCInternal | ForEach-Object { $_.Address } | Select-Object -Unique) -join ', '))</p>" }
+
+# Evidence collection table
+$EvidRows = ($Evidence.Keys | Sort-Object | ForEach-Object {
+    $D = $Evidence[$_]
+    $Cnt = try {
+        if     ($D.EventCount)      { $D.EventCount }
+        elseif ($D.ProcessCount)    { $D.ProcessCount }
+        elseif ($D.ConnectionCount) { $D.ConnectionCount }
+        elseif ($D.ServiceCount)    { $D.ServiceCount }
+        elseif ($D.TaskCount)       { $D.TaskCount }
+        elseif ($D.RuleCount)       { $D.RuleCount }
+        elseif ($D.EntryCount)      { $D.EntryCount }
+        elseif ($D.TotalEntries)    { $D.TotalEntries }
+        elseif ($D.HotfixCount)     { $D.HotfixCount }
+        elseif ($D.USBCount)        { $D.USBCount }
+        elseif ($D.TotalDetections) { $D.TotalDetections }
+        else { "-" }
+    } catch { "-" }
+    $ColTime = try { $D.ChainOfCustody.CollectedAt.ToString() -replace "T"," " -replace "\.\d+.*","" } catch { "-" }
+    $SHA = try { $D.ChainOfCustody.SHA256 } catch { "" }
+    "<tr>
+        <td style='padding:8px 12px;font-size:12px;font-weight:500'>$(HtmlEnc $_)</td>
+        <td style='padding:8px 12px;text-align:center'><span style='color:#15803d;font-weight:600'>Collected</span></td>
+        <td style='padding:8px 12px;text-align:center;font-size:12px'>$Cnt</td>
+        <td style='padding:8px 12px;font-size:11px;color:#6b7280'>$(HtmlEnc $ColTime)</td>
+    </tr>"
+}) -join ""
+
 # Per-category coverage bars (collected = data or empty; both mean the source was captured)
 $CovCatRows = ($CovRows | Group-Object Cat | Sort-Object @{E={($_.Group|Where-Object{$_.Status -eq 'Collected'}).Count / $_.Count}} | ForEach-Object {
     $c = @($_.Group | Where-Object { $_.Status -eq "Collected" }).Count
@@ -805,6 +1009,10 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#f1f5f9;color:#1e293b}
 .badge-red{background:#991b1b}
 .badge-amber{background:#b45309}
 .badge-green{background:#15803d}
+.badge-none{background:#64748b}
+.stat.na{background:#f8fafc;border-style:dashed}
+.stat.na .num{font-size:13px;font-weight:600;color:#64748b;padding:8px 0}
+.verdict-limit{padding:10px 40px;background:#fffbeb;border-bottom:1px solid #fde68a;color:#78350f;font-size:13px}
 .stat-grid{display:flex;flex-wrap:wrap;gap:12px;padding:18px}
 .stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 18px;text-align:center;min-width:105px}
 .stat .num{font-size:26px;font-weight:800;color:#0f2744}
@@ -868,10 +1076,10 @@ th.sortable .arrow{opacity:.5;font-size:9px;margin-left:4px}
   <div class="meta-item"><div class="lbl">Case Number</div><div class="val">$(HtmlEnc $CaseNum)</div></div>
   <div class="meta-item"><div class="lbl">Investigator</div><div class="val">$(HtmlEnc $Investigator)</div></div>
   <div class="meta-item"><div class="lbl">Host Examined</div><div class="val">$(HtmlEnc $Hostname)</div></div>
-  <div class="meta-item"><div class="lbl">Operating System</div><div class="val">$(HtmlEnc $OSCaption) (Build $(HtmlEnc $OSBuild))</div></div>
-  <div class="meta-item"><div class="lbl">Domain</div><div class="val">$(HtmlEnc $DomainName) - $(HtmlEnc $DomainRole)</div></div>
-  <div class="meta-item"><div class="lbl">Last Boot Time</div><div class="val">$(HtmlEnc $LastBoot)</div></div>
-  <div class="meta-item"><div class="lbl">Uptime</div><div class="val">$(HtmlEnc $UptimeDays) days</div></div>
+  <div class="meta-item"><div class="lbl">Operating System</div><div class="val">$(HtmlEnc (Show $OSCaption 'SystemInformation')) (Build $(HtmlEnc (Show $OSBuild 'SystemInformation')))</div></div>
+  <div class="meta-item"><div class="lbl">Domain</div><div class="val">$(HtmlEnc (Show $DomainName 'SystemInformation')) - $(HtmlEnc (Show $DomainRole 'SystemInformation'))</div></div>
+  <div class="meta-item"><div class="lbl">Last Boot Time</div><div class="val">$(HtmlEnc (Show $LastBoot 'SystemInformation'))</div></div>
+  <div class="meta-item"><div class="lbl">Uptime</div><div class="val">$(HtmlEnc (Show $UptimeDays 'SystemInformation'))$(if ($null -ne $UptimeDays) { ' days' })</div></div>
   <div class="meta-item"><div class="lbl">Report Generated</div><div class="val">$GenDateUtc UTC</div></div>
 </div>
 </div>
@@ -890,12 +1098,20 @@ th.sortable .arrow{opacity:.5;font-size:9px;margin-left:4px}
   <div style="width:1px;height:44px;background:rgba(255,255,255,.3)"></div>
   <div>
     <div class="small">Security Posture</div>
-    <div class="big" style="color:$(if($PostureLevel -in @('WEAK','FAIR')){'#fca5a5'}else{'#bbf7d0'})">$PostureLevel <span style="font-size:16px;font-weight:400">($PostureScore/100)</span></div>
+    <div class="big" style="color:$(if($PostureLevel -in @('WEAK','FAIR')){'#fca5a5'}elseif($PostureLevel -eq 'NOT ASSESSED'){'white'}else{'#bbf7d0'})">$PostureLevel$(if ($PostureLevel -ne 'NOT ASSESSED') { " <span style='font-size:16px;font-weight:400'>($PostureScore/100)</span>" })</div>
     <div class="small" style="opacity:.75">$PostureFindingCount hardening gap(s) - not a compromise signal</div>
   </div>
   <div style="width:1px;height:44px;background:rgba(255,255,255,.3)"></div>
-  <div class="desc">Threat Score reflects active-compromise indicators only (log clearing, web shells, DCSync, C2, IOC matches, ...). Security Posture reflects hardening gaps (WDigest, LSASS PPL, patches, ...) and does NOT raise the threat level. Based on $($Evidence.Count) artifact categories. Standards: NIST SP 800-61, ISO 27035, MITRE ATT&amp;CK v20.1.</div>
+  <div>
+    <div class="small">Evidence Coverage</div>
+    <div class="big">$CovPct%</div>
+    <div class="small" style="opacity:.75">$CovCollected of $CovTotal evidence types</div>
+  </div>
+  <div style="width:1px;height:44px;background:rgba(255,255,255,.3)"></div>
+  <div class="desc">Threat Score reflects active-compromise indicators only (log clearing, web shells, DCSync, C2, IOC matches, ...). Security Posture reflects hardening gaps (WDigest, LSASS PPL, patches, ...) and does NOT raise the threat level. Designed to support: NIST SP 800-61, ISO 27035, MITRE ATT&amp;CK v20.1.</div>
 </div>
+
+<div class="verdict-limit"><strong>How far this verdict reaches:</strong> $(HtmlEnc $VerdictLimit)</div>
 
 <div class="container">
 
@@ -904,11 +1120,14 @@ th.sortable .arrow{opacity:.5;font-size:9px;margin-left:4px}
   <span class="hint">click any column header to sort</span>
 </div>
 
+$BriefSection
+
 <!-- Table of Contents -->
 <div class="section">
 <div class="section-hdr"><h2>Table of Contents</h2></div>
 <div class="toc">
-  <a href="#s1"><span class="toc-num">01</span> Executive Summary and Key Metrics</a>
+  <a href="#sbrief"><span class="toc-num">*</span> What Happened, What To Do Next</a>
+  <a href="#s1"><span class="toc-num">01</span> Key Figures</a>
   <a href="#scov"><span class="toc-num">*</span> Collection Coverage (collected vs missed)</a>
   <a href="#scorr"><span class="toc-num">*</span> Correlated Attack Chains</a>
   <a href="#s2"><span class="toc-num">02</span> Risk Findings and Recommendations</a>
@@ -930,31 +1149,31 @@ th.sortable .arrow{opacity:.5;font-size:9px;margin-left:4px}
 
 <!-- S1: Executive Summary -->
 <div class="section" id="s1">
-<div class="section-hdr"><h2>01 - Executive Summary - Key Metrics</h2><span class="badge">$($Evidence.Count) artifact types collected</span></div>
+<div class="section-hdr"><h2>01 - Key Figures</h2><span class="badge">$($Evidence.Count) artifact types collected</span></div>
 <div class="stat-grid">
-  <div class="stat $(if($UnsignedProcs -gt 0){'alert'}else{''})"><div class="num">$TotalProcs</div><div class="lbl">Running Processes</div></div>
-  <div class="stat $(if($UnsignedProcs -gt 0){'alert'}else{''})"><div class="num">$UnsignedProcs</div><div class="lbl">Unsigned Processes</div></div>
-  <div class="stat $(if($SuspProcs -gt 0){'alert'}else{''})"><div class="num">$SuspProcs</div><div class="lbl">Suspicious Processes</div></div>
-  <div class="stat $(if($ExtConns -gt 5){'warn'}else{''})"><div class="num">$ExtConns</div><div class="lbl">External Connections</div></div>
-  <div class="stat $(if($SuspConns -gt 0){'alert'}else{''})"><div class="num">$SuspConns</div><div class="lbl">Suspicious Connections</div></div>
-  <div class="stat"><div class="num">$TotalSvcs</div><div class="lbl">Windows Services</div></div>
-  <div class="stat $(if($UnsignedSvcs -gt 0){'alert'}else{''})"><div class="num">$UnsignedSvcs</div><div class="lbl">Unsigned Services</div></div>
-  <div class="stat $(if($DefDetections -gt 0){'alert'}else{''})"><div class="num">$DefDetections</div><div class="lbl">AV Detections</div></div>
-  <div class="stat $(if($SuspPS -gt 0){'alert'}else{''})"><div class="num">$SuspPS</div><div class="lbl">Suspicious PS Blocks</div></div>
-  <div class="stat $(if($FailedLogons -gt 5){'warn'}else{''})"><div class="num">$FailedLogons</div><div class="lbl">Failed Logons</div></div>
-  <div class="stat $(if($BruteForce -gt 0){'alert'}else{''})"><div class="num">$BruteForce</div><div class="lbl">Brute Force IPs</div></div>
-  <div class="stat $(if($RogueCerts -gt 0){'alert'}else{''})"><div class="num">$RogueCerts</div><div class="lbl">Rogue Root Certs</div></div>
-  <div class="stat $(if($WebShellCount -gt 0){'alert'}else{''})"><div class="num">$WebShellCount</div><div class="lbl">Web Shells</div></div>
-  <div class="stat $(if($LogClears -gt 0){'alert'}elseif($AFHighOther -gt 0){'warn'}else{''})"><div class="num">$($LogClears + $AFHighOther)</div><div class="lbl">Anti-Forensics</div></div>
-  <div class="stat $(if($IOCHitInd -gt 0){'alert'}else{''})"><div class="num">$IOCHitInd</div><div class="lbl">IOC Matches</div></div>
-  <div class="stat $(if($KerbCandidates -gt 0){'alert'}else{''})"><div class="num">$KerbCandidates</div><div class="lbl">Kerberoasting</div></div>
-  <div class="stat $(if($DCSyncCands -gt 0){'alert'}else{''})"><div class="num">$DCSyncCands</div><div class="lbl">DCSync Candidates</div></div>
-  <div class="stat $(if($UnsignedDrvs -gt 0){'alert'}else{''})"><div class="num">$UnsignedDrvs</div><div class="lbl">Unsigned Drivers</div></div>
-  <div class="stat $(if($SuspPipes -gt 0){'warn'}else{''})"><div class="num">$SuspPipes</div><div class="lbl">C2 Pipe Patterns</div></div>
-  <div class="stat $(if($SuspDLLs -gt 0){'warn'}else{''})"><div class="num">$SuspDLLs</div><div class="lbl">Suspicious DLLs</div></div>
-  <div class="stat $(if($CritPatch -gt 0){'alert'}else{''})"><div class="num">$CritPatch</div><div class="lbl">Critical Patches Missing</div></div>
+  $(Get-Stat $TotalProcs 'RunningProcesses' 'Running Processes' $(if($UnsignedProcs -gt 0){'alert'}else{''}))
+  $(Get-Stat $UnsignedProcs 'RunningProcesses' 'Unsigned Processes' $(if($UnsignedProcs -gt 0){'alert'}else{''}))
+  $(Get-Stat $SuspProcs 'RunningProcesses' 'Suspicious Processes' $(if($SuspProcs -gt 0){'alert'}else{''}))
+  $(Get-Stat $ExtConns 'NetworkConnections' 'External Connections' $(if($ExtConns -gt 5){'warn'}else{''}))
+  $(Get-Stat $SuspConns 'NetworkConnections' 'Suspicious Connections' $(if($SuspConns -gt 0){'alert'}else{''}))
+  $(Get-Stat $TotalSvcs 'WindowsServices' 'Windows Services' '')
+  $(Get-Stat $UnsignedSvcs 'WindowsServices' 'Unsigned Services' $(if($UnsignedSvcs -gt 0){'alert'}else{''}))
+  $(Get-Stat $DefDetections 'Defender_Scan_History' 'AV Detections' $(if($DefDetections -gt 0){'alert'}else{''}))
+  $(Get-Stat $SuspPS 'PowerShellEventLog' 'Suspicious PS Blocks' $(if($SuspPS -gt 0){'alert'}else{''}))
+  $(Get-Stat $FailedLogons @('Logon_Sessions_Deep','SecurityEventLog') 'Failed Logons' $(if($FailedLogons -gt 5){'warn'}else{''}))
+  $(Get-Stat $BruteForce 'Logon_Sessions_Deep' 'Brute Force IPs' $(if($BruteForce -gt 0){'alert'}else{''}))
+  $(Get-Stat $RogueCerts 'CertificateStore' 'Rogue Root Certs' $(if($RogueCerts -gt 0){'alert'}else{''}))
+  $(Get-Stat $WebShellCount 'IIS_WebShell_Detection' 'Web Shells' $(if($WebShellCount -gt 0){'alert'}else{''}))
+  $(Get-Stat ($LogClears + $AFHighOther) 'AntiForensics' 'Anti-Forensics' $(if($LogClears -gt 0){'alert'}elseif($AFHighOther -gt 0){'warn'}else{''}))
+  $(Get-Stat $(if ($IOCMatch.IndicatorsLoaded) { $IOCHitInd }) 'IOC_Matches' 'Matches With Your List' $(if($IOCHitInd -gt 0){'alert'}else{''}))
+  $(Get-Stat $KerbCandidates 'Kerberoasting_Evidence' 'Kerberoasting' $(if($KerbCandidates -gt 0){'alert'}else{''}))
+  $(Get-Stat $DCSyncCands 'DCSync_Detection' 'DCSync Candidates' $(if($DCSyncCands -gt 0){'alert'}else{''}))
+  $(Get-Stat $UnsignedDrvs 'USB_Device_Driver_WER' 'Unsigned Drivers' $(if($UnsignedDrvs -gt 0){'alert'}else{''}))
+  $(Get-Stat $SuspPipes 'NamedPipes' 'C2 Pipe Patterns' $(if($SuspPipes -gt 0){'warn'}else{''}))
+  $(Get-Stat $SuspDLLs 'LoadedDLLs' 'Suspicious DLLs' $(if($SuspDLLs -gt 0){'warn'}else{''}))
+  $(Get-Stat $CritPatch 'PatchLevel' 'Critical Patches Missing' $(if($CritPatch -gt 0){'alert'}else{''}))
   <div class="stat"><div class="num" style="color:$RiskColor">$RiskScore/100</div><div class="lbl">Threat Score</div></div>
-  <div class="stat"><div class="num" style="color:$PostureColor">$PostureScore/100</div><div class="lbl">Posture Gaps</div></div>
+  <div class="stat"><div class="num" style="color:$PostureColor$(if ($PostureLevel -eq 'NOT ASSESSED') { ';font-size:15px' })">$(if ($PostureLevel -eq 'NOT ASSESSED') { 'Not assessed' } else { "$PostureScore/100" })</div><div class="lbl">Posture Gaps</div></div>
 </div>
 </div>
 
@@ -976,31 +1195,31 @@ $CorrSection
 <div class="section-hdr"><h2>03 - System Information</h2></div>
 <div class="info-grid">
   <div class="info-row"><div class="k">Hostname</div><div class="v">$(HtmlEnc $Hostname)</div></div>
-  <div class="info-row"><div class="k">Operating System</div><div class="v">$(HtmlEnc $OSCaption)</div></div>
-  <div class="info-row"><div class="k">OS Build</div><div class="v">$(HtmlEnc $OSBuild)</div></div>
-  <div class="info-row"><div class="k">Processor</div><div class="v">$(HtmlEnc $CPU)</div></div>
+  <div class="info-row"><div class="k">Operating System</div><div class="v">$(HtmlEnc (Show $OSCaption 'SystemInformation'))</div></div>
+  <div class="info-row"><div class="k">OS Build</div><div class="v">$(HtmlEnc (Show $OSBuild 'SystemInformation'))</div></div>
+  <div class="info-row"><div class="k">Processor</div><div class="v">$(HtmlEnc (Show $CPU 'SystemInformation'))</div></div>
   <div class="info-row"><div class="k">Total RAM</div><div class="v">$(HtmlEnc $TotalRAM)</div></div>
-  <div class="info-row"><div class="k">Domain</div><div class="v">$(HtmlEnc $DomainName)</div></div>
-  <div class="info-row"><div class="k">Domain Role</div><div class="v">$(HtmlEnc $DomainRole)</div></div>
-  <div class="info-row"><div class="k">Time Zone</div><div class="v">$(HtmlEnc $TimeZone)</div></div>
-  <div class="info-row"><div class="k">Last Boot Time</div><div class="v">$(HtmlEnc $LastBoot)</div></div>
-  <div class="info-row"><div class="k">System Uptime</div><div class="v">$(HtmlEnc $UptimeDays) days</div></div>
-  <div class="info-row"><div class="k">WDigest Status</div><div class="v" style="color:$(if($WDigestRisk){'#991b1b'}else{'#15803d'})">$(if($WDigestRisk){'ENABLED - CRITICAL: Plaintext creds in LSASS'}else{'Disabled (Secure)'})</div></div>
-  <div class="info-row"><div class="k">LSASS PPL Protection</div><div class="v" style="color:$(if($LSASSProtected){'#15803d'}else{'#b45309'})">$(if($LSASSProtected){'Enabled (Protected Process)'}else{'Not Protected - credential dump risk'})</div></div>
-  <div class="info-row"><div class="k">UAC Status</div><div class="v" style="color:$(if($UACDisabled){'#991b1b'}else{'#15803d'})">$(if($UACDisabled){'DISABLED - HIGH RISK'}else{'Enabled'})</div></div>
-  <div class="info-row"><div class="k">TPM Present</div><div class="v">$(HtmlEnc $TPMPresent)</div></div>
-  <div class="info-row"><div class="k">Secure Boot</div><div class="v">$(HtmlEnc $SecureBootOn)</div></div>
-  <div class="info-row"><div class="k">BitLocker Volumes</div><div class="v">$BitLockerCount</div></div>
-  <div class="info-row"><div class="k">Installed Patches</div><div class="v">$PatchCount ($PendingPatch pending, $CritPatch critical missing)</div></div>
+  <div class="info-row"><div class="k">Domain</div><div class="v">$(HtmlEnc (Show $DomainName 'SystemInformation'))</div></div>
+  <div class="info-row"><div class="k">Domain Role</div><div class="v">$(HtmlEnc (Show $DomainRole 'SystemInformation'))</div></div>
+  <div class="info-row"><div class="k">Time Zone</div><div class="v">$(HtmlEnc (Show $TimeZone 'SystemInformation'))</div></div>
+  <div class="info-row"><div class="k">Last Boot Time</div><div class="v">$(HtmlEnc (Show $LastBoot 'SystemInformation'))</div></div>
+  <div class="info-row"><div class="k">System Uptime</div><div class="v">$(HtmlEnc (Show $UptimeDays 'SystemInformation'))$(if ($null -ne $UptimeDays) { ' days' })</div></div>
+  <div class="info-row"><div class="k">WDigest Status</div><div class="v" style="color:$(if($WDigestRisk){'#991b1b'}elseif($WDigestText -eq $NoData){'#64748b'}else{'#15803d'})">$WDigestText</div></div>
+  <div class="info-row"><div class="k">LSASS PPL Protection</div><div class="v" style="color:$(if($LSASSProtected){'#15803d'}elseif($PPLText -eq $NoData){'#64748b'}else{'#b45309'})">$PPLText</div></div>
+  <div class="info-row"><div class="k">UAC Status</div><div class="v" style="color:$(if($UACDisabled){'#991b1b'}elseif($UACText -eq $NoData){'#64748b'}else{'#15803d'})">$UACText</div></div>
+  <div class="info-row"><div class="k">TPM Present</div><div class="v">$(HtmlEnc (Show $TPMPresent 'TPM_SecureBoot_BitLocker'))</div></div>
+  <div class="info-row"><div class="k">Secure Boot</div><div class="v">$(HtmlEnc (Show $SecureBootOn 'TPM_SecureBoot_BitLocker'))</div></div>
+  <div class="info-row"><div class="k">BitLocker Volumes</div><div class="v">$(Show $BitLockerCount 'TPM_SecureBoot_BitLocker')</div></div>
+  <div class="info-row"><div class="k">Installed Patches</div><div class="v">$(HtmlEnc $PatchText)</div></div>
   <div class="info-row"><div class="k">RAM Dump</div><div class="v">$(HtmlEnc $RAMSize)</div></div>
   <div class="info-row"><div class="k">Network Capture (ETL)</div><div class="v">$(HtmlEnc $CaptureETL)</div></div>
-  <div class="info-row"><div class="k">Credential Manager</div><div class="v">$CredMgrCount stored credentials</div></div>
+  <div class="info-row"><div class="k">Credential Manager</div><div class="v">$(if (Test-Have 'CredentialArtifacts') { "$CredMgrCount stored credentials" } else { $NoData })</div></div>
 </div>
 </div>
 
 <!-- S4: Network -->
 <div class="section" id="s4">
-<div class="section-hdr"><h2>04 - Active Network Connections (External)</h2><span class="badge $(if($SuspConns -gt 0){'badge-red'}else{''})">$ExtConns external established</span></div>
+<div class="section-hdr"><h2>04 - Active Network Connections (External)</h2>$(Get-SectionBadge 'NetworkConnections' "$ExtConns external established" ($SuspConns -gt 0))</div>
 <table>
   <tr><th>Process</th><th>PID</th><th>Local</th><th>Remote Address</th><th>Port</th><th>State</th><th>Path</th></tr>
   $NetRows
@@ -1010,7 +1229,7 @@ $(if($ExtConns -gt 30){"<div class='table-note'>Showing first 30 of $ExtConns ex
 
 <!-- S5: Processes -->
 <div class="section" id="s5">
-<div class="section-hdr"><h2>05 - Running Processes</h2><span class="badge $(if($SuspProcs -gt 0){'badge-red'}else{''})">$TotalProcs total | $SuspProcs suspicious | $UnsignedProcs unsigned</span></div>
+<div class="section-hdr"><h2>05 - Running Processes</h2>$(Get-SectionBadge 'RunningProcesses' "$TotalProcs total | $SuspProcs suspicious | $UnsignedProcs unsigned" ($SuspProcs -gt 0))</div>
 <table>
   <tr><th>Process Name</th><th>PID</th><th>PPID</th><th>Signature</th><th>Executable Path</th><th>SHA256</th><th>Owner</th></tr>
   $ProcRows
@@ -1020,7 +1239,7 @@ $(if($TotalProcs -gt 30){"<div class='table-note'>Showing up to 30 of $TotalProc
 
 <!-- S6: Services -->
 <div class="section" id="s6">
-<div class="section-hdr"><h2>06 - Windows Services</h2><span class="badge $(if($SuspSvcs -gt 0){'badge-red'}else{''})">$TotalSvcs total | $SuspSvcs suspicious</span></div>
+<div class="section-hdr"><h2>06 - Windows Services</h2>$(Get-SectionBadge 'WindowsServices' "$TotalSvcs total | $SuspSvcs suspicious" ($SuspSvcs -gt 0))</div>
 <table>
   <tr><th>Service Name</th><th>Display Name</th><th>State</th><th>Binary Path</th><th>Run As</th></tr>
   $SvcRows
@@ -1030,7 +1249,7 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
 
 <!-- S7: Users -->
 <div class="section" id="s7">
-<div class="section-hdr"><h2>07 - Local User Accounts</h2><span class="badge">$LocalUsers users | $AdminUsers admins</span></div>
+<div class="section-hdr"><h2>07 - Local User Accounts</h2>$(Get-SectionBadge 'LocalUsersAndGroups' "$LocalUsers users | $AdminUsers admins")</div>
 <table>
   <tr><th>Username</th><th>Status</th><th>Last Logon</th><th>Password Last Set</th><th>SID</th></tr>
   $UserRows
@@ -1039,10 +1258,10 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
 
 <!-- S8: Persistence -->
 <div class="section" id="s8">
-<div class="section-hdr"><h2>08 - Persistence Mechanisms</h2><span class="badge $(if(($CritPers+$HighPers) -gt 0){'badge-red'}else{''})">$RunKeyCount run keys | $TaskCount tasks | $SuspTasks suspicious | $WMISubCount WMI</span></div>
+<div class="section-hdr"><h2>08 - Persistence Mechanisms</h2>$(Get-SectionBadge @('RegistryRunKeys','ScheduledTasks','ScheduledTaskXML','WMIPersistence') "run keys: $(Show $RunKeyCount 'RegistryRunKeys') | tasks: $(Show $TaskCount 'ScheduledTasks') | suspicious tasks: $(Show $SuspTasks 'ScheduledTaskXML') | WMI: $(Show $WMISubCount 'WMIPersistence')" (($CritPers+$HighPers) -gt 0))</div>
 <div style="padding:16px 18px 8px;font-size:12px;font-weight:600;color:#0f2744;border-bottom:1px solid #f1f5f9">Registry Run Keys</div>
 <table>
-  <tr><th>Value Name</th><th>Command</th><th>Registry Path</th></tr>
+  <tr><th>User</th><th>Value Name</th><th>Command</th><th>Registry Path</th><th>Key last changed (UTC)</th></tr>
   $RunRows
 </table>
 <div style="padding:16px 18px 8px;font-size:12px;font-weight:600;color:#0f2744;border-bottom:1px solid #f1f5f9;border-top:2px solid #e2e8f0">Scheduled Tasks</div>
@@ -1059,7 +1278,7 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
 
 <!-- S9: Defender -->
 <div class="section" id="s9">
-<div class="section-hdr"><h2>09 - Defender Detections</h2><span class="badge $(if($DefDetections -gt 0){'badge-red'}else{'badge-green'})">$DefDetections total | $DefCritical critical</span></div>
+<div class="section-hdr"><h2>09 - Defender Detections</h2>$(Get-SectionBadge 'Defender_Scan_History' "$DefDetections total | $DefCritical critical" ($DefDetections -gt 0) 'badge-green')</div>
 <table>
   <tr><th>Threat Name</th><th>Severity</th><th>Detection Time</th><th>Remediation</th><th>Resources</th></tr>
   $DefRows
@@ -1068,7 +1287,7 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
 
 <!-- S10: Logon -->
 <div class="section" id="s10">
-<div class="section-hdr"><h2>10 - Logon Activity</h2><span class="badge $(if($BruteForce -gt 0){'badge-red'}else{''})">$TotalLogons logons | $FailedLogons failed | $BruteForce brute force IPs</span></div>
+<div class="section-hdr"><h2>10 - Logon Activity</h2>$(Get-SectionBadge 'Logon_Sessions_Deep' "$TotalLogons logons | $FailedLogons failed | $BruteForce brute force IPs" ($BruteForce -gt 0))</div>
 <table>
   <tr><th>Time</th><th>User</th><th>Logon Type</th><th>Source IP</th><th>Auth Package</th><th>Suspicious Reason</th></tr>
   $LogonRows
@@ -1077,7 +1296,7 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
 
 <!-- S11: PowerShell -->
 <div class="section" id="s11">
-<div class="section-hdr"><h2>11 - Suspicious PowerShell Activity</h2><span class="badge $(if($SuspPS -gt 0){'badge-red'}else{'badge-green'})">$PSBlocks script blocks | $SuspPS suspicious</span></div>
+<div class="section-hdr"><h2>11 - Suspicious PowerShell Activity</h2>$(Get-SectionBadge 'PowerShellEventLog' "$PSBlocks script blocks | $SuspPS suspicious" ($SuspPS -gt 0) 'badge-green')</div>
 <table>
   <tr><th style="width:160px">Time</th><th style="width:200px">Indicators</th><th>Script Content (truncated)</th></tr>
   $PSRows
@@ -1086,7 +1305,7 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
 
 <!-- S12: USB -->
 <div class="section" id="s12">
-<div class="section-hdr"><h2>12 - USB Device Connection History</h2><span class="badge $(if($USBCount -gt 3){'badge-amber'}else{''})">$USBCount devices ever connected</span></div>
+<div class="section-hdr"><h2>12 - USB Device Connection History</h2>$(Get-SectionBadge 'USB_Device_Driver_WER' "$USBCount devices ever connected")</div>
 <table>
   <tr><th>Friendly Name</th><th>Serial Number</th><th>Manufacturer</th><th>Type</th><th>Last Connected</th></tr>
   $USBRows
@@ -1095,21 +1314,17 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
 
 <!-- S13: IOC -->
 <div class="section" id="s13">
-<div class="section-hdr"><h2>13 - Indicators of Compromise</h2><span class="badge">$($IOCData.TotalIOCs) total IOCs extracted</span></div>
-<div class="stat-grid">
-  <div class="stat"><div class="num">$($IOCIPs.Count)</div><div class="lbl">External IPs</div></div>
-  <div class="stat"><div class="num">$($IOCDomains.Count)</div><div class="lbl">Domains (DNS Cache)</div></div>
-  <div class="stat"><div class="num">$($IOCSHA256.Count)</div><div class="lbl">SHA256 Hashes</div></div>
-  <div class="stat"><div class="num">$($IOCUsers.Count)</div><div class="lbl">User Accounts</div></div>
-</div>
-<div style="padding:0 18px 18px">
-  <div style="background:#f8fafc;border-radius:6px;padding:14px;font-size:13px;color:#64748b">
-    <strong>IOC Export Files:</strong><br>
-    JSON: <code>$IOCJson</code><br>
-    CSV (SIEM import): <code>$IOCCsv</code><br><br>
-    <strong>External IPs:</strong> $(HtmlEnc (($IOCIPs | Select-Object -First 20) -join ", "))$(if($IOCIPs.Count -gt 20){" ... and $($IOCIPs.Count-20) more"})<br>
-    <strong>Domains:</strong> $(HtmlEnc (($IOCDomains | Select-Object -First 10) -join ", "))$(if($IOCDomains.Count -gt 10){" ... and $($IOCDomains.Count-10) more"})
-  </div>
+<div class="section-hdr"><h2>13 - Indicators of Compromise</h2><span class="badge">$($IOCRows.Count) named in findings</span></div>
+<p style="padding:12px 18px;font-size:13px;color:#475569">Only values that a finding names, each with its reason. Review them before you block anything: a public address can be shared by many customers. "Suspicious" is this report's own view, not a confirmed verdict.</p>
+<table>
+  <tr><th>Type</th><th>Value</th><th>Assessment</th><th>Confidence</th><th>First seen (UTC)</th><th>Why it is on the list</th></tr>
+  $IOCRowsHtml
+</table>
+$(if($IOCRows.Count -gt 50){"<div class='table-note'>Showing 50 of $($IOCRows.Count). The full list is in the CSV.</div>"})
+$InternalHtml
+<div style="padding:12px 18px 18px;font-size:12px;color:#64748b">
+  Indicators (for SIEM import): <code>$(HtmlEnc (Split-Path $IOCCsv -Leaf))</code> and <code>$(HtmlEnc (Split-Path $IOCJson -Leaf))</code><br>
+  Other values seen on this computer ($($Observed.Count), <strong>not assessed, do not block</strong>): <code>$(HtmlEnc (Split-Path $ObservedCsv -Leaf))</code>
 </div>
 </div>
 
@@ -1124,7 +1339,7 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
 
 <!-- S15: Chain of Custody -->
 <div class="section" id="s15">
-<div class="section-hdr"><h2>15 - Chain of Custody Declaration</h2></div>
+<div class="section-hdr"><h2>15 - Chain of Custody Record</h2></div>
 <div class="info-grid">
   <div class="info-row"><div class="k">Case Number</div><div class="v">$(HtmlEnc $CaseNum)</div></div>
   <div class="info-row"><div class="k">Investigator</div><div class="v">$(HtmlEnc $Investigator)</div></div>
@@ -1134,10 +1349,18 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
   <div class="info-row"><div class="k">Evidence Location</div><div class="v">$(HtmlEnc $BasePath)</div></div>
   <div class="info-row"><div class="k">Toolkit</div><div class="v">Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) - MIT License</div></div>
   <div class="info-row"><div class="k">Evidence Integrity</div><div class="v">SHA256 hash per artifact + master manifest</div></div>
-  <div class="info-row"><div class="k">Collection Method</div><div class="v">Read-only, forensically sound, RFC 3227 order of volatility</div></div>
-  <div class="info-row"><div class="k">Standards Applied</div><div class="v">NIST SP 800-61 Rev. 3 | NIST SP 800-86 | ISO 27035 | ISO 27037 | RFC 3227 | MITRE ATT&amp;CK v20.1</div></div>
+  <div class="info-row"><div class="k">Collection Method</div><div class="v">Live collection on the running computer, designed to change as little as possible, most short-lived evidence first (RFC 3227)</div></div>
+  <div class="info-row"><div class="k">Designed To Support</div><div class="v">NIST SP 800-61 Rev. 3, NIST SP 800-86, ISO/IEC 27035, ISO/IEC 27037, RFC 3227. Not certified or audited against any of them. Techniques named after MITRE ATT&amp;CK v20.1</div></div>
   <div class="info-row"><div class="k">Artifacts Collected</div><div class="v">$($Evidence.Count) types | $($EvidenceFiles.Count) files | Evidence directory: $(HtmlEnc $BasePath)</div></div>
-  <div class="info-row"><div class="k">Declaration</div><div class="v">I certify this report was generated using Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) on $GenDate. All evidence has been preserved with SHA256 integrity hashes in a read-only, forensically sound manner.</div></div>
+</div>
+<div style="padding:0 18px 18px;font-size:13px;color:#334155">
+  <p style="font-weight:600;margin-bottom:6px">What the collection itself changes on the computer</p>
+  <ul style="margin:0 0 14px 20px;line-height:1.6">$(($KnownChanges | ForEach-Object { "<li>$(HtmlEnc $_)</li>" }) -join '')</ul>
+  <p style="margin-bottom:14px">This page was written by a program. It records what the tool did; it is not a statement by a person, and whether the evidence is accepted is for the court or authority to decide. The person who did the work completes and signs below.</p>
+  <table style="border:1px solid #cbd5e1"><tr><th>Role</th><th>Name</th><th>Signature</th><th>Date and time (with time zone)</th></tr>
+  <tr><td style="padding:16px 12px">Collected by</td><td></td><td></td><td></td></tr>
+  <tr><td style="padding:16px 12px">Received by</td><td></td><td></td><td></td></tr>
+  <tr><td style="padding:16px 12px">Reviewed by</td><td></td><td></td><td></td></tr></table>
 </div>
 </div>
 
@@ -1203,27 +1426,28 @@ $TextReportContent = @"
 CASE NUMBER     : $CaseNum
 INVESTIGATOR    : $Investigator
 HOST EXAMINED   : $Hostname
-OPERATING SYSTEM: $OSCaption (Build $OSBuild)
-DOMAIN          : $DomainName ($DomainRole)
+OPERATING SYSTEM: $(Show $OSCaption 'SystemInformation') (Build $(Show $OSBuild 'SystemInformation'))
+DOMAIN          : $(Show $DomainName 'SystemInformation') ($(Show $DomainRole 'SystemInformation'))
 REPORT GENERATED: $GenDateUtc UTC
-STANDARDS       : NIST SP 800-61 Rev. 3, SANS PICERL, ISO 27035, MITRE ATT&CK v20.1
+SUPPORTS        : NIST SP 800-61 Rev. 3, SANS PICERL, ISO 27035, MITRE ATT&CK v20.1
 ================================================================================
 
 THREAT LEVEL    : $RiskLevel (Threat Score: $RiskScore / 100, from $ThreatFindingCount active-threat finding(s))
-SECURITY POSTURE: $PostureLevel (Posture Score: $PostureScore / 100, from $PostureFindingCount hardening gap(s) - not a compromise signal)
+SECURITY POSTURE: $PostureShown (from $PostureFindingCount hardening gap(s) - not a compromise signal)
+COVERAGE        : $VerdictLimit
 
 ================================================================================
 SYSTEM BASELINE
 ================================================================================
-  Last Boot       : $LastBoot
-  Uptime          : $UptimeDays days
+  Last Boot       : $(Show $LastBoot 'SystemInformation')
+  Uptime          : $(Show $UptimeDays 'SystemInformation')$(if ($null -ne $UptimeDays) { ' days' })
   RAM             : $TotalRAM
-  WDigest         : $(if($WDigestRisk){'ENABLED - CRITICAL'}else{'Disabled (Secure)'})
-  LSASS PPL       : $(if($LSASSProtected){'Protected'}else{'Not Protected'})
-  UAC             : $(if($UACDisabled){'DISABLED - HIGH RISK'}else{'Enabled'})
-  TPM             : $TPMPresent | Secure Boot: $SecureBootOn
-  BitLocker       : $BitLockerCount volumes
-  Patches         : $PatchCount installed | $PendingPatch pending | $CritPatch critical missing
+  WDigest         : $WDigestText
+  LSASS PPL       : $PPLText
+  UAC             : $UACText
+  TPM             : $(Show $TPMPresent 'TPM_SecureBoot_BitLocker') | Secure Boot: $(Show $SecureBootOn 'TPM_SecureBoot_BitLocker')
+  BitLocker       : $(Show $BitLockerCount 'TPM_SecureBoot_BitLocker')$(if (Test-Have 'TPM_SecureBoot_BitLocker') { ' volumes' })
+  Patches         : $PatchText
 
 ================================================================================
 KEY FINDINGS ($($RiskFindings.Count) total)
@@ -1234,24 +1458,25 @@ $FindingsText
 COLLECTION SUMMARY
 ================================================================================
   Artifact Types        : $($Evidence.Count)
-  Running Processes     : $TotalProcs ($SuspProcs suspicious, $UnsignedProcs unsigned)
-  Network Connections   : $TotalConns ($ExtConns external, $SuspConns suspicious)
-  Windows Services      : $TotalSvcs ($SuspSvcs suspicious, $UnsignedSvcs unsigned)
-  Registry Run Keys     : $RunKeyCount
-  Scheduled Tasks       : $TaskCount ($SuspTasks suspicious)
-  WMI Subscriptions     : $WMISubCount
-  Deep Persistence      : $CritPers critical, $HighPers high
-  USB Devices (ever)    : $USBCount
-  Unsigned Drivers      : $UnsignedDrvs
-  Rogue Root Certs      : $RogueCerts
-  Suspicious Pipes      : $SuspPipes
-  Suspicious DLLs       : $SuspDLLs
-  Defender Detections   : $DefDetections ($DefCritical critical)
-  Total Logons          : $TotalLogons ($FailedLogons failed, $BruteForce brute force)
-  Suspicious PS Blocks  : $SuspPS of $PSBlocks
-  Kerberoasting Cands   : $KerbCandidates
-  DCSync Candidates     : $DCSyncCands
-  Web Shells Detected   : $WebShellCount
+  Running Processes     : $(if (Test-Have 'RunningProcesses') { "$TotalProcs ($SuspProcs suspicious, $UnsignedProcs unsigned)" } else { $NoData })
+  Network Connections   : $(if (Test-Have 'NetworkConnections') { "$TotalConns ($ExtConns external, $SuspConns suspicious)" } else { $NoData })
+  Windows Services      : $(if (Test-Have 'WindowsServices') { "$TotalSvcs ($SuspSvcs suspicious, $UnsignedSvcs unsigned)" } else { $NoData })
+  Registry Run Keys     : $(if (Test-Have 'RegistryRunKeys') { "$RunKeyCount" } else { $NoData })
+  Scheduled Tasks       : $(if (Test-Have 'ScheduledTasks') { "$TaskCount" } else { $NoData })
+  Suspicious Tasks      : $(if (Test-Have 'ScheduledTaskXML') { "$SuspTasks" } else { $NoData })
+  WMI Subscriptions     : $(if (Test-Have 'WMIPersistence') { "$WMISubCount" } else { $NoData })
+  Deep Persistence      : $(if (Test-Have 'Registry_Deep_Persistence') { "$CritPers critical, $HighPers high" } else { $NoData })
+  USB Devices (ever)    : $(if (Test-Have 'USB_Device_Driver_WER') { "$USBCount" } else { $NoData })
+  Unsigned Drivers      : $(if (Test-Have 'USB_Device_Driver_WER') { "$UnsignedDrvs" } else { $NoData })
+  Rogue Root Certs      : $(if (Test-Have 'CertificateStore') { "$RogueCerts" } else { $NoData })
+  Suspicious Pipes      : $(if (Test-Have 'NamedPipes') { "$SuspPipes" } else { $NoData })
+  Suspicious DLLs       : $(if (Test-Have 'LoadedDLLs') { "$SuspDLLs" } else { $NoData })
+  Defender Detections   : $(if (Test-Have 'Defender_Scan_History') { "$DefDetections ($DefCritical critical)" } else { $NoData })
+  Total Logons          : $(if (Test-Have 'Logon_Sessions_Deep') { "$TotalLogons ($FailedLogons failed, $BruteForce brute force)" } else { $NoData })
+  Suspicious PS Blocks  : $(if (Test-Have 'PowerShellEventLog') { "$SuspPS of $PSBlocks" } else { $NoData })
+  Kerberoasting Cands   : $(if (Test-Have 'Kerberoasting_Evidence') { "$KerbCandidates" } else { $NoData })
+  DCSync Candidates     : $(if (Test-Have 'DCSync_Detection') { "$DCSyncCands" } else { $NoData })
+  Web Shells Detected   : $(if (Test-Have 'IIS_WebShell_Detection') { "$WebShellCount" } else { $NoData })
   RAM Dump              : $RAMSize
   Network Capture       : $CaptureETL
 
@@ -1267,21 +1492,26 @@ COLLECTION COVERAGE
   Skipped artifacts : $(($CovRows | Where-Object { $_.Status -eq 'Skipped' } | ForEach-Object { $_.Name }) -join ', ')
 
 ================================================================================
-IOC SUMMARY
+INDICATORS NAMED IN FINDINGS ($($IOCRows.Count)) - review before blocking
 ================================================================================
-  External IPs          : $($IOCIPs.Count)
-  Domains               : $($IOCDomains.Count)
-  SHA256 Hashes         : $($IOCSHA256.Count)
-  IOC JSON              : $IOCJson
-  IOC CSV (SIEM)        : $IOCCsv
+$(if ($IOCRows.Count) { ($IOCRows | Select-Object -First 40 | ForEach-Object { "  [$($_.Confidence)] $($_.Type): $($_.Value)`n      $($_.Reason)" }) -join "`n" } else { "  None." })
+
+  Indicator CSV (SIEM)  : $IOCCsv
+  Other values seen, not assessed ($($Observed.Count)): $ObservedCsv
 
 ================================================================================
 CHAIN OF CUSTODY
 ================================================================================
-  I, $Investigator, certify this report was generated using Windows DFIR Toolkit
-  v$($Global:DFIR_ToolVersion) on $GenDateUtc UTC. All evidence files have been preserved with SHA256
-  integrity hashes. Collection was read-only and forensically sound per NIST SP
-  800-86 and RFC 3227 guidelines.
+  Report made by Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) on $GenDateUtc UTC. SHA256 values of the
+  evidence files are in the manifest. The collection is designed to change as
+  little as possible and to support NIST SP 800-86 and RFC 3227. This record was
+  written by a program; it is not a statement by a person.
+
+  What the collection itself changes on the computer:
+$(($KnownChanges | ForEach-Object { "   - $_" }) -join "`n")
+
+  Collected by : ______________________  Signature : __________________  Date/time : ______________
+  Received by  : ______________________  Signature : __________________  Date/time : ______________
 
   Evidence Directory    : $BasePath
   HTML Report           : $HTMLFile

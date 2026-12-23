@@ -156,9 +156,11 @@ async function open(id) {
 }
 function summary(a) {
   return [h("p", null, level(a.level), "  How sure: " + a.confidence),
-    h("h2", null, "What to do next"), h("ol", null, a.next_steps.map(s => h("li", null, s))),
+    h("h2", null, "What to do next"), h("ol", null, a.next_steps.map((s, i) => h("li", null, h("b", null, a.plan[i] + ": "), s))),
+    a.events.length ? [h("h2", null, "In order of time (UTC)"), h("ul", null, a.events.map(e => h("li", null, h("b", null, e.time + "  "), level(e.level), " " + e.title)))] : null,
+    a.unknown.length ? [h("h2", null, "What is not known"), h("ul", null, a.unknown.map(s => h("li", null, s)))] : null,
     a.groups.length ? h("h2", null, "What was found") : null,
-    a.groups.map(g => h("div", { class: "f" }, h("h3", null, level(g.worst), ` ${g.label}: ${g.plain} (${g.count})`), h("ul", null, g.examples.map(x => h("li", null, x))))),
+    a.groups.map(g => h("div", { class: "f" }, h("h3", null, level(g.worst), ` ${g.label}: ${g.plain} (${g.count})`), h("ul", null, g.examples.map(x => h("li", null, x))), g.could_be ? h("p", { class: "mut" }, "Could also be: " + g.could_be) : null)),
     a.limits.length ? [h("h2", null, "What could not be checked"), h("ul", null, a.limits.map(s => h("li", null, s)))] : null].flat(2).filter(Boolean);
 }
 function findings(d) {

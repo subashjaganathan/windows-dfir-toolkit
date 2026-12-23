@@ -89,6 +89,34 @@ Assert 'no finding for failures without success (10.1.1.1)' (-not (Has 'C5' '10\
 Assert 'no finding for newhire added to Users'          (-not (Has 'C6' 'newhire'))
 Assert 'every finding carries evidence records'         (@($f | Where-Object { @($_.Evidence).Count -lt 1 }).Count -eq 0)
 
+# --- C8 on its own evidence: a full chain, and the same acts alone or days apart ---
+function Prep([string]$name, $defender, $kills, $clears, $security = @()) {
+    $script:tmp = Join-Path $base $name; New-Item -ItemType Directory -Force $tmp | Out-Null
+    Put 'Defender_Scan_History' ([pscustomobject]@{ DefenderEvents = @($defender) })
+    Put 'Backup_VSS_Deep' ([pscustomobject]@{ VSSDeletionCommands = @($kills) })
+    Put 'AntiForensics' ([pscustomobject]@{ LogClearing = @($clears) })
+    Put 'SecurityEventLog' ([pscustomobject]@{ Data = @($security) })
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Scripts\Reporting\Correlation_Engine.ps1') -EvidencePath $tmp *> $null
+    $o = Get-ChildItem $tmp -Filter 'Correlation_Findings_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
+    @((Get-Content $o.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq 'C8' })
+}
+$base = $tmp
+$off  = [pscustomobject]@{ EventID = 5001; TimeCreated = '2026-06-01T11:28:00+05:30'; Message = 'Real-time protection disabled' }   # 05:58 UTC
+$tune = [pscustomobject]@{ EventID = 5007; TimeCreated = '2026-06-01T06:00:00Z'; Message = 'configuration changed' }
+$kill = [pscustomobject]@{ EventID = 4688; TimeCreated = '2026-06-01T06:02:00Z'; CommandLine = '(backup delete command)'; SubjectUser = 'svc_x' }
+$late = [pscustomobject]@{ EventID = 4688; TimeCreated = '2026-06-04T06:02:00Z'; CommandLine = '(backup delete command)'; SubjectUser = 'admin' }
+$wipe = [pscustomobject]@{ EventID = 1102; TimeCreated = '2026-06-01T06:40:00Z'; Log = 'Security'; ClearedBy = 'CORP\svc_x' }
+$sec  = @((E 4624 '2026-06-01T05:14:00Z' @{ IpAddress = '198.51.100.9'; TargetUserName = 'itadmin'; LogonType = '10' } 'Logon itadmin from 198.51.100.9'),
+          (E 4720 '2026-06-01T05:21:00Z' @{ TargetUserName = 'svc_x'; TargetSid = 'S-1-5-21-1-1'; SubjectUserName = 'itadmin' } 'User Account Created: svc_x'))
+$c8 = @(Prep 'full' $off $kill $wipe $sec)
+Assert 'C8 Defender off + backups deleted + log cleared (CRITICAL, once)' ($c8.Count -eq 1 -and $c8[0].Severity -eq 'CRITICAL' -and $c8[0].FirstSeenUtc -like '2026-06-01T05:58*')
+Assert 'C8 names the account, who made it, and the sign-in before it' ($c8[0].Summary -match 'svc_x.*created at 2026-06-01 05:21 UTC by itadmin.*itadmin from 198\.51\.100\.9')
+Assert 'C8 is HIGH without deleted backups' (@(Prep 'nobackup' $off @() $wipe)[0].Severity -eq 'HIGH')
+Assert 'no C8 for one of these alone' (-not @(Prep 'alone' @() @($kill, $late) @()).Count)
+Assert 'no C8 for acts three days apart' (-not @(Prep 'apart' $off $late @()).Count)
+Assert 'no C8 for a Defender setting change' (-not @(Prep 'tune' $tune $kill @()).Count)
+$tmp = $base
+
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ("  correlation: {0} finding(s), {1}" -f $f.Count, $(if ($fail) { "$fail FAILED" } else { 'all assertions passed' })) -ForegroundColor ($(if ($fail) { 'Red' } else { 'Green' }))
 exit $fail

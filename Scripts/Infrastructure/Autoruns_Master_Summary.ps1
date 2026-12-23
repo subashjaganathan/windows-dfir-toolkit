@@ -116,7 +116,7 @@ foreach ($Item in @($RunKeyArtifact.Data)) {
         Name      = $Item.ValueName
         Location  = $Item.RegistryPath
         Command   = $Item.Command
-        RunAsUser = $null
+        RunAsUser = $Item.User
         Enabled   = $true
     })
 }
