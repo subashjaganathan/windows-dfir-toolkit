@@ -37,7 +37,7 @@ $ErrorActionPreference = 'Continue'
 
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 
 $Offline   = [bool]$EvidencePath
 $Timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
