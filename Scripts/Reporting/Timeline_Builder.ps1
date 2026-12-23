@@ -39,7 +39,7 @@ function Get-COC {
 Write-Host "[*] Loading all evidence artifacts..." -ForegroundColor Cyan
 
 $EvidenceFiles = @(Get-ChildItem $BasePath -Filter "*.json" -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notmatch '\.hash\.json$|^(Evidence|Timeline|IR_Report|IOC|Risk_Findings)_' })
+    Where-Object { $_.Name -notmatch '\.hash\.json$|^(Evidence|Timeline|IR_Report|IOC|IndicatorMatch|Risk_Findings)_' })
 
 Write-Host "[*] Found $($EvidenceFiles.Count) evidence files" -ForegroundColor Cyan
 

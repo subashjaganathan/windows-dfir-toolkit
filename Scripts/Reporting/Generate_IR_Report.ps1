@@ -894,7 +894,7 @@ th.sortable .arrow{opacity:.5;font-size:9px;margin-left:4px}
     <div class="small" style="opacity:.75">$PostureFindingCount hardening gap(s) - not a compromise signal</div>
   </div>
   <div style="width:1px;height:44px;background:rgba(255,255,255,.3)"></div>
-  <div class="desc">Threat Score reflects active-compromise indicators only (log clearing, web shells, DCSync, C2, IOC matches, ...). Security Posture reflects hardening gaps (WDigest, LSASS PPL, patches, ...) and does NOT raise the threat level. Based on $($Evidence.Count) artifact categories. Standards: NIST SP 800-61, ISO 27035, MITRE ATT&amp;CK v15.</div>
+  <div class="desc">Threat Score reflects active-compromise indicators only (log clearing, web shells, DCSync, C2, IOC matches, ...). Security Posture reflects hardening gaps (WDigest, LSASS PPL, patches, ...) and does NOT raise the threat level. Based on $($Evidence.Count) artifact categories. Standards: NIST SP 800-61, ISO 27035, MITRE ATT&amp;CK v20.1.</div>
 </div>
 
 <div class="container">
@@ -1135,7 +1135,7 @@ $(if($TotalSvcs -gt 20){"<div class='table-note'>Showing up to 20 of $TotalSvcs 
   <div class="info-row"><div class="k">Toolkit</div><div class="v">Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) - MIT License</div></div>
   <div class="info-row"><div class="k">Evidence Integrity</div><div class="v">SHA256 hash per artifact + master manifest</div></div>
   <div class="info-row"><div class="k">Collection Method</div><div class="v">Read-only, forensically sound, RFC 3227 order of volatility</div></div>
-  <div class="info-row"><div class="k">Standards Applied</div><div class="v">NIST SP 800-61 Rev. 3 | NIST SP 800-86 | ISO 27035 | ISO 27037 | RFC 3227 | MITRE ATT&amp;CK v15</div></div>
+  <div class="info-row"><div class="k">Standards Applied</div><div class="v">NIST SP 800-61 Rev. 3 | NIST SP 800-86 | ISO 27035 | ISO 27037 | RFC 3227 | MITRE ATT&amp;CK v20.1</div></div>
   <div class="info-row"><div class="k">Artifacts Collected</div><div class="v">$($Evidence.Count) types | $($EvidenceFiles.Count) files | Evidence directory: $(HtmlEnc $BasePath)</div></div>
   <div class="info-row"><div class="k">Declaration</div><div class="v">I certify this report was generated using Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) on $GenDate. All evidence has been preserved with SHA256 integrity hashes in a read-only, forensically sound manner.</div></div>
 </div>
