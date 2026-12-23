@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Principal;
 
 // Embedded file metadata (shown in the exe's Details tab) - identifies it as a forensic tool.
@@ -17,8 +18,8 @@ using System.Security.Principal;
 [assembly: AssemblyCompany("DFIR-Hawk")]
 [assembly: AssemblyDescription("Forensically sound Windows incident-response evidence collector")]
 [assembly: AssemblyCopyright("MIT License - DFIR-Hawk")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 static class DfirLauncher
 {
@@ -43,6 +44,19 @@ static class DfirLauncher
             File.WriteAllText(t, "x"); File.Delete(t); return true;
         }
         catch { return false; }
+    }
+
+    // This process is elevated, so nobody but administrators may change the scripts between
+    // unpacking and running them. Drives without permissions (FAT, exFAT) ignore this.
+    static void CreatePrivateDirectory(string dir)
+    {
+        if (Directory.Exists(dir)) throw new IOException("folder already exists: " + dir);
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        foreach (var sid in new[] { WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid })
+            acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        Directory.CreateDirectory(dir, acl);
     }
 
     static int Main(string[] args)
@@ -72,13 +86,23 @@ static class DfirLauncher
         }
 
         // Extract the embedded toolkit beside the .exe (normally the IR USB) when that folder is
-        // writable, else %TEMP%. Besides keeping writes off the evidence drive, this makes
+        // writable and not on the system drive. Besides keeping writes off the evidence drive, this makes
         // Run_IR_Collection.ps1's default output land on the same (external) drive.
         string exeDir = null;
         try { exeDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName); } catch { }
-        string baseDir = (exeDir != null && IsWritable(exeDir)) ? exeDir : Path.GetTempPath();
-        string work = Path.Combine(baseDir, "DFIR_Toolkit_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
-        Directory.CreateDirectory(work);
+        // On the system drive use Windows\Temp: a normal user can rename folders beside an exe in
+        // Downloads, but not another account's folder there.
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        bool external = exeDir != null && IsWritable(exeDir) && !string.Equals(
+            Path.GetPathRoot(exeDir), Path.GetPathRoot(windows), StringComparison.OrdinalIgnoreCase);
+        string baseDir = external ? exeDir : Path.Combine(windows, "Temp");
+        string work = Path.Combine(baseDir, "DFIR_Toolkit_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        try
+        {
+            try { CreatePrivateDirectory(work); }
+            catch (Exception) { if (!external || Directory.Exists(work)) throw; Directory.CreateDirectory(work); }
+        }
+        catch (Exception ex) { Console.Error.WriteLine("[!] Cannot create a protected working folder: " + ex.Message); return 3; }
         string zipPath = Path.Combine(work, "_toolkit.zip");
         try
         {
@@ -138,7 +162,7 @@ static class DfirLauncher
         Console.WriteLine("[*] Extracted to: " + work);
         Console.WriteLine("[*] Launching collection (elevated, ExecutionPolicy Bypass)...");
 
-        var run = new ProcessStartInfo("powershell.exe",
+        var run = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             "-NoProfile -ExecutionPolicy Bypass -File \"" + runner + "\" " + joined)
         {
             UseShellExecute = false,

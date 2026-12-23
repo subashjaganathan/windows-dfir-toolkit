@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Windows DFIR Toolkit v1.0 - Master IR Collection Runner
+    Windows DFIR Toolkit - Master IR Collection Runner
 
 .DESCRIPTION
     Runs all collection scripts in RFC 3227 order of volatility, then
@@ -29,7 +29,7 @@
     DFIR Toolkit
 
 .VERSION
-    1.0
+    1.2
 #>
 
 param(
@@ -39,7 +39,7 @@ param(
                  "Credentials","Execution","Persistence","DefenseEvasion","Privilege",
                  "LateralMovement","ThreatHunting","Browser","TPM_SecureBoot",
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
-                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics")]
+                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Forensic_Paths")]
     [string]$Phase = "All",
     [ValidateSet("Full","Triage")]
     [string]$Profile = "Full",
@@ -90,7 +90,26 @@ if ($OutputPath -and $OutputPath -ne "") {
         "$ToolkitDrive\IR_Collection"
     } else { "$SysDrive\IR_Collection" }
 }
-New-Item -ItemType Directory -Path $env:DFIR_OUTPUT -Force | Out-Null
+# Evidence can hold registry hives with password hashes, and a new folder on C:\ is readable by
+# every user. A folder we create is limited to administrators, SYSTEM and this user; an existing
+# folder, a network share and drives without permissions (FAT, exFAT) are left as they are.
+if (-not (Test-Path -LiteralPath $env:DFIR_OUTPUT)) {
+    $OutDir = New-Item -ItemType Directory -Path $env:DFIR_OUTPUT -Force
+    if (-not $OutDir.FullName.StartsWith('\\')) {
+        try {
+            $Acl = New-Object System.Security.AccessControl.DirectorySecurity
+            $Acl.SetAccessRuleProtection($true, $false)
+            foreach ($Sid in 'S-1-5-32-544', 'S-1-5-18', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+                $Acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+                    (New-Object Security.Principal.SecurityIdentifier $Sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+            }
+            $OutDir.SetAccessControl($Acl)
+        } catch { Write-Warning "[!] Could not limit who can read $($OutDir.FullName): $_" }
+    }
+}
+# Programs named without a path (w32tm, wevtutil, reg...) must come from Windows, not from a
+# folder an attacker put first in PATH.
+$env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$env:PATH"
 # Absolute, normalized form (resolves relative paths / '..'); manifest and package paths are
 # then enumerated FROM this exact string via Get-DfirFileTree so they always agree with it.
 $env:DFIR_OUTPUT = (New-Object System.IO.DirectoryInfo $env:DFIR_OUTPUT).FullName.TrimEnd('\')
@@ -117,7 +136,7 @@ if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction Silentl
 # (each creation writes copy-on-write data to the evidence volume); removed before the manifest.
 $env:DFIR_ORCHESTRATED = "1"
 $__DFIRRaw = Join-Path $ToolkitRoot "Scripts\Infrastructure\DFIR_RawAcquisition.psm1"
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.1" }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.2" }
 
 $CaseNumber   = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd-HHmmss)" }
 $Investigator = if ($env:DFIR_INV)  { $env:DFIR_INV  } else { $env:USERNAME }
@@ -140,7 +159,7 @@ function Write-MasterLog {
 # Banner
 Clear-Host
 Write-Host "+==============================================================+" -ForegroundColor Magenta
-Write-Host "|       WINDOWS DFIR TOOLKIT v1.1 -- IR COLLECTION            |" -ForegroundColor Magenta
+Write-Host "|       WINDOWS DFIR TOOLKIT v1.2 -- IR COLLECTION            |" -ForegroundColor Magenta
 Write-Host "|          Advanced Forensic Evidence Collector                |" -ForegroundColor Magenta
 Write-Host "+==============================================================+" -ForegroundColor Magenta
 
@@ -248,6 +267,7 @@ $ExecutionPlan = [ordered]@{
     "Registry" = @("Registry\Registry_Execution_Artifacts","Registry\Registry_Hive_Export")
     "FileSystem" = @("FileSystem\FileSystem_Artifacts")
     "FileSystem_Advanced" = @("FileSystem_Advanced\MFT_USN_Collection")
+    "Forensic_Paths" = @("FileSystem_Advanced\Forensic_Paths")
     "USB_Devices" = @("USB_Devices\USB_Device_History")
     "LateralMovement" = @("LateralMovement\Lateral_Movement")
     "ThreatHunting" = @("ThreatHunting\ThreatHunting")
@@ -293,7 +313,7 @@ if ($Phase -ne "All") {
 # phases (RAM image, pagefile, loaded DLLs, $MFT, hives, browsers, packet capture). Same order as a full run.
 $TriagePhases = @("EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
                   "System","EventLogs","Persistence","DefenseEvasion","Privilege","AV_EDR","Defender_History",
-                  "Logon_Deep","LateralMovement","Anti_Forensics")
+                  "Logon_Deep","LateralMovement","Anti_Forensics","Forensic_Paths")
 if ($Profile -eq "Triage" -and $Phase -eq "All") {
     foreach ($Name in @($ExecutionPlan.Keys)) {
         if ($TriagePhases -notcontains $Name) { $ExecutionPlan.Remove($Name) }
@@ -397,6 +417,16 @@ if ($Phase -eq "All" -or $Phase -eq "Reporting") {
         catch { Write-MasterLog "ERROR: IOC enrichment -- $_" "ERROR" }
     }
 }
+
+# Plain-language summary. PowerShell only: a Python found on the investigated machine is not trusted.
+$SummaryFile = $null
+try {
+    Import-Module (Join-Path $ToolkitRoot "Scripts\Infrastructure\Hawk_Analyst.psm1") -Force -ErrorAction Stop
+    $SummaryText = Get-HawkSummary $OutputBase
+    $SummaryFile = "$OutputBase\SUMMARY_$($CaseNumber -replace '[^\w.\-]', '_').txt"
+    $SummaryText -replace "`n", "`r`n" | Out-File $SummaryFile -Encoding UTF8
+    Write-MasterLog "OK: Plain-language summary" "OK"
+} catch { $SummaryFile = $null; Write-MasterLog "Plain-language summary failed: $_" "WARN" }
 
 # Manifest - hash EVERY evidence file recursively (raw EVTX, registry hives, prefetch, $MFT,
 # browser SQLite copies, RAM .raw, .pcap, JSON, reports), not just the JSON. This makes the
@@ -502,6 +532,10 @@ Write-Host "  Output Path   : $OutputBase"      -ForegroundColor Green
 Write-Host "  Manifest      : $ManifestFile"  -ForegroundColor Green
 if ($PackagePath) { Write-Host "  Evidence Zip  : $PackagePath" -ForegroundColor Green }
 Write-Host "  Master Log    : $MasterLog"     -ForegroundColor Green
+if ($SummaryFile) {
+    Write-Host "  Read first    : $SummaryFile" -ForegroundColor Green
+    Write-Host "  On your own PC: .\hawk.ps1 summary | ask | compare | platform | ui" -ForegroundColor Cyan
+}
 Write-Host ""
 
 if ($Failed -gt 0) {

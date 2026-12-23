@@ -21,7 +21,7 @@ $Global:DFIR_BasePath    = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:
 $Global:DFIR_CaseNumber  = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd)" }
 $Global:DFIR_Investigator = if ($env:DFIR_INV) { $env:DFIR_INV } else { $env:USERNAME }
 # Authoritative toolkit version - single source of truth. Scripts read $Global:DFIR_ToolVersion.
-$Global:DFIR_ToolVersion = "1.1"
+$Global:DFIR_ToolVersion = "1.2"
 
 # -- Privilege Check ------------------------------------------------------------
 function Test-AdminPrivilege {
@@ -138,6 +138,46 @@ function Get-OutputPaths {
         LogFile  = "$Base\${ArtifactName}_Execution.log"
         HashFile = "$Base\${ArtifactName}_${Host_}_${Ts}.json.hash.json"
     }
+}
+
+# -- Which case is this evidence from? -------------------------------------------
+# Analysis usually runs on another computer, so reports must take the machine name, case and
+# investigator from the evidence and not from the computer they run on.
+function Get-DfirCaseInfo {
+    param([Parameter(Mandatory)][string]$Path)
+    $info = @{ Hostname = $env:COMPUTERNAME; CaseNumber = $env:DFIR_CASE; Investigator = $env:DFIR_INV }
+    $found = @{}
+    foreach ($f in @(Get-ChildItem -LiteralPath $Path -Filter *.json -File -ErrorAction SilentlyContinue |
+                     Where-Object { $_.Name -notmatch '\.hash\.json$|^IOC_|^Evidence_Verification_' } | Sort-Object LastWriteTimeUtc -Descending)) {
+        try {
+            # Every collector writes ChainOfCustody first, so the start of the file is enough.
+            $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite'); $buf = New-Object byte[] 8192
+            try { $n = $fs.Read($buf, 0, $buf.Length) } finally { $fs.Dispose() }
+            $head = [Text.Encoding]::UTF8.GetString($buf, 0, $n)
+        } catch { continue }
+        if ($head -notmatch '"ChainOfCustody"') { continue }
+        foreach ($k in 'Hostname', 'CaseNumber', 'Investigator') {
+            if (-not $found[$k] -and $head -match ('"' + $k + '"\s*:\s*("(?:[^"\\]|\\.)+")')) {
+                try { $found[$k] = [string]($Matches[1] | ConvertFrom-Json) } catch {}
+            }
+        }
+        if ($found['Hostname'] -and $found['CaseNumber'] -and $found['Investigator']) { break }
+    }
+    if ($found['Hostname']) { $info.Hostname = $found['Hostname'] }
+    foreach ($k in 'CaseNumber', 'Investigator') { if (-not $info[$k]) { $info[$k] = $found[$k] } }
+    if (-not $info.CaseNumber)   { $info.CaseNumber = "CASE-$(Get-Date -Format yyyyMMdd)" }
+    if (-not $info.Investigator) { $info.Investigator = $env:USERNAME }
+    # These become part of file names and HTML: keep plain characters only.
+    $info.SafeHost = $info.Hostname -replace '[^\w.\-]', '_'
+    $info
+}
+
+# A program worth a second look: not validly signed AND stored where any user can write.
+# Either one alone is common on a healthy machine.
+function Test-DfirOddProgram {
+    param([string]$Path, [string]$SignatureStatus)
+    ($SignatureStatus -in 'NotSigned', 'HashMismatch', 'NotTrusted') -and
+        ($Path -match '(?i)\\(AppData|Temp|Downloads|Public|PerfLogs|ProgramData|\$Recycle\.Bin)\\')
 }
 
 Export-ModuleMember -Function *
