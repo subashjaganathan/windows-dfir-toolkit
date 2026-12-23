@@ -184,7 +184,10 @@ $BackupKills   = @($Evidence["Backup_VSS_Deep"].VSSDeletionCommands | Where-Obje
 $LogClears    = if ($AFData) { Get-SafeCount $AFData.LogClearing } else { 0 }
 $AFHigh       = if ($AFData) { [int]$AFData.HighFindings } else { 0 }
 $AFMed        = if ($AFData) { [int]$AFData.MediumFindings } else { 0 }
-$AFHighOther  = [Math]::Max(0, $AFHigh - $LogClears)   # HighFindings includes log-clear events
+# Defender being off shows up in several places. It is one problem and is counted once, below.
+$DefTamper    = @($AFData.Findings | Where-Object { $_ -and $_.Category -eq 'DefenderTamper' })
+$AFMed        = [Math]::Max(0, $AFMed - @($DefTamper | Where-Object Severity -eq 'MEDIUM').Count)
+$AFHighOther  = [Math]::Max(0, $AFHigh - $LogClears - @($DefTamper | Where-Object Severity -eq 'HIGH').Count)   # HighFindings includes log-clear events
 # User-supplied IOC matches
 $IOCHitCount  = if ($IOCMatch) { [int]$IOCMatch.MatchCount } else { 0 }
 $IOCHitInd    = if ($IOCMatch) { [int]$IOCMatch.MatchedIndicators } else { 0 }
@@ -418,7 +421,15 @@ if ($CritPers -gt 0)    { Add-Risk "Persistence" "$CritPers critical registry pe
 if ($RogueCerts -gt 0)  { Add-Risk "Defense Evasion" "$RogueCerts unauthorized root certificate(s) installed" "CRITICAL" 30 "Remove from Trusted Root Certification Authorities store" "T1553.004" }
 if ($WebShellCount -gt 0){ Add-Risk "Initial Access" "$WebShellCount web shell(s) detected in IIS web root" "CRITICAL" 35 "Immediately quarantine and remove identified web shell files" "T1505.003" }
 if ($DCSyncCands -gt 0) { Add-Risk "Credential Access" "$DCSyncCands DCSync candidate(s) detected - unauthorized replication" "CRITICAL" 40 "Revoke replication permissions from non-DC accounts immediately" "T1003.006" }
-if ($DefDisabled -gt 0) { Add-Risk "Defense Evasion" "Defender disabled event(s) detected ($DefDisabled events)" "HIGH" 30 "Re-enable Defender immediately and investigate disable source" "T1685" -When $DefProof.When -Detail $DefProof.Detail }
+$DefOffNow = @($DefTamper | Where-Object Severity -eq 'HIGH').Count -gt 0 -or (-not $AFData -and $DefData.CurrentStatus.RealTimeProtectionEnabled -eq $false)
+$DefDetail = (@($DefProof.Detail) + @($DefTamper | ForEach-Object { $_.Title }) | Where-Object { $_ }) -join ' | '
+if ($DefDisabled -gt 0 -or $DefTamper.Count -or $DefOffNow) {
+    $DefTimes = if ($DefDisabled -gt 0) { " ($DefDisabled switch-off event(s) in the log)" } else { '' }
+    if ($DefOffNow) { Add-Risk "Defender" "Defender live protection is off$DefTimes" "HIGH" 20 "Turn Defender on again and find out who switched it off" "T1685" -When $DefProof.When -Detail $DefDetail }
+    elseif ($DefDisabled -gt 0 -and $DefData.CurrentStatus.RealTimeProtectionEnabled -eq $true) { Add-Risk "Defender" "Defender live protection was off for a time, and is on again$DefTimes" "MEDIUM" 10 "Ask who switched it off, and check what ran in that time" "T1685" -When $DefProof.When -Detail $DefDetail }
+    elseif ($DefDisabled -gt 0) { Add-Risk "Defender" "Defender was switched off$DefTimes" "HIGH" 20 "Check that Defender is on, and find out who switched it off" "T1685" -When $DefProof.When -Detail $DefDetail }
+    else { Add-Risk "Defender" "$($DefTamper.Count) Defender protection setting(s) are switched off" "MEDIUM" 8 "Switch the settings on again and find out who changed them" "T1685" -Detail $DefDetail }
+}
 if ($BackupKills -gt 0) { Add-Risk "Impact" "$BackupKills command(s) that delete backups or switch off recovery were run (ransomware sign)" "CRITICAL" 35 "Disconnect the machine now, protect the offline backups, and find what ran the command" "T1490" -When $KillProof.When -Detail $KillProof.Detail }
 if ($LogClears -gt 0)   { Add-Risk "Defense Evasion" "$LogClears event log clearing event(s) detected (anti-forensics)" "CRITICAL" 35 "Identify who cleared logs and when; treat surrounding timeline as suspect" "T1685.005" -When $LogProof.When -Detail $LogProof.Detail }
 if ($IOCHitInd -gt 0)   { Add-Risk "Indicator Match" "$IOCHitInd user-supplied IOC(s) matched collected evidence ($IOCHitCount hit(s))" "CRITICAL" 40 "Investigate every artifact containing a matched indicator; treat host as compromised pending review" "T1587" }
@@ -426,7 +437,7 @@ if ($BruteForce -gt 0)  { Add-Risk "Credential Access" "$BruteForce source IP(s)
 
 # High
 if ($UnsignedDrvs -gt 0){ Add-Risk "Defense Evasion" "$UnsignedDrvs unsigned kernel driver(s) running" "HIGH" 25 "Investigate unsigned drivers - potential rootkit or malicious driver" "T1014" }
-if ($AFHighOther -gt 0) { Add-Risk "Defense Evasion" "$AFHighOther anti-forensic tamper indicator(s) (log channel / Defender / AMSI disabled)" "HIGH" 20 "Review disabled log channels and Defender/AMSI tamper state" "T1685" }
+if ($AFHighOther -gt 0) { Add-Risk "Anti-forensics" "$AFHighOther sign(s) that logs or script checks were switched off" "HIGH" 20 "Review the disabled log channels and the AMSI state" "T1685" }
 if ($LOLBASHits -gt 0)  { Add-Risk "Execution" "$LOLBASHits LOLBAS binary abuse event(s) in event logs" "HIGH" 20 "Review event logs for context around each LOLBAS execution" "T1218" }
 if ($COMHijacks -gt 0)  { Add-Risk "Persistence" "$COMHijacks COM hijacking candidate(s) in HKCU" "HIGH" 20 "Review HKCU\Software\Classes\CLSID for unauthorized entries" "T1546.015" }
 if ($UACDisabled)       { Add-Risk "Privilege Escalation" "UAC is disabled - no elevation barrier" "HIGH" 20 "Re-enable UAC via Group Policy or registry" "T1548.002" -Class "Posture" }
@@ -440,7 +451,7 @@ if ($LSASSKnown -and -not $LSASSProtected){ Add-Risk "Credential Access" "LSASS 
 if ($WMISubCount -gt 0)  { Add-Risk "Persistence" "$WMISubCount WMI event subscription(s) active" "MEDIUM" 10 "Review all WMI subscriptions for unauthorized entries" "T1546.003" }
 if ($UnsignedProcs -gt 0){ Add-Risk "Execution" "$UnsignedProcs unsigned process executable(s) running" "MEDIUM" 10 "Investigate unsigned processes especially in user-writable paths" "T1204" -Class "Posture" }
 if ($DefExclCount -gt 0) { Add-Risk "Defense Evasion" "$DefExclCount Defender exclusion(s) configured" "MEDIUM" 10 "Verify all exclusions are legitimate and authorized" "T1685" -Class "Posture" }
-if ($AFMed -gt 0)        { Add-Risk "Defense Evasion" "$AFMed anti-forensic configuration indicator(s) (logging/prefetch/USN/audit policy)" "MEDIUM" 8 "Review PowerShell logging, prefetch, USN journal and audit-policy changes" "T1685" }
+if ($AFMed -gt 0)        { Add-Risk "Anti-forensics" "$AFMed anti-forensic configuration indicator(s) (logging/prefetch/USN/audit policy)" "MEDIUM" 8 "Review PowerShell logging, prefetch, USN journal and audit-policy changes" "T1685" }
 if ($HighPers -gt 0)     { Add-Risk "Persistence" "$HighPers high-risk deep registry persistence entries" "MEDIUM" 10 "Review SSP, time providers, port monitors, logon scripts" "T1547" }
 if ($SuspDLLs -gt 0)     { Add-Risk "Defense Evasion" "$SuspDLLs suspicious DLL(s) loaded from non-standard paths" "MEDIUM" 10 "Investigate DLLs from TEMP/AppData into system processes" "T1574" }
 if ($SuspTasks -gt 0)    { Add-Risk "Persistence" "$SuspTasks suspicious scheduled task(s) with encoded/download commands" "MEDIUM" 10 "Review and remove unauthorized scheduled tasks" "T1053.005" }
@@ -488,6 +499,16 @@ $RiskJson = "$BasePath\Risk_Findings_${Hostname}_${Timestamp}.json"
     Findings       = @($RiskFindings)
 } | ConvertTo-Json -Depth 5 | Out-File $RiskJson -Encoding UTF8
 
+# Weak signs do not add up to proof: all medium and low findings together give at most 20 points.
+$Threats   = @($RiskFindings | Where-Object { $_.Class -ne 'Posture' })
+$Strong    = @($Threats | Where-Object { $_.Severity -in 'HIGH','CRITICAL' })
+$RiskScore = [int]($Strong | Measure-Object Score -Sum).Sum + [Math]::Min(20, [int]($Threats | Where-Object { $_.Severity -notin 'HIGH','CRITICAL' } | Measure-Object Score -Sum).Sum)
+# "Critical" needs one critical finding, or high findings of three different kinds.
+$ScoreWhy = ''
+if ($RiskScore -ge 60 -and -not @($Strong | Where-Object Severity -eq 'CRITICAL').Count -and @($Strong.Category | Sort-Object -Unique).Count -lt 3) {
+    $RiskScore = 59
+}
+if ($RiskScore -ge 30 -and $RiskScore -lt 60) { $ScoreWhy = ' Not critical: no single finding proves an attack. Check the high findings first.' }
 if ($RiskScore -gt 100)    { $RiskScore = 100 }
 if ($PostureScore -gt 100) { $PostureScore = 100 }
 # Headline risk level is driven ONLY by active-threat indicators, so a well-collected but
@@ -508,7 +529,7 @@ $PostureColor = switch ($PostureLevel) { "WEAK"{"#991b1b"} "FAIR"{"#b45309"} "NO
 # Settings of these users could not be read (Registry_RunKeys.ps1).
 $UsersNotRead = @($RegRun.UsersChecked | Where-Object { $_ -and -not $_.Checked })
 # One sentence about how far the verdict reaches, shown next to it.
-$VerdictLimit = "Based on $CovCollected of $CovTotal evidence types ($CovPct%)."
+$VerdictLimit = "Based on $CovCollected of $CovTotal evidence types ($CovPct%).$ScoreWhy"
 if ($ThreatGaps.Count)   { $VerdictLimit += " Not collected: $($ThreatGaps -join ', ')." }
 if ($PostureGaps.Count)  { $VerdictLimit += " Posture cannot be graded without: $($PostureGaps -join ', ')." }
 if ($NoAdmin)            { $VerdictLimit += " Collected without administrator rights: the Security log and protected files could not be read." }

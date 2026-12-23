@@ -110,18 +110,24 @@ foreach ($Proc in Get-Process -ErrorAction SilentlyContinue) {
         $IsFromStaging   = [bool]($StagingPaths  | Where-Object { $_ -and $PathLower.StartsWith($_.ToLower()) })
         $IsSystemProc    = $SystemProcesses -contains $Proc.ProcessName.ToLower()
         # -like substring match: -contains on a string is always false (this check never fired).
-        $HasSuspName     = [bool]($SuspiciousNames | Where-Object { $DllNameLower -like "*$_*" })
+        # "DependencyInjection" is an ordinary Microsoft library in most .NET programs.
+        $HasSuspName     = [bool]($SuspiciousNames | Where-Object { ($DllNameLower -replace 'dependencyinjection') -like "*$_*" })
         $IsUnsigned      = $SigCache[$DllPath] -ne "Valid"
         $InSystemDir     = $PathLower -match '\\windows\\(system32|syswow64|winsxs)\\'
+
+        # Places only Windows can write to: Defender's own folder (must be signed), and Store apps from
+        # Microsoft, whose package is signed as a whole (the last part of the folder name is Microsoft's ID).
+        $IsGuarded = ($PathLower -match '^[a-z]:\\programdata\\microsoft\\windows defender\\platform\\[\d.\-]+\\[^\\]+$' -and -not $IsUnsigned) -or
+                     ($PathLower -match '^[a-z]:\\program files\\windowsapps\\[^\\]+__(cw5n1h2txyewy|8wekyb3d8bbwe)\\')
 
         # Flag on genuine signals only: a known-malicious module name; an unsigned/planted DLL
         # inside a core system process; or an unsigned DLL dropped in a staging/temp location.
         # Unsigned app/dev DLLs under AppData/Program Files are NOT flagged on their own (they
         # are ubiquitous and benign - Python .pyd, Electron, etc.).
-        $Suspicious = $HasSuspName -or
+        $Suspicious = $HasSuspName -or (-not $IsGuarded -and (
                       ($IsSystemProc -and $IsUnsigned -and -not $InSystemDir) -or
                       ($IsSystemProc -and $IsFromStaging) -or
-                      ($IsUnsigned -and $IsFromStaging)
+                      ($IsUnsigned -and $IsFromStaging)))
 
         $Results.Add([PSCustomObject]@{
             CollectionTime  = ([DateTime]::UtcNow).ToString("o")

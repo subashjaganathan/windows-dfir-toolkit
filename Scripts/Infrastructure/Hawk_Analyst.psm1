@@ -66,6 +66,8 @@ function Read-HawkCase {
         } catch { $case.notes += "$(Get-Clean $n 120) could not be read ($(Get-Clean $_.Exception.Message 120))" }
     }
     if (-not $latest.Count) { throw "No Windows DFIR Toolkit evidence found in $Path" }
+    # Defender being off is described in two files. Keep the one with the time.
+    $defenderOnce = @($latest['RiskFindings'].Findings | Where-Object { $_ -and "$($_.Category)" -eq 'Defender' }).Count -gt 0
     foreach ($kind in $latest.Keys) {
         $doc = $latest[$kind]; $coc = $doc.ChainOfCustody
         if (-not $case.host) { $case.host = Get-Clean $(if ($coc.Hostname) { $coc.Hostname } else { $doc.Hostname }) 120 }
@@ -80,7 +82,8 @@ function Read-HawkCase {
             $i++
             if ($f -isnot [Management.Automation.PSCustomObject] -or -not $f.Severity) { continue }
             # These also appear in RiskFindings; keep the detailed copy once.
-            if ($kind -eq 'RiskFindings' -and "$($f.Category)" -match '^(Correlated|Forensic paths|Activity traces)') { continue }
+            if ($kind -eq 'RiskFindings' -and "$($f.Category)" -match '^(Correlated|Forensic paths|Activity traces|Anti-forensics)') { continue }
+            if ($defenderOnce -and $kind -eq 'AntiForensics' -and "$($f.Category)" -eq 'DefenderTamper') { continue }
             $title = @($f.Title, $f.Finding, $f.Description | Where-Object { $_ })[0]
             if (-not $title) { continue }
             $detail = "$(@($f.Summary, $f.Detail | Where-Object { $_ })[0])"
