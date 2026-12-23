@@ -105,14 +105,18 @@ Write-Host "[*] Extracting metrics..." -ForegroundColor Cyan
 
 # System metrics
 $OSCaption  = try { $SysInfo.System.OSCaption }    catch { "Unknown" }
-$OSBuild    = try { $SysInfo.System.BuildNumber }   catch { "Unknown" }
+$OSBuild    = try { $SysInfo.System.OSBuildNumber }   catch { "Unknown" }
 $LastBoot   = try { $SysInfo.System.LastBootTime }  catch { "Unknown" }
 $UptimeDays = try { $SysInfo.System.UptimeDays }    catch { "Unknown" }
-$DomainName = try { $SysInfo.Domain.DomainName }    catch { "Unknown" }
+$DomainName = try { $SysInfo.Domain.Domain }    catch { "Unknown" }
 $DomainRole = try { $SysInfo.Domain.DomainRole }    catch { "Unknown" }
 $TotalRAM   = try { "$($SysInfo.System.TotalRAMGB) GB" } catch { "Unknown" }
-$CPU        = try { $SysInfo.System.Processor }     catch { "Unknown" }
-$TimeZone   = try { $SysInfo.System.TimeZone }      catch { "Unknown" }
+$CPU        = try { $SysInfo.System.CPUName }     catch { "Unknown" }
+$TimeZone   = try { $SysInfo.System.Timezone }      catch { "Unknown" }
+
+# The collectors record facts, not verdicts: rate programs here, the same way as the timeline.
+foreach ($x in @($ProcData.Data | Where-Object { $_ })) { $x | Add-Member IsSuspicious (Test-DfirOddProgram "$($x.ExecutablePath)" "$($x.SignatureStatus)") -Force }
+foreach ($x in @($SvcData.Data | Where-Object { $_ }))  { $x | Add-Member IsSuspicious (Test-DfirOddProgram "$($x.BinaryPath)" "$($x.SignatureStatus)") -Force }
 
 # Process
 $TotalProcs    = if ($ProcData) { $ProcData.ProcessCount } else { 0 }
@@ -126,7 +130,7 @@ $UnsignedProcs = if ($ProcData) { @($ProcData.Data | Where-Object { $_.Signature
 # Network
 $TotalConns = if ($NetData) { $NetData.ConnectionCount } else { 0 }
 $ExtConns   = if ($NetData) { @($NetData.Data | Where-Object { $_.RemoteAddress -and $_.RemoteAddress -notmatch "^(0\.0\.0\.0|127\.|::1|^$)" -and $_.State -eq "Established" }).Count } else { 0 }
-$SuspConns  = if ($NetData) { @($NetData.Data | Where-Object { $_.IsSuspicious }).Count } else { 0 }
+$SuspConns  = @($CorrData.Findings | Where-Object { $_.RuleId -eq 'C2' }).Count   # scored below as correlated findings
 
 # Services
 $TotalSvcs    = if ($SvcData) { $SvcData.ServiceCount } else { 0 }
@@ -145,6 +149,8 @@ $COMHijacks   = if ($THData)  { Get-SafeCount $THData.COMHijackCandidates } else
 $LOLBASHits   = if ($THData)  { Get-SafeCount $THData.LOLBASHits } else { 0 }
 $DefExclCount = if ($THData)  { (Get-SafeCount $THData.DefenderExclusions.ExclusionPath) + (Get-SafeCount $THData.DefenderExclusions.ExclusionProcess) } else { 0 }
 $UACDisabled  = if ($THData)  { $THData.UACConfig.UACDisabled } else { $false }
+# Backups destroyed (classic ransomware preparation)
+$BackupKills   = @($Evidence["Backup_VSS_Deep"].VSSDeletionCommands | Where-Object { $_ }).Count
 # Anti-forensics
 $LogClears    = if ($AFData) { Get-SafeCount $AFData.LogClearing } else { 0 }
 $AFHigh       = if ($AFData) { [int]$AFData.HighFindings } else { 0 }
@@ -161,17 +167,17 @@ $WDigest       = try { $CredData.LSASSProtection.WDigestEnabled } catch { $null 
 $WDigestRisk   = ($WDigest -eq 1)
 $LSASSProtected= try { $CredData.LSASSProtection.RunAsPPL -eq 1 } catch { $false }
 $CredMgrCount  = if ($CredData) { Get-SafeCount $CredData.CredentialManager } else { 0 }
-$DPAPIKeys     = try { $CredData.DPAPIMasterKeys.Count } catch { 0 }
+$DPAPIKeys     = try { @($CredData.DPAPIKeyFiles | Where-Object { $_ }).Count } catch { 0 }
 
 # USB and hardware
 $USBCount     = if ($USBData) { Get-SafeCount $USBData.USBStorHistory } else { 0 }
 $UnsignedDrvs = try { $USBData.UnsignedRunningDrivers } catch { 0 }
 $WERCount     = if ($USBData) { Get-SafeCount $USBData.WERCrashReports } else { 0 }
-$TotalDrivers = try { $USBData.TotalDrivers } catch { 0 }
+$TotalDrivers = try { @($USBData.KernelDrivers | Where-Object { $_ }).Count } catch { 0 }
 
 # Certs
 $RogueCerts  = try { $CertData.RogueRootCount } catch { 0 }
-$TotalCerts  = try { $CertData.TotalCertificates } catch { 0 }
+$TotalCerts  = try { $CertData.TotalCerts } catch { 0 }
 
 # Pipes / DLLs
 $SuspPipes   = try { $PipeData.SuspiciousCount } catch { 0 }
@@ -188,7 +194,7 @@ $WiFiCount    = try { $Evidence["Network_Advanced"].WiFiCount } catch { 0 }
 # Event logs
 $SecEvents    = try { $SecLog.EventCount } catch { 0 }
 $SuspPS       = try { $PSLog.SuspiciousCount } catch { 0 }
-$PSBlocks     = try { $PSLog.ScriptBlockCount } catch { 0 }
+$PSBlocks     = try { @($PSLog.ScriptBlockEvents | Where-Object { $_ }).Count } catch { 0 }
 
 # Defender
 $DefDetections = try { $DefData.TotalDetections } catch { 0 }
@@ -217,7 +223,7 @@ $CritPatch    = try { $PatchData.CriticalPending } catch { 0 }
 # TPM / Secure Boot
 $TPMPresent    = try { $TPMData.TPM.TpmPresent } catch { "Unknown" }
 $SecureBootOn  = try { $TPMData.SecureBoot.SecureBootEnabled } catch { "Unknown" }
-$BitLockerCount= try { $TPMData.BitLockerVolumes.Count } catch { 0 }
+$BitLockerCount= try { @($TPMData.BitLocker | Where-Object { $_ }).Count } catch { 0 }
 
 # RAM / Network capture
 $RAMSize    = try { "$($RAMData.DumpResult.SizeGB) GB" } catch { "Not collected" }
@@ -250,6 +256,7 @@ if ($RogueCerts -gt 0)  { Add-Risk "Defense Evasion" "$RogueCerts unauthorized r
 if ($WebShellCount -gt 0){ Add-Risk "Initial Access" "$WebShellCount web shell(s) detected in IIS web root" "CRITICAL" 35 "Immediately quarantine and remove identified web shell files" "T1505.003" }
 if ($DCSyncCands -gt 0) { Add-Risk "Credential Access" "$DCSyncCands DCSync candidate(s) detected - unauthorized replication" "CRITICAL" 40 "Revoke replication permissions from non-DC accounts immediately" "T1003.006" }
 if ($DefDisabled -gt 0) { Add-Risk "Defense Evasion" "Defender disabled event(s) detected ($DefDisabled events)" "HIGH" 30 "Re-enable Defender immediately and investigate disable source" "T1685" }
+if ($BackupKills -gt 0) { Add-Risk "Impact" "$BackupKills command(s) that delete backups or switch off recovery were run (ransomware sign)" "CRITICAL" 35 "Disconnect the machine now, protect the offline backups, and find what ran the command" "T1490" }
 if ($LogClears -gt 0)   { Add-Risk "Defense Evasion" "$LogClears event log clearing event(s) detected (anti-forensics)" "CRITICAL" 35 "Identify who cleared logs and when; treat surrounding timeline as suspect" "T1685.005" }
 if ($IOCHitInd -gt 0)   { Add-Risk "Indicator Match" "$IOCHitInd user-supplied IOC(s) matched collected evidence ($IOCHitCount hit(s))" "CRITICAL" 40 "Investigate every artifact containing a matched indicator; treat host as compromised pending review" "T1587" }
 if ($BruteForce -gt 0)  { Add-Risk "Credential Access" "$BruteForce source IP(s) performing brute force attacks" "CRITICAL" 30 "Block source IPs and investigate compromised account access" "T1110" }
@@ -263,7 +270,6 @@ if ($UACDisabled)       { Add-Risk "Privilege Escalation" "UAC is disabled - no 
 if ($SuspPipes -gt 0)   { Add-Risk "Command and Control" "$SuspPipes suspicious named pipe(s) matching C2 patterns" "HIGH" 15 "Investigate named pipes matching known C2 framework patterns (Cobalt Strike etc)" "T1071" }
 if ($KerbCandidates -gt 0){ Add-Risk "Credential Access" "$KerbCandidates Kerberoasting RC4 TGS request(s) detected" "HIGH" 20 "Rotate service account passwords and enforce AES-only encryption" "T1558.003" }
 if ($DefDetections -gt 0){ Add-Risk "Malware" "$DefDetections historical Defender detection(s) including $DefCritical critical" "HIGH" 20 "Review all detections and verify successful remediation" "T1587" -Class "Posture" }
-if ($SuspConns -gt 0)   { Add-Risk "Command and Control" "$SuspConns suspicious network connection(s) to external hosts" "HIGH" 15 "Investigate processes making suspicious outbound connections" "T1071" }
 if ($CritPatch -gt 0)   { Add-Risk "Vulnerability" "$CritPatch critical security patch(es) missing" "HIGH" 15 "Apply missing patches immediately - risk of exploitation" "T1190" -Class "Posture" }
 
 # Medium
