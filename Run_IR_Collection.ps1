@@ -39,7 +39,7 @@ param(
                  "Credentials","Execution","Persistence","DefenseEvasion","Privilege",
                  "LateralMovement","ThreatHunting","Browser","TPM_SecureBoot",
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
-                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Forensic_Paths")]
+                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Program_History","Activity_Traces","Forensic_Paths")]
     [string]$Phase = "All",
     [ValidateSet("Full","Triage")]
     [string]$Profile = "Full",
@@ -267,6 +267,10 @@ $ExecutionPlan = [ordered]@{
     "Registry" = @("Registry\Registry_Execution_Artifacts","Registry\Registry_Hive_Export")
     "FileSystem" = @("FileSystem\FileSystem_Artifacts")
     "FileSystem_Advanced" = @("FileSystem_Advanced\MFT_USN_Collection")
+    # Reads the copies made above (hives, SRUM, $MFT, journal), so it comes after them.
+    "Program_History" = @("Execution\Program_History")
+    # Recycle Bin, networks, routes, clipboard and per-user program traces.
+    "Activity_Traces" = @("FileSystem_Advanced\Activity_Traces")
     "Forensic_Paths" = @("FileSystem_Advanced\Forensic_Paths")
     "USB_Devices" = @("USB_Devices\USB_Device_History")
     "LateralMovement" = @("LateralMovement\Lateral_Movement")
@@ -313,7 +317,7 @@ if ($Phase -ne "All") {
 # phases (RAM image, pagefile, loaded DLLs, $MFT, hives, browsers, packet capture). Same order as a full run.
 $TriagePhases = @("EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
                   "System","EventLogs","Persistence","DefenseEvasion","Privilege","AV_EDR","Defender_History",
-                  "Logon_Deep","LateralMovement","Anti_Forensics","Forensic_Paths")
+                  "Logon_Deep","LateralMovement","Anti_Forensics","Program_History","Activity_Traces","Forensic_Paths")
 if ($Profile -eq "Triage" -and $Phase -eq "All") {
     foreach ($Name in @($ExecutionPlan.Keys)) {
         if ($TriagePhases -notcontains $Name) { $ExecutionPlan.Remove($Name) }

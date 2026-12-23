@@ -1167,6 +1167,10 @@ VIRUSTOTAL FREE API:
 14. CHANGELOG
 ================================================================================
 
+Unreleased
+  - Program_History and Activity_Traces scripts, rules C8-C12, analyst notes and review, Word report,
+    Volatility 3 results, links between machines. Details: README, Changelog.
+
 v1.2 (Current Release)
   - Forensic_Paths script, plain-language summary, hawk.ps1 (ask, compare, all machines,
     web page, MCP, optional Claude advice), security review. Details: README, Changelog.

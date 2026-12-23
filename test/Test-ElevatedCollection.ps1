@@ -57,7 +57,7 @@ $shadowsBefore = @(Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinu
 try {
 
 # --- 1. script path ------------------------------------------------------------------
-foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 'Network') {
+foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 'Network', 'Activity_Traces') {
     Write-Host "`n=== 1. Run_IR_Collection.ps1 -Phase $phase (elevated, real) ===" -ForegroundColor Cyan
     $out = Join-Path $work "out_$phase"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase $phase *> (Join-Path $work "$phase.log")
@@ -104,6 +104,13 @@ foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 
         $p = if ($j) { @((Get-Content $j.FullName -Raw | ConvertFrom-Json).Data) } else { @() }
         Assert 'processes carry command lines (WMI join)' (@($p | Where-Object CommandLine).Count -gt ($p.Count / 2)) "($(@($p | Where-Object CommandLine).Count)/$($p.Count))"
         Assert 'protected processes keep an image path (lsass)' (@($p | Where-Object { $_.ProcessName -eq 'lsass' -and $_.ExecutablePath -like '*lsass.exe' }).Count -eq 1)
+    }
+    if ($phase -eq 'Activity_Traces') {
+        $j = Get-ChildItem $out -Filter 'Activity_Traces_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
+        $a = if ($j) { Get-Content $j.FullName -Raw | ConvertFrom-Json }
+        $bad = @($a.Sources | Where-Object { -not $_.Read -and $_.Source -notin 'Defender text log', 'Clipboard' })
+        Assert 'activity: an administrator can read every source' ($a -and -not $bad) (@($bad | ForEach-Object { "$($_.Source): $($_.Note)" }) -join '; ')
+        Assert 'activity: routes and clock are there' (@($a.Routes).Count -gt 0 -and $a.Clock.TimeZone)
     }
     if ($phase -eq 'Network') {
         $j = Get-ChildItem $out -Filter 'Network_Connections_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1

@@ -84,7 +84,7 @@ function Add-HiveResult {
         Source          = $Source
         Exported        = [bool]$main
         OutputFile      = $main
-        SizeBytes       = if ($main) { (Get-Item -LiteralPath $main).Length } else { 0 }
+        SizeBytes       = if ($main) { (Get-Item -LiteralPath $main -Force).Length } else { 0 }
         SHA256          = if ($main) { (Get-FileHash -LiteralPath $main -Algorithm SHA256).Hash } else { "" }
         TransactionLogs = @($Files | Select-Object -Skip 1 | ForEach-Object {
                               [PSCustomObject]@{ File = $_; SHA256 = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash } })
