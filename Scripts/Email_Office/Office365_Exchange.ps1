@@ -24,12 +24,11 @@ $AllUsers = @(Get-ChildItem "C:\Users" -Directory -ErrorAction SilentlyContinue)
 # Outlook inbox rules from registry
 Write-Host "[*] Collecting Outlook inbox rule metadata..." -ForegroundColor Cyan
 $InboxRules = [System.Collections.Generic.List[PSCustomObject]]::new()
-foreach ($User in $AllUsers) {
-    $OutlookKey = "HKCU:\SOFTWARE\Microsoft\Office"
+foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
     $ProfilePaths = @(
-        "HKCU:\SOFTWARE\Microsoft\Office\16.0\Outlook\Profiles",
-        "HKCU:\SOFTWARE\Microsoft\Office\15.0\Outlook\Profiles",
-        "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows Messaging Subsystem\Profiles"
+        "$($U.Root)\Software\Microsoft\Office\16.0\Outlook\Profiles",
+        "$($U.Root)\Software\Microsoft\Office\15.0\Outlook\Profiles",
+        "$($U.Root)\Software\Microsoft\Windows NT\CurrentVersion\Windows Messaging Subsystem\Profiles"
     )
     foreach ($PP in $ProfilePaths) {
         if (-not (Test-Path $PP)) { continue }
@@ -39,10 +38,10 @@ foreach ($User in $AllUsers) {
                 $Props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
                 if ($Props -and ($Props."Rule Name" -or $Props.RuleName)) {
                     $InboxRules.Add([PSCustomObject]@{
-                        User        = $User.Name
+                        User        = $U.User
                         Profile     = $ProfileName
                         RuleName    = if ($Props."Rule Name") { $Props."Rule Name" } else { $Props.RuleName }
-                        RegistryKey = $_.PSPath
+                        RegistryKey = Get-DfirRealKey $_.PSPath
                     })
                 }
             }
@@ -54,16 +53,16 @@ Write-Log "Inbox rules from registry: $($InboxRules.Count)"
 # Outlook auto-forward settings
 Write-Host "[*] Checking Outlook auto-forward configuration..." -ForegroundColor Cyan
 $AutoForwardSettings = [System.Collections.Generic.List[PSCustomObject]]::new()
-$AutoForwardKeys = @(
-    "HKCU:\SOFTWARE\Microsoft\Office\16.0\Outlook\Options\Mail",
-    "HKCU:\SOFTWARE\Microsoft\Office\15.0\Outlook\Options\Mail"
-)
+$AutoForwardKeys = @(foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+    "$($U.Root)\Software\Microsoft\Office\16.0\Outlook\Options\Mail"
+    "$($U.Root)\Software\Microsoft\Office\15.0\Outlook\Options\Mail"
+})
 foreach ($AFK in $AutoForwardKeys) {
     if (-not (Test-Path $AFK)) { continue }
     $Props = Get-ItemProperty $AFK -ErrorAction SilentlyContinue
     if ($Props) {
         $AutoForwardSettings.Add([PSCustomObject]@{
-            RegistryKey     = $AFK
+            RegistryKey     = Get-DfirRealKey $AFK
             AutoForward     = $Props.AutoForward
             OOFForwardState = $Props.OOFForwardState
         })
@@ -74,8 +73,9 @@ foreach ($AFK in $AutoForwardKeys) {
 Write-Host "[*] Collecting Outlook account configuration..." -ForegroundColor Cyan
 $OutlookAccounts = [System.Collections.Generic.List[PSCustomObject]]::new()
 $OLVersions = @("16.0","15.0","14.0")
-foreach ($Ver in $OLVersions) {
-    $ProfKey = "HKCU:\SOFTWARE\Microsoft\Office\$Ver\Outlook\Profiles"
+foreach ($Place in @(foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) { foreach ($V in $OLVersions) { @{ User=$U; Ver=$V } } })) {
+    $U = $Place.User; $Ver = $Place.Ver
+    $ProfKey = "$($U.Root)\Software\Microsoft\Office\$Ver\Outlook\Profiles"
     if (-not (Test-Path $ProfKey)) { continue }
     Get-ChildItem $ProfKey -ErrorAction SilentlyContinue | ForEach-Object {
         $ProfileName = $_.PSChildName
@@ -87,6 +87,7 @@ foreach ($Ver in $OLVersions) {
             if (-not $Server) { $Server = $Props."EAS Server Name" }
             if ($Email -or $Server) {
                 $OutlookAccounts.Add([PSCustomObject]@{
+                    User        = $U.User
                     Version     = $Ver
                     Profile     = $ProfileName
                     AccountName = $Email
@@ -205,4 +206,5 @@ $Hash = Get-FileHash $JsonFile -Algorithm SHA256
 
 Write-Host "[+] Office365/Exchange collected | Inbox Rules: $($InboxRules.Count) | Accounts: $($OutlookAccounts.Count) | Data Files: $($OutlookDataFiles.Count) | BEC Risk: $($BECRisk.Count)" -ForegroundColor Green
 Write-Host "[+] JSON: $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

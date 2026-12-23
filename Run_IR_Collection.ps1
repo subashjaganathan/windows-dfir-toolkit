@@ -374,6 +374,17 @@ if ($ShadowsCreated.Count -and (Test-Path $__DFIRRaw)) {
     Write-MasterLog "Removed $($ShadowsCreated.Count) shadow copy(ies) created for this run: $(($ShadowsCreated | ForEach-Object { "$($_.Volume) $($_.ShadowId)" }) -join ', ')"
 }
 
+# Settings of signed-out users were read from loaded copies: unload and delete them.
+$UserCoverage = @()
+if ($Global:DFIR_UserHives) {
+    $UserCoverage = @(Get-DfirUserCoverage)
+    $Copies = @($Global:DFIR_UserHives | Where-Object { $_.Mounts.Count }).Count
+    $Stuck  = @(Dismount-DfirUserHives -Force)
+    if ($Copies) { Write-MasterLog "Unloaded the temporary settings copies of $Copies signed-out user(s)" }
+    foreach ($M in $Stuck) { Write-MasterLog "Temporary registry copy HKU\$M could not be unloaded; Windows drops it at the next restart" "WARN" }
+    foreach ($C in @($UserCoverage | Where-Object { -not $_.Checked })) { Write-MasterLog "User settings NOT checked: $($C.User) ($($C.Note))" "WARN" }
+}
+
 # Correlation
 Write-MasterLog "--- Persistence Correlation ---" "HEAD"
 $CorrScript = Join-Path $ToolkitRoot "Scripts\Infrastructure\Autoruns_Master_Summary.ps1"
@@ -461,6 +472,7 @@ $Manifest = [PSCustomObject]@{
     ExecutionSummary = [PSCustomObject]@{ TotalScripts=$TotalScripts; Completed=$Completed; Failed=$Failed; Skipped=$Skipped; TotalRuntimeMin=$TotalRuntime }
     # Collector footprint on the evidence volume(s): shadow copies this run created (now removed).
     ShadowCopiesCreated = $ShadowsCreated
+    UserSettingsChecked = $UserCoverage
     ScriptResults    = $Results
     EvidenceFiles    = $EvidenceFiles
     TotalFilesCount  = $EvidenceFiles.Count

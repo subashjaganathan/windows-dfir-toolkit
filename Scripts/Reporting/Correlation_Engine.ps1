@@ -20,6 +20,8 @@
       C5 Logon sequence         failed logons from an IP followed by a SUCCESS from that IP
       C6 Account abuse          account created and added to a privileged group within 24 h
       C7 Remote logon <-> exec  remote logon, then that user runs a shell/LOLBin within 30 min
+      C8 Ransomware preparation two or more of: Defender switched off, backups deleted, event log
+                                cleared, within 24 h; names the account and the sign-in before it
 
     Output: Correlation_Findings_<host>_<ts>.json (ArtifactType CorrelationFindings),
     read by Generate_IR_Report.ps1. Runs offline on collected evidence only.
@@ -151,7 +153,7 @@ foreach ($l in $lineage) {
         Add-Finding 'C1' "$($l.Parent)>$($l.Child)>$($l.Cmd)" "Server process $($l.Parent) spawned $($l.Child) (possible web shell)" 'CRITICAL' 'High' @('T1505.003','T1059') `
             "$($l.Parent) started $($l.Child): $($l.Cmd)" @((Ev $l.Src "parent $($l.Parent) -> child $($l.Child) pid $($l.Pid): $($l.Cmd)")) $l.When
     } elseif ($l.Parent -in $Office) {
-        Add-Finding 'C1' "$($l.Parent)>$($l.Child)>$($l.Cmd)" "Office application $($l.Parent) spawned $($l.Child) (malicious document)" 'HIGH' 'High' @('T1204.002','T1059') `
+        Add-Finding 'C1' "$($l.Parent)>$($l.Child)>$($l.Cmd)" "Office application $($l.Parent) spawned $($l.Child) (possible malicious document)" 'HIGH' 'High' @('T1204.002','T1059') `
             "$($l.Parent) started $($l.Child): $($l.Cmd)" @((Ev $l.Src "parent $($l.Parent) -> child $($l.Child) pid $($l.Pid): $($l.Cmd)")) $l.When
     }
 }
@@ -178,6 +180,9 @@ foreach ($grp in ($Conns | Where-Object { IsPublic $_.RemoteAddress } | Group-Ob
         "$($why -join '; '). Remote: $($remotes -join ', ')" $ev $(if ($p) { $p.StartTime })
 }
 
+# Label only what was seen.
+$KindTechnique = @{ 'Run key' = 'T1547.001'; 'Startup folder' = 'T1547.001'; 'Scheduled task' = 'T1053.005'; 'Service' = 'T1543.003' }
+
 # --- C3 process <-> persistence ----------------------------------------------------------
 foreach ($path in $PersistByPath.Keys) {
     if (-not $ProcPaths.ContainsKey($path)) { continue }
@@ -190,7 +195,7 @@ foreach ($path in $PersistByPath.Keys) {
     $ev = @((Ev 'RunningProcesses' "pid $($p.PID) $path | signature $($p.SignatureStatus) | cmd: $($p.CommandLine)"))
     $ev += $ps | ForEach-Object { Ev $_.Kind "$($_.Name) -> $($_.Raw)" }
     Add-Finding 'C3' $path "$(Leaf $path) is running AND persisted ($(@($ps.Kind | Sort-Object -Unique) -join ', '))" `
-        $(if ($why.Count -ge 2) { 'HIGH' } else { 'MEDIUM' }) 'High' @('T1547','T1053.005','T1543.003') "$($why -join '; ')" $ev $p.StartTime
+        $(if ($why.Count -ge 2) { 'HIGH' } else { 'MEDIUM' }) 'High' @($ps.Kind | Sort-Object -Unique | ForEach-Object { $KindTechnique[$_] }) "$($why -join '; ')" $ev $p.StartTime
 }
 
 # --- C4 Mark-of-the-Web <-> execution / persistence ---------------------------------------
@@ -256,6 +261,42 @@ if ($remote) {
     }
 }
 
+# --- C8 ransomware preparation -------------------------------------------------------------
+# One of these alone happens in normal administration. Together, within a day, they are what
+# most ransomware crews do just before they encrypt.
+$prep = @(
+    foreach ($r in Rows 'Defender_Scan_History' 'DefenderEvents') {
+        if ($r.EventID -in 5001, 5010, 5012) { [PSCustomObject]@{ Kind = 'Defender switched off'; T = ToUtc $r.TimeCreated; Who = ''; Src = "Defender $($r.EventID)"; Text = "$($r.Message)"; Tech = 'T1685' } }
+    }
+    foreach ($r in Rows 'Backup_VSS_Deep' 'VSSDeletionCommands') {
+        [PSCustomObject]@{ Kind = 'backups deleted'; T = ToUtc $r.TimeCreated; Who = "$($r.SubjectUser)"; Src = "Security $($r.EventID)"; Text = "$($r.CommandLine)"; Tech = 'T1490' }
+    }
+    foreach ($r in Rows 'AntiForensics' 'LogClearing') {
+        [PSCustomObject]@{ Kind = 'event log cleared'; T = ToUtc $r.TimeCreated; Who = "$($r.ClearedBy)"; Src = "$($r.Log) $($r.EventID)"; Text = "$($r.Log) log cleared"; Tech = 'T1685.005' }
+    }
+) | Where-Object { $_.T } | Sort-Object T
+$prep = @($prep); $i = 0
+while ($i -lt $prep.Count) {
+    $grp = @($prep | Select-Object -Skip $i | Where-Object { ($_.T - $prep[$i].T).TotalHours -le 24 })
+    $kinds = @($grp.Kind | Select-Object -Unique)
+    if ($kinds.Count -lt 2) { $i++; continue }
+    $first = $grp[0].T
+    $who = @($grp.Who | Where-Object { $_ -and $_ -ne '-' } | Sort-Object -Unique)
+    $ev = @($grp | Select-Object -First 12 | ForEach-Object { Ev $_.Src "$($_.T.ToString('yyyy-MM-dd HH:mm:ss')) UTC$(if ($_.Who) { " by $($_.Who)" }): $($_.Text)" })
+    $story = "$($kinds -join ', ') within $([math]::Ceiling(($grp[-1].T - $first).TotalMinutes)) minute(s)"
+    if ($who) { $story += ". Account: $($who -join ', ')" }
+    $short = @($who | ForEach-Object { ($_ -split '\\')[-1] })
+    $made = $created | Where-Object { "$($_.EventData.TargetUserName)" -in $short } | Select-Object -First 1
+    if ($made) { $story += ". That account was created at $((ToUtc $made.TimeCreated).ToString('yyyy-MM-dd HH:mm')) UTC by $($made.EventData.SubjectUserName)"; $ev += Ev 'Security 4720' $made.Summary }
+    $actors = @($short) + @($made | ForEach-Object { "$($_.EventData.SubjectUserName)" }) | Where-Object { $_ }
+    $before = $okays | Where-Object { "$($_.EventData.TargetUserName)" -in $actors -and ($t = ToUtc $_.TimeCreated) -and $t -le $first -and ($first - $t).TotalHours -le 24 } |
+              Sort-Object { ToUtc $_.TimeCreated } | Select-Object -Last 1
+    if ($before) { $story += ". Remote sign-in before it: $($before.EventData.TargetUserName) from $($before.EventData.IpAddress) at $((ToUtc $before.TimeCreated).ToString('yyyy-MM-dd HH:mm')) UTC"; $ev += Ev 'Security 4624' $before.Summary }
+    Add-Finding 'C8' $first.ToString('o') "Signs of ransomware preparation: $($kinds -join ', ')" $(if ($kinds -contains 'backups deleted') { 'CRITICAL' } else { 'HIGH' }) `
+        $(if ($kinds.Count -ge 3 -or $made -or $before) { 'High' } else { 'Medium' }) @($grp.Tech | Select-Object -Unique) $story $ev $first
+    $i += $grp.Count
+}
+
 # --- output -------------------------------------------------------------------------------
 $order = @{ CRITICAL = 0; HIGH = 1; MEDIUM = 2 }
 $sorted = @($Findings | Sort-Object { $order[$_.Severity] }, FirstSeenUtc)
@@ -263,7 +304,7 @@ $JsonFile = Join-Path $BasePath "Correlation_Findings_${HostName}_${Stamp}.json"
 [PSCustomObject]@{
     ChainOfCustody = [PSCustomObject]@{ CaseNumber = $CaseNum; Hostname = $HostName; CollectedAt = ([DateTime]::UtcNow).ToString('o'); ToolVersion = $Global:DFIR_ToolVersion }
     ArtifactType   = 'CorrelationFindings'
-    RulesEvaluated = @('C1 process lineage','C2 process-network','C3 process-persistence','C4 MOTW-execution','C5 failed-then-successful logon','C6 account created + privileged group','C7 remote logon -> shell')
+    RulesEvaluated = @('C1 process lineage','C2 process-network','C3 process-persistence','C4 MOTW-execution','C5 failed-then-successful logon','C6 account created + privileged group','C7 remote logon -> shell','C8 ransomware preparation')
     Inputs         = [PSCustomObject]$Inputs
     FindingCount   = $sorted.Count
     Findings       = $sorted

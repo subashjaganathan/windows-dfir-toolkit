@@ -79,9 +79,10 @@ foreach ($User in $AllUsers) {
             if (-not (Test-Path $ODFolder.FullName)) { continue }
 
             # OneDrive settings registry
-            $ODRegPath = "HKCU:\SOFTWARE\Microsoft\OneDrive\Accounts"
+            $Owner     = Get-DfirUserHives | Where-Object { $_.Readable -and $_.Profile -eq $User.FullName } | Select-Object -First 1
+            $ODRegPath = "$($Owner.Root)\Software\Microsoft\OneDrive\Accounts"
             $Accounts  = @()
-            if (Test-Path $ODRegPath) {
+            if ($Owner -and (Test-Path $ODRegPath)) {
                 $Accounts = @(Get-ChildItem $ODRegPath -ErrorAction SilentlyContinue | ForEach-Object {
                     $Props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
                     [PSCustomObject]@{
@@ -259,7 +260,7 @@ $CloudApps = @(
 
 $AllInstalled = @()
 $AllInstalled += @(Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue)
-$AllInstalled += @(Get-ItemProperty "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue)
+foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) { $AllInstalled += @(Get-ItemProperty "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue) }
 $InstalledCloudApps = @($AllInstalled | Where-Object {
     $App = $_
     $CloudApps | Where-Object { $App.DisplayName -and $App.DisplayName -match $_ }
@@ -360,4 +361,5 @@ $Hash = Get-FileHash -Path $JsonFile -Algorithm SHA256
 Write-Host "[+] Cloud artifacts collected" -ForegroundColor Green
 Write-Host "    OneDrive: $($OneDriveData.Count) | Teams: $($TeamsData.Count) | Cloud Creds: $($AzureCredData.Count)" -ForegroundColor Cyan
 Write-Host "[+] JSON: $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

@@ -120,6 +120,8 @@ $ProcessData = foreach ($Process in Get-Process -ErrorAction SilentlyContinue) {
     $ExePath = $null; $PathSource = $null
     try { $ExePath = $Process.MainModule.FileName; if ($ExePath) { $PathSource = "Process.MainModule" } } catch {}
     if (-not $ExePath -and $WmiProc -and $WmiProc.ExecutablePath) { $ExePath = $WmiProc.ExecutablePath; $PathSource = "Win32_Process" }
+    # With LSA protection on, WMI has no path for lsass either.
+    if (-not $ExePath) { $ExePath = Get-DfirProcessImage $Process.Id; if ($ExePath) { $PathSource = "Kernel" } }
     $Id = Get-BinaryIdentity $ExePath
 
     $Owner = $null
