@@ -202,6 +202,10 @@ def _load_windows(path, docs):
     latest = {}
     for name, doc in docs:
         latest[doc["ArtifactType"]] = doc
+    # Defender being off is described in two files. Keep the one with the time.
+    risks = (latest.get("RiskFindings") or {}).get("Findings")
+    risks = [risks] if isinstance(risks, dict) else risks or []
+    defender_once = any(isinstance(r, dict) and r.get("Category") == "Defender" for r in risks)
     for kind, doc in latest.items():
         coc = doc.get("ChainOfCustody") or {}
         case["host"] = case["host"] or _clean(coc.get("Hostname") or doc.get("Hostname"), 120)
@@ -220,7 +224,10 @@ def _load_windows(path, docs):
         for i, f in enumerate(rows):
             if not isinstance(f, dict) or not f.get("Severity"):
                 continue
-            if kind == "RiskFindings" and str(f.get("Category", "")).startswith(("Correlated", "Forensic paths", "Activity traces")):
+            if kind == "RiskFindings" and str(f.get("Category", "")).startswith(
+                    ("Correlated", "Forensic paths", "Activity traces", "Anti-forensics")):
+                continue
+            if defender_once and kind == "AntiForensics" and f.get("Category") == "DefenderTamper":
                 continue
             title = f.get("Title") or f.get("Finding") or f.get("Description")
             if not title:

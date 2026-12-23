@@ -1493,6 +1493,9 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
   (PowerShell, system, Defender, Office, SQL Server, cloud, backup, domain controller events).
 - **Fixed: near the end, a run in an open window waited for a VirusTotal key** and stood still until somebody pressed
   Enter. The key is now only read from `VT_API_KEY`.
+- **Fairer threat score.** The same problem counts once (Defender being off counted three times). Medium and low
+  findings add at most 20 points together. "Critical" needs one critical finding, or high findings of three kinds.
+  Fewer false alarms: Defender's own folder, .NET `DependencyInjection` libraries, apps registered for user and machine.
 - **USB kit** (`USB_Kit`): one stick for Windows and Linux that checks itself before and after each run.
 - `Activity_Traces` reads the Recycle Bin, networks joined, routes, clipboard, MuiCache, the compatibility list,
   switched-off autostarts, `.rdp` files, addresses fetched by Windows, the Defender text log and the time zone.
