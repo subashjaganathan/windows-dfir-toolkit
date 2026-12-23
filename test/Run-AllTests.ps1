@@ -241,6 +241,13 @@ foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1') {
     else { Write-Host "  [PASS] $t" -ForegroundColor Green }
 }
 
+Section 'USB kit (made, attacked, checked)'
+$linuxKit = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'linux-dfir-toolkit'
+if (Test-Path -LiteralPath (Join-Path $linuxKit 'collect.sh')) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-UsbKit.ps1') -LinuxToolkit $linuxKit
+    if ($LASTEXITCODE -ne 0) { $fails++; Write-Host '  [FAIL] USB kit' -ForegroundColor Red } else { Write-Host '  [PASS] USB kit' -ForegroundColor Green }
+} else { Write-Host '  [SKIP] USB kit: needs linux-dfir-toolkit in the folder beside this one' -ForegroundColor Yellow }
+
 Section '7/7 Hawk analyst (summary, questions, compare, masking, MCP, report safety)'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-Hawk.ps1')
 if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] hawk analyst ($LASTEXITCODE assertion(s))" -ForegroundColor Red }
