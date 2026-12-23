@@ -1,4 +1,4 @@
-# Windows DFIR Toolkit v1.0
+# Windows DFIR Toolkit
 
 [![CI](https://github.com/subashjaganathan/windows-dfir-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/subashjaganathan/windows-dfir-toolkit/actions/workflows/ci.yml)
 
@@ -35,6 +35,7 @@ Lightweight, dependency-free, and built for the field: drop it on a target, run 
 - [Download Integrity & Code Signing](#download-integrity--code-signing)
 - [Quick Start](#quick-start)
 - [Run Commands](#run-commands)
+- [Explain, Ask, Compare](#explain-ask-compare)
 - [Complete Script Reference](#complete-script-reference)
 - [Volatile Data Coverage](#volatile-data-coverage)
 - [Non-Volatile Data Coverage](#non-volatile-data-coverage)
@@ -70,7 +71,7 @@ The Windows DFIR Toolkit is a PowerShell-based forensic evidence collection suit
 > substitute for it.
 
 ```
-One command. 63 scripts. Complete forensic evidence collection including AI attack detection.
+One command. 64 scripts. Complete forensic evidence collection including AI attack detection.
 ```
 
 **What it produces:**
@@ -132,7 +133,7 @@ Without toolkit: Still collecting evidence manually through Wednesday.
 | **Velociraptor** | Requires server, agent deployment, training | Single PowerShell file, nothing to install |
 | **KAPE** | Separate download, GUI, steep learning curve | Built on PowerShell already on every Windows machine |
 | **Manual investigation** | 2-3 days, expert knowledge required | 18 minutes, junior analyst can run it |
-| **Scattered open source scripts** | No chain of custody, no reporting, no IOC enrichment | 63 scripts + report + timeline + IOC in one command |
+| **Scattered open source scripts** | No chain of custody, no reporting, no IOC enrichment | 64 scripts + report + timeline + IOC in one command |
 
 ### The Three Things No Other Free Tool Does Together
 
@@ -167,7 +168,7 @@ does not replace it. Commercial tools charge thousands for equivalent tooling.
 
 **3. End to End in One Command**
 ```
-Collection   63 scripts in RFC 3227 order of volatility
+Collection   64 scripts in RFC 3227 order of volatility
 Analysis     IOC extraction and VirusTotal enrichment
 Reporting    Professional HTML report with risk score and MITRE mapping
 Timeline     Unified MACB forensic timeline across all artifact types
@@ -315,7 +316,7 @@ capture is kept as a raw `.etl` (pktmon converts it when available; etl2pcapng w
 
 **Step 1  -  Download**
 
-Download `windows-dfir-toolkit-v1.0.zip` from the releases page.
+Download `windows-dfir-toolkit-v1.2.zip` from the releases page.
 
 **Step 2  -  Extract**
 
@@ -349,26 +350,25 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 
 ## Download Integrity & Code Signing
 
-**Verify what you downloaded before you run it on a target.** Every release ships a
-`.sha256` file next to each artifact. Confirm the hash matches before use:
+**Verify what you downloaded before you run it on a target.** Every release ships
+`SHA256SUMS.txt`. Confirm the hash matches before use:
 
 ```powershell
-# Compare the printed hash to the value in HawkWindowsCollector.exe.sha256 from the release
+# Compare the printed hash with SHA256SUMS.txt from the release
 Get-FileHash .\HawkWindowsCollector.exe -Algorithm SHA256
 
 # Or verify the source zip
-Get-FileHash .\windows-dfir-toolkit-v1.0.zip -Algorithm SHA256
+Get-FileHash .\windows-dfir-toolkit-v1.2.zip -Algorithm SHA256
 ```
 
-The authoritative SHA256 for each artifact is published in the **release notes** and in the
-`.sha256` sidecar file on the [Releases page](https://github.com/subashjaganathan/windows-dfir-toolkit/releases).
+The authoritative SHA256 for each artifact is published in
+`SHA256SUMS.txt` on the [Releases page](https://github.com/subashjaganathan/windows-dfir-toolkit/releases).
 If the hash does not match, do not run it.
 
-### About the signature (self-signed)
+### About the signature (the release exe is unsigned)
 
-The `HawkWindowsCollector.exe` is **Authenticode-signed with a self-signed certificate**
-(`CN=DFIR-Hawk`), which proves file integrity but is **not** chain-trusted by a public CA. This is
-a deliberate, honest choice for a free open-source tool. Consequences:
+The `HawkWindowsCollector.exe` in a release is built by GitHub Actions from the tagged commit and is
+**not signed**. A self-signed signature would only suggest a trust it does not give. Consequences:
 
 - **Windows SmartScreen may warn** ("Windows protected your PC") the first time it runs. This is
   expected for any unsigned/self-signed binary, not a sign of tampering. To proceed on a host you
@@ -557,6 +557,41 @@ captured before it can push out older entries.
 
 ---
 
+## Explain, Ask, Compare
+
+Every collection ends with `SUMMARY_<case>.txt`: what was found, how sure the tool is and what to
+do next, in plain words. `hawk.ps1` does more with finished collections. Run it on **your own
+computer**, not on the machine you are investigating.
+
+```powershell
+.\hawk.ps1 summary D:\Cases\pc1                          # result and next steps
+.\hawk.ps1 ask "What starts after a restart?" D:\Cases\pc1
+.\hawk.ps1 compare D:\Cases\monday D:\Cases\friday       # new, gone and changed
+.\hawk.ps1 platform D:\Cases -o all.html                 # one page for every machine
+.\hawk.ps1 ui D:\Cases                                   # easy web page, this computer only
+.\hawk.ps1 mcp --root D:\Cases                           # read-only MCP server for AI assistants
+```
+
+`summary`, `ask` and `compare` need nothing but PowerShell. The rest needs Python 3.6 or newer.
+It also reads evidence from the [Linux DFIR Toolkit](https://github.com/subashjaganathan/linux-dfir-toolkit)
+and reports from [Hawk Malware Scan](https://github.com/subashjaganathan/hawk-malware-scan).
+
+### Advice from Claude (optional)
+
+Everything is offline unless you add `--ai`.
+
+```powershell
+.\hawk.ps1 summary D:\Cases\pc1 --ai-preview             # shows exactly what would be sent
+$env:ANTHROPIC_API_KEY = "..."                          # your own key; your account is billed
+.\hawk.ps1 summary D:\Cases\pc1 --ai
+```
+
+Only suspicious findings are sent, never raw evidence. User names, computer names, private
+addresses, emails and secrets are replaced with labels such as `USER-1` first. Masking works by
+pattern, so check the preview when a case is sensitive. The answer is advice, not evidence.
+
+---
+
 ## Complete Script Reference
 
 ### System (2 scripts)
@@ -620,7 +655,7 @@ Uses `netsh trace start capture=yes` with no explicit ETW providers. Specifying 
 | Firewall_Rules | All firewall rules, per-profile state | Identify rules added to allow C2 traffic | Firewall bypass, C2 allowlisting |
 | AV_EDR_Status | All registered AV products, Defender status, quarantine, 14 EDR agents | Determine if protection was disabled before attack | AV tampering, EDR bypass, pre-ransomware disabling |
 | Defender_Scan_History | Full detection timeline, quarantine items, disabled events | Reconstruct what Defender saw and when | AV evasion, partial detection, missed threats |
-| Anti_Forensics | Event-log clearing (1102/104), disabled log channels, PowerShell-logging/Defender/AMSI tampering, USN journal deletion, prefetch disablement, audit-policy changes | Detect attempts to destroy evidence and blind detection | Log clearing, logging tamper, anti-forensics (T1070, T1562) |
+| Anti_Forensics | Event-log clearing (1102/104), disabled log channels, PowerShell-logging/Defender/AMSI tampering, USN journal deletion, prefetch disablement, audit-policy changes | Detect attempts to destroy evidence and blind detection | Log clearing, logging tamper, anti-forensics (T1070, T1685) |
 
 ### Privilege (2 scripts)
 
@@ -660,12 +695,13 @@ Uses `netsh trace start capture=yes` with no explicit ETW providers. Specifying 
 | SRUM_PowerShell_History | SRUM database, PS command history, Windows Timeline | Long-term execution and network activity reconstruction | Slow and low attacks, historical C2 activity |
 | PS_Transcript_Collection | Full PowerShell session transcripts if transcription enabled | Complete record of every PS command during attack | All PS-based attacks with full output |
 
-### File System (4 scripts)
+### File System (5 scripts)
 
 | Script | Data Collected | Investigation Use | Attacks Detected |
 |--------|---------------|-------------------|-----------------|
 | FileSystem_Artifacts | LNK files, malware drops, ADS, Zone.Identifier | Reconstruct user activity, detect hidden payloads | Phishing file execution, hidden payload delivery |
 | MFT_USN_Collection | MFT, USN Journal, LogFile from all NTFS volumes | Prove file existence after deletion | Anti-forensics, file deletion cover-up, ransomware |
+| Forensic_Paths | Typed addresses, drives and shares used, RDP targets, camera / microphone use, trusted Office documents, PCA launch list, jump lists, Notepad tabs, Recall and Search databases (located, not opened), PowerShell profiles, SSH keys, hosts file, port forwards, crash dumps, remote-control tools and tunnels | See what a user did, find autostarts and remote access that other lists miss | Remote-tool abuse, macro documents, hidden logon scripts, traffic forwarding |
 
 **How `$MFT`, `$LogFile` and `$UsnJrnl:$J` are acquired:** these NTFS metafiles cannot be
 opened through normal file APIs (Copy-Item, robocopy /B and esentutl all fail on them). The
@@ -955,15 +991,18 @@ The master runner follows RFC 3227 order of volatility in execution sequence:
 |----------|---------|-----------|
 | NIST SP 800-86 (Forensics) | 90% | Evidence preservation, chain of custody, SHA256 integrity, order of volatility |
 | ISO/IEC 27037 (Digital Evidence) | 95% | Collection, preservation, documentation, NTP verification, investigator identity |
-| MITRE ATT&CK v15 | 78% | 12 tactics, 40+ techniques with script-level mapping |
+| MITRE ATT&CK v20.1 | 78% | 12 tactics, 40+ techniques with script-level mapping |
 | ISO/IEC 27035 (Incident Management) | 65% | Evidence preservation, incident logging, forensic readiness |
-| NIST SP 800-61 Rev 2 (IR) | 60% | Detection, analysis, and documentation phases |
+| NIST SP 800-61 Rev. 3 (IR) | 60% | Detection, analysis, and documentation phases |
 | CIS Controls v8 | 60% | Asset inventory, log management, account control, network monitoring |
 | RFC 3227 | 100% | Order of volatility followed exactly in execution sequence |
 | ISO/IEC 27042 (Analysis) | 60% | Evidence interpretation and analysis documentation |
 | ISO/IEC 27043 (Investigation) | 65% | Incident investigation principles and processes |
 | SWGDE Guidelines | 70% | Scientific working group on digital evidence standards |
 | ACPO Guidelines | 75% | Association of Chief Police Officers digital evidence principles |
+
+Findings in the summary also link to related **NIST CSF 2.0** outcomes and **NIST SP 800-53 Rev. 5**
+controls. That mapping is our own guidance for follow-up, not proof of compliance.
 
 ---
 
@@ -1022,7 +1061,7 @@ Traditional malware uses static signatures. AI-generated attacks change the payl
 | DGA C2 domains | T1568.002 | Consonant ratio analysis of DNS cache |
 | Software supply chain | T1588 | AI package and model file inventory |
 | Prompt injection | T1566 | Pattern matching in recent files |
-| Impair defenses | T1562.001 | AMSI-related PowerShell pattern detection |
+| Impair defenses | T1685 | AMSI-related PowerShell pattern detection |
 
 ---
 
@@ -1034,7 +1073,7 @@ Traditional malware uses static signatures. AI-generated attacks change the payl
 | Execution | T1059.001 PowerShell, T1059.003 CMD, T1204 User Execution | PS_EventLog, Running_Processes, Prefetch |
 | Persistence | T1547.001 Run Keys, T1053.005 Tasks, T1543.003 Services, T1546.003 WMI | Registry_RunKeys, Scheduled_Tasks, Windows_Services, WMI_Persistence |
 | Privilege Escalation | T1078 Valid Accounts, T1548 UAC Bypass, T1134 Token Manipulation | Local_Users_Groups, ThreatHunting, Credential_Artifacts |
-| Defense Evasion | T1562 Impair Defenses, T1027 Obfuscation, T1574 DLL Hijack, T1036 Masquerade | Firewall_Rules, AV_EDR_Status, Loaded_DLLs, ThreatHunting |
+| Defense Evasion | T1685 Impair Defenses, T1027 Obfuscation, T1574 DLL Hijack, T1036 Masquerade | Firewall_Rules, AV_EDR_Status, Loaded_DLLs, ThreatHunting |
 | Credential Access | T1003 LSASS, T1555 Credential Store, T1558 Kerberos, T1552 Unsecured Creds | RAM_Dump, Credential_Artifacts, Kerberoasting_Evidence |
 | Discovery | T1082 System Info, T1049 Connections, T1057 Processes, T1083 Files | System_Info, Network_Connections, Running_Processes |
 | Lateral Movement | T1021.001 RDP, T1021.002 SMB, T1021.006 WinRM, T1570 Tool Transfer | Lateral_Movement, Network_Advanced |
@@ -1053,6 +1092,8 @@ when run from a USB, including via the `.exe`, which now unpacks beside itself),
 
 ```
 C:\IR_Collection\
+    SUMMARY_CASE.txt                      (plain-language result: read this first)
+    Risk_Findings_HOSTNAME_TIMESTAMP.json (findings behind the report, read by hawk.ps1)
     System_Info_HOSTNAME_TIMESTAMP.json
     System_Info_HOSTNAME_TIMESTAMP.json.hash.json
     Network_Connections_HOSTNAME_TIMESTAMP.json
@@ -1281,6 +1322,7 @@ All scripts operate fully offline. The only features requiring internet are:
 - WinPmem auto-download - opt-in via `DFIR_ALLOW_DOWNLOAD=1` (otherwise place in Tools\)
 - etl2pcapng auto-download - opt-in via `DFIR_ALLOW_DOWNLOAD=1` (otherwise place in Tools\)
 - VirusTotal IOC enrichment (skipped automatically if no API key)
+- `hawk.ps1 ... --ai` (off unless you add it)
 
 ### Signed Script Deployment
 
@@ -1361,6 +1403,36 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
 ---
 
 ## Changelog
+
+### v1.2 - plain-language results, deeper coverage, security review
+
+**New**
+- `Forensic_Paths`: user traces, hidden autostarts, remote-control tools, tunnels and newer
+  Windows databases that no other script read.
+- A plain-language summary after every collection, and `hawk.ps1` to ask questions, compare two
+  collections, combine machines, open a local web page or serve an AI assistant over MCP.
+- `--ai`: optional advice from Claude. Sends a masked summary only, with a preview.
+- Links to NIST CSF 2.0 and SP 800-53 Rev. 5. Retired ATT&CK IDs replaced (v20.1).
+
+**Security**
+- A new evidence folder is readable by administrators and the investigator only. Before, every
+  user of the machine could read it when it was on `C:`.
+- Service names, findings and other evidence are escaped in the HTML report. A crafted service
+  name could run a script in the reader's browser.
+- `Verify-Evidence` checks the copy beside the manifest. It used to check the **original** files
+  when those still existed, so a changed copy could pass.
+- The exe unpacks to a folder that other programs of the same user cannot change before it runs
+  as administrator.
+- Named_Pipes no longer starts a `handle.exe` found in `PATH`; Windows folders come first in `PATH`;
+  a downloaded etl2pcapng must be signed by Microsoft.
+
+**Corrected**
+- Reports made with `Analyze-Evidence.ps1` showed the analyst's computer name and case instead of
+  those of the investigated machine.
+- A computer whose name contains `IOC`, `Report` or `Manifest` lost most of its evidence in the
+  report.
+- One "Defender switched off" event is now rated HIGH, not CRITICAL: people do that too.
+
 
 ### v1.1 - acquisition and data-quality upgrade
 
@@ -1528,7 +1600,7 @@ Reliability and performance:
 Initial public release.
 
 **Core Features**
-- 63 scripts across 24 categories (60 collection scripts plus AI attack detection and anti-forensics; 3 reporting)
+- 64 scripts across 24 categories (60 collection scripts plus AI attack detection and anti-forensics; 3 reporting)
 - Full volatile and non-volatile artifact coverage in RFC 3227 order of volatility
 - Live RAM capture via WinPmem (pre-staged; opt-in auto-download) with SHA256 pinning
 - Live network packet capture via netsh with automatic ETL-to-PCAP conversion
@@ -1601,7 +1673,7 @@ never reaches a target host. Run the same checks locally before contributing:
 .\test\Run-AllTests.ps1
 ```
 
-Three gates, no admin, no network, no evidence collected:
+Seven gates, no admin, no network, no evidence collected:
 
 1. **Parse-lint** - every `.ps1` (all collection scripts + the orchestrator)
    tokenizes with zero parse errors.
@@ -1610,6 +1682,11 @@ Three gates, no admin, no network, no evidence collected:
    `NOT FOUND` phase in the field), and any script present but not wired into
    the runner is reported.
 3. **PSScriptAnalyzer** - Error-severity static analysis across the repo.
+4. **Smoke test** - one collector writes valid evidence.
+5. **Evidence quality** - real phases, checked for silent data loss.
+6. **Correlation engine** - each rule fires on its attack and stays quiet on look-alikes.
+7. **Hawk analyst** - summary, questions, comparison, masking, MCP, report escaping and
+   evidence verification.
 
 Exit code equals the number of failed gates (`0` = all green).
 

@@ -47,7 +47,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.1' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
 
 if (-not $BasePath) { $BasePath = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" } }
 
@@ -103,14 +103,11 @@ if (-not $Files.Count) {
 Write-Host "[*] Verifying $($Files.Count) evidence files..." -ForegroundColor Cyan
 
 foreach ($F in $Files) {
-    # Prefer the recorded absolute path; fall back to resolving RelativePath under the manifest
-    # folder so a MOVED evidence package still verifies.
-    $Path = $F.FullPath
-    if (-not $Path -or -not (Test-Path $Path)) {
-        if ($F.RelativePath) { $Path = Join-Path $ManifestRoot $F.RelativePath }
-    }
+    # Check the copy beside this manifest. The recorded absolute path would silently verify the
+    # ORIGINAL when both exist, and an edited manifest could point it at another machine.
+    $Path = if ($F.RelativePath -and $F.RelativePath -notmatch '(^|[\\/])\.\.([\\/]|$)|^[\\/]|:') { Join-Path $ManifestRoot $F.RelativePath }
 
-    if (-not $Path -or -not (Test-Path $Path)) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) {
         $Missing++
         $Results.Add([PSCustomObject]@{ File=$F.RelativePath; Verdict="MISSING"; Recorded=$F.SHA256; Actual=$null })
         Write-Host "  [MISSING] $($F.RelativePath)" -ForegroundColor Red
@@ -119,11 +116,11 @@ foreach ($F in $Files) {
 
     if (-not $F.SHA256) {
         # Some artifacts (e.g. very large captures) may have been recorded without a hash.
-        $Results.Add([PSCustomObject]@{ File=$F.RelativePath; Verdict="NO HASH ON RECORD"; Recorded=$null; Actual=(Get-FileHash $Path -Algorithm SHA256).Hash })
+        $Results.Add([PSCustomObject]@{ File=$F.RelativePath; Verdict="NO HASH ON RECORD"; Recorded=$null; Actual=(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash })
         continue
     }
 
-    $Actual = (Get-FileHash $Path -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+    $Actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
     if ($Actual -eq $F.SHA256) {
         $Pass++
         $Results.Add([PSCustomObject]@{ File=$F.RelativePath; Verdict="MATCH"; Recorded=$F.SHA256; Actual=$Actual })

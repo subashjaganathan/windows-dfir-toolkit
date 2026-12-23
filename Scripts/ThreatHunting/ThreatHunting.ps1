@@ -23,7 +23,7 @@
 .MITRE_ATTCK
     T1218  - Signed Binary Proxy Execution (LOLBAS)
     T1548  - Abuse Elevation Control Mechanism
-    T1562  - Impair Defenses
+    T1685  - Impair Defenses
     T1112  - Modify Registry
 
 .FORENSIC_SAFETY
@@ -43,7 +43,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.1' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"

@@ -1,5 +1,5 @@
 ================================================================================
-         WINDOWS DFIR TOOLKIT v1.0 - COMPLETE REFERENCE GUIDE
+         WINDOWS DFIR TOOLKIT v1.2 - COMPLETE REFERENCE GUIDE
          Digital Forensics & Incident Response Evidence Collector
 ================================================================================
   Author      : Subash J
@@ -77,14 +77,14 @@ NO ADDITIONAL SOFTWARE REQUIRED for all other 59 scripts.
 ================================================================================
 
 STEP 1 - Download
-  Download windows-dfir-toolkit-v1.0.zip from your source
+  Download windows-dfir-toolkit-v1.2.zip from your source
 
 STEP 2 - Extract
   Extract to a local folder (avoid network drives for performance)
   Recommended: C:\DFIR\ or Desktop
 
   The extracted structure should be:
-    windows-dfir-toolkit-v1.0\
+    windows-dfir-toolkit-v1.2\
       Run_IR_Collection.ps1     <- Master runner
       Scripts\                  <- All 44 collection scripts
       Tools\                    <- Place winpmem here
@@ -93,10 +93,10 @@ STEP 2 - Extract
 STEP 3 - Add AV Exclusion (Recommended)
   Open PowerShell as Administrator and run:
 
-    Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.0"
+    Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.2"
 
   Remove after collection:
-    Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.0"
+    Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.2"
 
 STEP 4 - Set Execution Policy
   Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -111,7 +111,7 @@ FULL COLLECTION (Recommended):
           Right-click PowerShell -> Run as Administrator
 
   Step 2: Navigate to toolkit
-          cd "C:\path\to\windows-dfir-toolkit-v1.0"
+          cd "C:\path\to\windows-dfir-toolkit-v1.2"
 
   Step 3: Add AV exclusion
           Add-MpPreference -ExclusionPath (Get-Location).Path
@@ -734,7 +734,7 @@ THREAT HUNTING (2 scripts)
    Features : Context-aware classification (malicious vs needs-review vs info),
               Machine type detection (server/DC/dev/workstation),
               Entropy analysis for AI-generated scripts
-   MITRE    : T1059.001, T1110.003, T1568.002, T1588, T1566, T1562.001
+   MITRE    : T1059.001, T1110.003, T1568.002, T1588, T1566, T1685
    Command  : .\Scripts\ThreatHunting\AI_Attack_Detection.ps1
 
 --------------------------------------------------------------------------------
@@ -967,7 +967,7 @@ NIST SP 800-61 (IR)         60%         Detection, analysis, documentation phase
 CIS Controls v8             60%         Asset inventory, log management, accounts,
                                         network monitoring, malware defense
 SANS PICERL                 40%         Preparation and Identification phases
-PCI DSS v1.0                50%         Log collection, integrity, IR procedures
+PCI DSS                     50%         Log collection, integrity, IR procedures
 GDPR Breach Investigation   55%         Evidence documentation, breach timeline
 
 ================================================================================
@@ -985,7 +985,7 @@ Persistence             Registry_RunKeys, Scheduled_Tasks, Services,
 Privilege Escalation    Local_Users_Groups, ThreatHunting, Credentials
                         (T1078, T1548, T1134)
 Defense Evasion         Firewall_Rules, AV_EDR_Status, ThreatHunting,
-                        Loaded_DLLs, MFT_USN (T1562, T1027, T1574, T1036)
+                        Loaded_DLLs, MFT_USN (T1685, T1027, T1574, T1036)
 Credential Access       Credential_Artifacts, RAM_Dump, Certificate_Store
                         (T1003, T1555, T1558, T1552)
 Discovery               System_Info, Network_Connections, Running_Processes,
@@ -1077,8 +1077,8 @@ KNOWN ISSUES AND WORKAROUNDS:
 
 ISSUE: Script blocked by Antivirus
 SOLUTION:
-  Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.0"
-  Remove after: Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.0"
+  Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.2"
+  Remove after: Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.2"
 
 ISSUE: "Execution Policy" error
 SOLUTION:
@@ -1089,7 +1089,7 @@ SOLUTION: Run PowerShell as Administrator (right-click -> Run as Administrator)
 
 ISSUE: PSScriptRoot empty / scripts not found
 SOLUTION: Run as a FILE not by pasting into console
-  CORRECT : cd "C:\path\to\windows-dfir-toolkit-v1.0" then .\Run_IR_Collection.ps1
+  CORRECT : cd "C:\path\to\windows-dfir-toolkit-v1.2" then .\Run_IR_Collection.ps1
   WRONG   : Paste script content into PS console
 
 ISSUE: WinPmem not found for RAM dump
@@ -1098,7 +1098,7 @@ SOLUTION (Option A - Auto download):
 SOLUTION (Option B - Manual):
   1. Go to: https://github.com/Velocidex/WinPmem/releases/latest
   2. Download winpmem_mini_x64.exe
-  3. Place in windows-dfir-toolkit-v1.0\Tools\ folder
+  3. Place in windows-dfir-toolkit-v1.2\Tools\ folder
 
 ISSUE: Loaded_DLLs takes too long (200+ seconds)
 SOLUTION: Skip it for quick triage
@@ -1167,7 +1167,14 @@ VIRUSTOTAL FREE API:
 14. CHANGELOG
 ================================================================================
 
-v1.0 (Current Release - Initial Public Release)
+v1.2 (Current Release)
+  - Forensic_Paths script, plain-language summary, hawk.ps1 (ask, compare, all machines,
+    web page, MCP, optional Claude advice), security review. Details: README, Changelog.
+
+v1.1
+  - Acquisition and data-quality upgrade. Details: README, Changelog.
+
+v1.0 (Initial Public Release)
   - 62 scripts across 24 categories (61 collection + AI attack detection)
   - MFT collection: raw NTFS reads from a fresh shadow copy (later release)
   - Network capture: netsh capture=yes without providers (correct packet-capture form) + status verification + graceful skip
@@ -1201,7 +1208,7 @@ v1.0 (Current Release - Initial Public Release)
 
 ================================================================================
   END OF REFERENCE GUIDE
-  Windows DFIR Toolkit v1.0
+  Windows DFIR Toolkit v1.2
   Tool Created by Subash J
   LinkedIn: https://www.linkedin.com/in/subash-j/
   GitHub  : https://github.com/DFIR-Hawk/windows-dfir-toolkit

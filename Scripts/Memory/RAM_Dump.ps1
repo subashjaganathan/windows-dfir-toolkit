@@ -40,7 +40,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.1' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp  = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -256,6 +256,8 @@ $DumpStart  = Get-Date
 # WinPmem mini takes output file as positional argument
 # Usage: winpmem_mini_x64.exe <output_path>
 $WinPmemArgs = "`"$DumpFile`""
+$WinPmemSig = Get-AuthenticodeSignature -LiteralPath $WinPmem
+Write-Log "WinPmem SHA256 $((Get-FileHash -LiteralPath $WinPmem).Hash), signature $($WinPmemSig.Status): $($WinPmemSig.SignerCertificate.Subject)"
 $Process    = Start-Process -FilePath $WinPmem -ArgumentList $WinPmemArgs -Wait -PassThru -NoNewWindow -ErrorAction Stop
 $DumpEnd    = Get-Date
 $DumpDuration = [math]::Round(($DumpEnd - $DumpStart).TotalMinutes, 2)
