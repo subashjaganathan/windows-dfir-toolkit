@@ -35,7 +35,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin) { Write-Warning "[!] Administrator privileges required for SMB session and share enumeration." }
 
@@ -126,11 +126,11 @@ Write-Log "WinRM config collected"
 # -- PSExec Artifacts -----------------------------------------------------------
 Write-Host "[*] Checking PSExec artifacts..." -ForegroundColor Cyan
 $PSExecArtifacts = [PSCustomObject]@{
-    PSEXESVCService   = (Get-CimInstance Win32_Service -Filter "Name='PSEXESVC'" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty PathName -ErrorAction SilentlyContinue)
+    PSEXESVCService   = "$(Get-CimInstance Win32_Service -Filter "Name='PSEXESVC'" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty PathName -ErrorAction SilentlyContinue)"
     PSEXEPipeExists   = Test-Path "\\.\pipe\PSEXESVC" -ErrorAction SilentlyContinue
-    PAExecService     = (Get-CimInstance Win32_Service -Filter "Name LIKE 'PAExec%'" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -ErrorAction SilentlyContinue)
-    RemComService     = (Get-CimInstance Win32_Service -Filter "Name='RemCom'" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty PathName -ErrorAction SilentlyContinue)
-    SmbExecService    = (Get-CimInstance Win32_Service -Filter "Name='smbexec'" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty PathName -ErrorAction SilentlyContinue)
+    PAExecService     = "$(Get-CimInstance Win32_Service -Filter "Name LIKE 'PAExec%'" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -ErrorAction SilentlyContinue)"
+    RemComService     = "$(Get-CimInstance Win32_Service -Filter "Name='RemCom'" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty PathName -ErrorAction SilentlyContinue)"
+    SmbExecService    = "$(Get-CimInstance Win32_Service -Filter "Name='smbexec'" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty PathName -ErrorAction SilentlyContinue)"
 }
 Write-Log "PSExec artifacts checked"
 
@@ -142,9 +142,10 @@ $MappedDrives = @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContin
 
 $UNCHistory = @()
 try {
-    $MRUNet = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Map Network Drive MRU" -ErrorAction SilentlyContinue
-    $UNCHistory = @($MRUNet.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS|MRUList" } |
-        ForEach-Object { [PSCustomObject]@{ Key=$_.Name; UNCPath=$_.Value } })
+    $UNCHistory = @(foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+        $MRUNet = Get-ItemProperty "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Explorer\Map Network Drive MRU" -ErrorAction SilentlyContinue
+        if ($MRUNet) { $MRUNet.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS|MRUList" } |
+            ForEach-Object { [PSCustomObject]@{ User=$U.User; Key=$_.Name; UNCPath=$_.Value } } } })
 } catch {}
 Write-Log "Mapped drives: $($MappedDrives.Count) | UNC history: $($UNCHistory.Count)"
 
@@ -189,4 +190,5 @@ $Hash = Get-FileHash -Path $JsonFile -Algorithm SHA256
 Write-Host "[+] Lateral movement artifacts collected" -ForegroundColor Green
 Write-Host "    SMB Sessions: $($SMBSessions.Count) | Shares: $($Shares.Count) | Mapped Drives: $($MappedDrives.Count)" -ForegroundColor Cyan
 Write-Host "[+] JSON: $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

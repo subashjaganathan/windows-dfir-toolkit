@@ -12,7 +12,7 @@
     Exit code = number of failed assertions.
 #>
 [CmdletBinding()]
-param()
+param([string]$ResultPath)   # optional: write the results here, and the run logs beside it when something fails
 $ErrorActionPreference = 'Continue'
 $Root = Resolve-Path (Join-Path $PSScriptRoot '..')
 
@@ -37,11 +37,27 @@ function Test-Verify($manifest) {
 }
 
 $work = Join-Path ([IO.Path]::GetPathRoot("$Root")) ("tk_elev_" + [guid]::NewGuid().ToString('N').Substring(0, 6))
+$sid  = 'S-1-5-21-1111111111-2222222222-3333333333-5150'   # made-up account for test 1b
+$pl   = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
+function Clear-TestTraces {
+    # Only things this test makes: its made-up account, its loaded copy, its own folders.
+    if (Test-Path 'Registry::HKEY_USERS\HawkVictim') { [GC]::Collect(); & reg.exe unload HKU\HawkVictim *> $null }
+    if (Test-Path $pl) { Remove-Item $pl -Recurse -Force -ErrorAction SilentlyContinue }
+    Get-ChildItem ([IO.Path]::GetPathRoot("$Root")) -Directory -Filter 'tk_elev_*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^tk_elev_[0-9a-f]{6}$' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+}
+Clear-TestTraces   # left by a run that was closed half way
+if ($ResultPath) { Start-Transcript -Path $ResultPath -Force | Out-Null }
 New-Item -ItemType Directory -Force $work | Out-Null
+# It will hold copies of password hives and logs: administrators and the system only.
+& icacls.exe $work /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
+Assert 'work folder closed to ordinary users' ($LASTEXITCODE -eq 0 -and -not @((Get-Acl $work).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-32-544', 'S-1-5-18' }).Count)
 $runner = Join-Path $Root 'Run_IR_Collection.ps1'
+$shadowsBefore = @(Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinue | ForEach-Object ID)
+try {
 
 # --- 1. script path ------------------------------------------------------------------
-foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 'Network') {
+foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 'Network', 'Activity_Traces') {
     Write-Host "`n=== 1. Run_IR_Collection.ps1 -Phase $phase (elevated, real) ===" -ForegroundColor Cyan
     $out = Join-Path $work "out_$phase"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase $phase *> (Join-Path $work "$phase.log")
@@ -81,13 +97,20 @@ foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 
     }
     if ($phase -eq 'FileSystem_Advanced' -or $phase -eq 'Registry') {
         Assert "$phase removed the shadow copy it created" ((Select-String -Path (Join-Path $work "$phase.log") -Pattern 'Removed \d+ shadow copy' -Quiet) -and
-            -not (Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinue | Where-Object { $_.InstallDate -gt (Get-Date).AddMinutes(-30) }))
+            -not (Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinue | Where-Object { $_.ID -notin $shadowsBefore }))
     }
     if ($phase -eq 'Execution') {
         $j = Get-ChildItem $out -Filter 'Running_Processes_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
         $p = if ($j) { @((Get-Content $j.FullName -Raw | ConvertFrom-Json).Data) } else { @() }
         Assert 'processes carry command lines (WMI join)' (@($p | Where-Object CommandLine).Count -gt ($p.Count / 2)) "($(@($p | Where-Object CommandLine).Count)/$($p.Count))"
         Assert 'protected processes keep an image path (lsass)' (@($p | Where-Object { $_.ProcessName -eq 'lsass' -and $_.ExecutablePath -like '*lsass.exe' }).Count -eq 1)
+    }
+    if ($phase -eq 'Activity_Traces') {
+        $j = Get-ChildItem $out -Filter 'Activity_Traces_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
+        $a = if ($j) { Get-Content $j.FullName -Raw | ConvertFrom-Json }
+        $bad = @($a.Sources | Where-Object { -not $_.Read -and $_.Source -notin 'Defender text log', 'Clipboard' })
+        Assert 'activity: an administrator can read every source' ($a -and -not $bad) (@($bad | ForEach-Object { "$($_.Source): $($_.Note)" }) -join '; ')
+        Assert 'activity: routes and clock are there' (@($a.Routes).Count -gt 0 -and $a.Clock.TimeZone)
     }
     if ($phase -eq 'Network') {
         $j = Get-ChildItem $out -Filter 'Network_Connections_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
@@ -105,6 +128,37 @@ foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 
         $v = Test-Verify (Get-Manifest $moved).FullName
         Assert "$phase evidence VERIFIED after moving it (custody transfer)" $v.Ok "($(($v.Out -split "`n" | Select-String 'RESULT|MISSING|MISMATCH' | Select-Object -First 3) -join ' | '))"
     }
+}
+
+# --- 1b. a user who is signed out ------------------------------------------------------
+Write-Host "`n=== 1b. autostart entry of a signed-out user (real saved settings file) ===" -ForegroundColor Cyan
+$home2 = Join-Path $work 'profile_of_victim'
+New-Item -ItemType Directory -Force $home2 | Out-Null
+$ntu = Join-Path $home2 'NTUSER.DAT'
+try {
+    Copy-Item (Join-Path $env:SystemDrive 'Users\Default\NTUSER.DAT') $ntu -Force
+    & reg.exe load HKU\HawkVictim $ntu | Out-Null
+    & reg.exe add 'HKU\HawkVictim\Software\Microsoft\Windows\CurrentVersion\Run' /v HawkPlanted /t REG_EXPAND_SZ /d '%APPDATA%\planted\evil.exe' /f | Out-Null
+    $planted = $LASTEXITCODE -eq 0
+    & reg.exe unload HKU\HawkVictim | Out-Null
+    # Fails when started by a packaged (Store-style) app: Windows does not let those load settings files.
+    Assert 'test entry planted (start this test from a normal administrator window)' $planted
+    New-Item $pl -Force | Out-Null; New-ItemProperty $pl -Name ProfileImagePath -Value $home2 -PropertyType ExpandString -Force | Out-Null
+    $before = (Get-FileHash $ntu -Algorithm SHA256).Hash
+    $out = Join-Path $work 'out_victim'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Persistence *> (Join-Path $work 'victim.log')
+    Assert 'Persistence phase exit 0' ($LASTEXITCODE -eq 0) "(exit $LASTEXITCODE)"
+    $j = Get-ChildItem $out -Filter 'Registry_RunKeys_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
+    $r = if ($j) { Get-Content $j.FullName -Raw | ConvertFrom-Json }
+    $hit = @($r.Data | Where-Object { $_.ValueName -eq 'HawkPlanted' })
+    Assert 'autostart entry of the signed-out user found' ($hit.Count -eq 1 -and $hit[0].User -eq 'profile_of_victim' -and $hit[0].RegistryPath -like "HKU\$sid\*") "($($hit.Count); users: $(($r.UsersChecked | ForEach-Object { "$($_.User)=$($_.Checked) $($_.Note)" }) -join ' | '))"
+    Assert 'path belongs to that user' ($hit -and $hit[0].Command -eq "$home2\AppData\Roaming\planted\evil.exe") "($($hit[0].Command))"
+    Assert 'the original settings file is unchanged' ((Get-FileHash $ntu -Algorithm SHA256).Hash -eq $before)
+    Assert 'no copy stays loaded' (@([Microsoft.Win32.Registry]::Users.GetSubKeyNames() | Where-Object { $_ -like 'DFIR_*' }).Count -eq 0)
+    Assert 'no copy stays on disk' (@(Get-ChildItem $out, $env:TEMP -Filter '_usersettings_*' -Directory -ErrorAction SilentlyContinue).Count -eq 0)
+} finally {
+    & reg.exe unload HKU\HawkVictim 2>&1 | Out-Null
+    Remove-Item $pl -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # --- 2. exe path -------------------------------------------------------------------
@@ -131,6 +185,17 @@ $out3 = Join-Path $work 'out_clm'
 Assert 'CLM: exit 4' ($LASTEXITCODE -eq 4) "(exit $LASTEXITCODE)"
 Assert 'CLM: nothing written' (-not (Test-Path $out3))
 
-Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+$done = $true
+} finally {
+    if (-not $done) { Write-Host '  [FAIL] the test stopped before the end' -ForegroundColor Red; $fail++ }
+    if ($fail -and $ResultPath) {
+        $logs = "$ResultPath.logs"; New-Item -ItemType Directory -Force $logs | Out-Null
+        Get-ChildItem $work -Filter *.log -File | ForEach-Object { [IO.File]::WriteAllText((Join-Path $logs $_.Name), [IO.File]::ReadAllText($_.FullName)) }
+    }
+    Clear-TestTraces
+    if ((Test-Path $work) -or (Test-Path $pl)) { Write-Host "  [FAIL] left behind: $work or the made-up account key" -ForegroundColor Red; $fail++ }
+    else { Write-Host '  [PASS] nothing left behind' -ForegroundColor Green }
+}
 Write-Host ("`n=== elevated collection: {0} ===" -f $(if ($fail) { "$fail FAILED" } else { 'ALL PASS' })) -ForegroundColor ($(if ($fail) { 'Red' } else { 'Green' }))
+if ($ResultPath) { Stop-Transcript | Out-Null }
 exit $fail

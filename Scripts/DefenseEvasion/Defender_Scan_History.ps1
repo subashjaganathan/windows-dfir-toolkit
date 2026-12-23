@@ -6,7 +6,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -102,7 +102,7 @@ try {
             EventID      = $E.Id
             Level        = $E.LevelDisplayName
             TaskCategory = $E.TaskDisplayName
-            Message      = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+            Message      = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
         })
     }
     Write-Log "Defender events: $($DefenderEvents.Count)"

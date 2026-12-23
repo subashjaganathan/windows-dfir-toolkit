@@ -29,7 +29,7 @@
     DFIR Toolkit
 
 .VERSION
-    1.2
+    1.3
 #>
 
 param(
@@ -39,7 +39,7 @@ param(
                  "Credentials","Execution","Persistence","DefenseEvasion","Privilege",
                  "LateralMovement","ThreatHunting","Browser","TPM_SecureBoot",
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
-                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Forensic_Paths")]
+                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Program_History","Activity_Traces","Forensic_Paths")]
     [string]$Phase = "All",
     [ValidateSet("Full","Triage")]
     [string]$Profile = "Full",
@@ -136,7 +136,7 @@ if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction Silentl
 # (each creation writes copy-on-write data to the evidence volume); removed before the manifest.
 $env:DFIR_ORCHESTRATED = "1"
 $__DFIRRaw = Join-Path $ToolkitRoot "Scripts\Infrastructure\DFIR_RawAcquisition.psm1"
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.2" }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.3" }
 
 $CaseNumber   = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd-HHmmss)" }
 $Investigator = if ($env:DFIR_INV)  { $env:DFIR_INV  } else { $env:USERNAME }
@@ -159,7 +159,7 @@ function Write-MasterLog {
 # Banner
 Clear-Host
 Write-Host "+==============================================================+" -ForegroundColor Magenta
-Write-Host "|       WINDOWS DFIR TOOLKIT v1.2 -- IR COLLECTION            |" -ForegroundColor Magenta
+Write-Host "|       WINDOWS DFIR TOOLKIT v1.3 -- IR COLLECTION            |" -ForegroundColor Magenta
 Write-Host "|          Advanced Forensic Evidence Collector                |" -ForegroundColor Magenta
 Write-Host "+==============================================================+" -ForegroundColor Magenta
 
@@ -267,6 +267,10 @@ $ExecutionPlan = [ordered]@{
     "Registry" = @("Registry\Registry_Execution_Artifacts","Registry\Registry_Hive_Export")
     "FileSystem" = @("FileSystem\FileSystem_Artifacts")
     "FileSystem_Advanced" = @("FileSystem_Advanced\MFT_USN_Collection")
+    # Reads the copies made above (hives, SRUM, $MFT, journal), so it comes after them.
+    "Program_History" = @("Execution\Program_History")
+    # Recycle Bin, networks, routes, clipboard and per-user program traces.
+    "Activity_Traces" = @("FileSystem_Advanced\Activity_Traces")
     "Forensic_Paths" = @("FileSystem_Advanced\Forensic_Paths")
     "USB_Devices" = @("USB_Devices\USB_Device_History")
     "LateralMovement" = @("LateralMovement\Lateral_Movement")
@@ -313,7 +317,7 @@ if ($Phase -ne "All") {
 # phases (RAM image, pagefile, loaded DLLs, $MFT, hives, browsers, packet capture). Same order as a full run.
 $TriagePhases = @("EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
                   "System","EventLogs","Persistence","DefenseEvasion","Privilege","AV_EDR","Defender_History",
-                  "Logon_Deep","LateralMovement","Anti_Forensics","Forensic_Paths")
+                  "Logon_Deep","LateralMovement","Anti_Forensics","Program_History","Activity_Traces","Forensic_Paths")
 if ($Profile -eq "Triage" -and $Phase -eq "All") {
     foreach ($Name in @($ExecutionPlan.Keys)) {
         if ($TriagePhases -notcontains $Name) { $ExecutionPlan.Remove($Name) }
@@ -372,6 +376,17 @@ if ($ShadowsCreated.Count -and (Test-Path $__DFIRRaw)) {
     Import-Module $__DFIRRaw -Force -ErrorAction SilentlyContinue
     Remove-DfirShadows -LogFile $MasterLog
     Write-MasterLog "Removed $($ShadowsCreated.Count) shadow copy(ies) created for this run: $(($ShadowsCreated | ForEach-Object { "$($_.Volume) $($_.ShadowId)" }) -join ', ')"
+}
+
+# Settings of signed-out users were read from loaded copies: unload and delete them.
+$UserCoverage = @()
+if ($Global:DFIR_UserHives) {
+    $UserCoverage = @(Get-DfirUserCoverage)
+    $Copies = @($Global:DFIR_UserHives | Where-Object { $_.Mounts.Count }).Count
+    $Stuck  = @(Dismount-DfirUserHives -Force)
+    if ($Copies) { Write-MasterLog "Unloaded the temporary settings copies of $Copies signed-out user(s)" }
+    foreach ($M in $Stuck) { Write-MasterLog "Temporary registry copy HKU\$M could not be unloaded; Windows drops it at the next restart" "WARN" }
+    foreach ($C in @($UserCoverage | Where-Object { -not $_.Checked })) { Write-MasterLog "User settings NOT checked: $($C.User) ($($C.Note))" "WARN" }
 }
 
 # Correlation
@@ -461,6 +476,7 @@ $Manifest = [PSCustomObject]@{
     ExecutionSummary = [PSCustomObject]@{ TotalScripts=$TotalScripts; Completed=$Completed; Failed=$Failed; Skipped=$Skipped; TotalRuntimeMin=$TotalRuntime }
     # Collector footprint on the evidence volume(s): shadow copies this run created (now removed).
     ShadowCopiesCreated = $ShadowsCreated
+    UserSettingsChecked = $UserCoverage
     ScriptResults    = $Results
     EvidenceFiles    = $EvidenceFiles
     TotalFilesCount  = $EvidenceFiles.Count

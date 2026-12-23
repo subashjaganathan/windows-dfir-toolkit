@@ -53,7 +53,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit modules ---------------------------------------------------
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 Import-Module (Join-Path $PSScriptRoot '..\Infrastructure\DFIR_RawAcquisition.psm1') -Force -ErrorAction Stop
 
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -84,7 +84,7 @@ function Add-HiveResult {
         Source          = $Source
         Exported        = [bool]$main
         OutputFile      = $main
-        SizeBytes       = if ($main) { (Get-Item -LiteralPath $main).Length } else { 0 }
+        SizeBytes       = if ($main) { (Get-Item -LiteralPath $main -Force).Length } else { 0 }
         SHA256          = if ($main) { (Get-FileHash -LiteralPath $main -Algorithm SHA256).Hash } else { "" }
         TransactionLogs = @($Files | Select-Object -Skip 1 | ForEach-Object {
                               [PSCustomObject]@{ File = $_; SHA256 = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash } })

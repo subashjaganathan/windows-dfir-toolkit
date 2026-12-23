@@ -35,7 +35,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin) { Write-Warning "[!] Administrator privileges recommended for full module access." }
 
@@ -110,18 +110,24 @@ foreach ($Proc in Get-Process -ErrorAction SilentlyContinue) {
         $IsFromStaging   = [bool]($StagingPaths  | Where-Object { $_ -and $PathLower.StartsWith($_.ToLower()) })
         $IsSystemProc    = $SystemProcesses -contains $Proc.ProcessName.ToLower()
         # -like substring match: -contains on a string is always false (this check never fired).
-        $HasSuspName     = [bool]($SuspiciousNames | Where-Object { $DllNameLower -like "*$_*" })
+        # "DependencyInjection" is an ordinary Microsoft library in most .NET programs.
+        $HasSuspName     = [bool]($SuspiciousNames | Where-Object { ($DllNameLower -replace 'dependencyinjection') -like "*$_*" })
         $IsUnsigned      = $SigCache[$DllPath] -ne "Valid"
         $InSystemDir     = $PathLower -match '\\windows\\(system32|syswow64|winsxs)\\'
+
+        # Places only Windows can write to: Defender's own folder (must be signed), and Store apps from
+        # Microsoft, whose package is signed as a whole (the last part of the folder name is Microsoft's ID).
+        $IsGuarded = ($PathLower -match '^[a-z]:\\programdata\\microsoft\\windows defender\\platform\\[\d.\-]+\\[^\\]+$' -and -not $IsUnsigned) -or
+                     ($PathLower -match '^[a-z]:\\program files\\windowsapps\\[^\\]+__(cw5n1h2txyewy|8wekyb3d8bbwe)\\')
 
         # Flag on genuine signals only: a known-malicious module name; an unsigned/planted DLL
         # inside a core system process; or an unsigned DLL dropped in a staging/temp location.
         # Unsigned app/dev DLLs under AppData/Program Files are NOT flagged on their own (they
         # are ubiquitous and benign - Python .pyd, Electron, etc.).
-        $Suspicious = $HasSuspName -or
+        $Suspicious = $HasSuspName -or (-not $IsGuarded -and (
                       ($IsSystemProc -and $IsUnsigned -and -not $InSystemDir) -or
                       ($IsSystemProc -and $IsFromStaging) -or
-                      ($IsUnsigned -and $IsFromStaging)
+                      ($IsUnsigned -and $IsFromStaging)))
 
         $Results.Add([PSCustomObject]@{
             CollectionTime  = ([DateTime]::UtcNow).ToString("o")

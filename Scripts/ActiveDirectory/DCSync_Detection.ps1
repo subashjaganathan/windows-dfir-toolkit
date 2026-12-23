@@ -8,7 +8,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -119,12 +119,13 @@ $PSToolSignatures = [System.Collections.Generic.List[PSCustomObject]]::new()
 try {
     $PSFilter = @{ LogName="Microsoft-Windows-PowerShell/Operational"; Id=4104; StartTime=$SinceDate }
     $PSEvents = @(Get-WinEvent -FilterHashtable $PSFilter -ErrorAction SilentlyContinue |
-        Where-Object { $_.Message -match "dcs" + "ync|Invoke-Mi" + "mikatz|lsa" + "dump::dcs" + "ync|Get-DomainUser.*SPN|DC" + "Sync|Replication" })
+        Where-Object { $_.Message -match "dcs" + "ync|Invoke-Mi" + "mikatz|lsa" + "dump::dcs" + "ync|DC" + "Sync|DS-Replication-Get-Changes" } |
+        Where-Object { -not (Test-DfirOwnScript $(try { [string]$_.Properties[2].Value } catch { '' })) })
     foreach ($E in $PSEvents) {
         $PSToolSignatures.Add([PSCustomObject]@{
             TimeCreated = $E.TimeCreated.ToString("o")
             EventID     = $E.Id
-            ScriptText  = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+            ScriptText  = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             RiskLevel   = "CRITICAL"
         })
     }

@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Starts a collection from the USB kit:   sudo bash /path/to/stick/start-linux.sh
+# 1. Checks every file of the kit.  2. Finds the evidence drive.  3. Collects.  4. Checks again.
+# Options: --case ID --investigator NAME --mode quick|full|memory --evidence DIR --unattended --check-only
+# Exit codes: 0 done, 10 kit was changed, 11 no safe place for the evidence, 12 wrong input,
+# 13 the kit was changed during the collection, others from the toolkit.
+set -u
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV ENV CDPATH PYTHONPATH PYTHONHOME PERL5LIB PERL5OPT
+unalias -a
+export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+ROOT="$(cd "$(dirname "$0")" && pwd -P)"
+CASE=""; INV=""; MODE=""; EV=""; ASK=1; ONLY=0
+say() { printf '%s\n' "$*"; }
+die() { local c="$1"; shift; printf '\n[!] %s\n' "$*" >&2; exit "$c"; }
+val() { [ $# -ge 2 ] && [ -n "$2" ] || die 12 "$1 needs a value."; }
+ARGS=("$@")
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --case)         val "$@"; CASE="$2"; shift 2 ;;
+        --investigator) val "$@"; INV="$2";  shift 2 ;;
+        --mode)         val "$@"; MODE="$2"; shift 2 ;;
+        --evidence)     val "$@"; EV="$2";   shift 2 ;;
+        --unattended)   ASK=0; shift ;;
+        --check-only)   ONLY=1; shift ;;
+        *) die 12 "Unknown option: $1" ;;
+    esac
+done
+case "$MODE" in ""|quick|full|memory) ;; *) die 12 "Mode must be quick, full or memory." ;; esac
+
+say ""; say "  HAWK USB KIT - Linux"; say ""
+if [ "$(id -u)" != 0 ] && [ "$ONLY" = 0 ]; then
+    command -v sudo >/dev/null 2>&1 || die 12 "Start this as root. Nothing was collected."
+    say "  Administrator rights are needed. Enter your password if asked."
+    exec sudo bash "$ROOT/start-linux.sh" ${ARGS[@]+"${ARGS[@]}"}
+fi
+command -v sha256sum >/dev/null 2>&1 || die 12 "sha256sum is missing on this machine, so the kit cannot be checked."
+
+# Prints CHANGED/MISSING/ADDED lines. No output means that everything is as it was made.
+check_kit() {
+    [ -s "$ROOT/KIT-MANIFEST.sha256" ] || { say "    MISSING  KIT-MANIFEST.sha256"; return; }
+    (cd "$ROOT" && LC_ALL=C sha256sum -c KIT-MANIFEST.sha256 2>/dev/null) | grep -v ': OK$' | sed 's/^/    CHANGED  /'
+    (cd "$ROOT" && find . \( -path ./Evidence -o -path './System Volume Information' \) -prune -o ! -type d -print) \
+        | sed 's|^\./||' | awk -v m="$ROOT/KIT-MANIFEST.sha256" '
+            BEGIN { while ((getline l < m) > 0) { sub(/^[^ ]*  /, "", l); known[l] = 1 }
+                    known["KIT-MANIFEST.sha256"] = known["HAWK-EVIDENCE.txt"] = 1 }
+            !($0 in known) { print "    ADDED    " $0 }'
+}
+kit_id() { sha256sum < "$ROOT/KIT-MANIFEST.sha256" | cut -c1-64; }
+
+say "[1/4] Checking the kit..."
+BAD=$(check_kit)
+if [ -n "$BAD" ]; then
+    printf '%s\n' "$BAD" | head -20
+    die 10 "This kit is not as it was made. Nothing was run. Use another kit and check this one on your own PC."
+fi
+ID=$(kit_id)
+say "      $(grep -c . "$ROOT/KIT-MANIFEST.sha256") files are unchanged. Kit ID: $(printf '%s' "$ID" | cut -c1-16 | tr a-f A-F | sed 's/..../&-/g; s/-$//')"
+say "      Compare the ID with the one on your label. If it differs, stop."
+[ "$ONLY" = 1 ] && exit 0
+
+say "[2/4] Looking for a place for the evidence..."
+if [ -z "$EV" ]; then
+    N=0
+    while read -r _ m _; do
+        m=$(printf '%b' "$m")                       # spaces are written as \040
+        [ "$m" != / ] && [ -f "$m/HAWK-EVIDENCE.txt" ] || continue
+        [ "$EV" = "$m/Evidence" ] || N=$((N + 1))
+        EV="$m/Evidence"
+    done < /proc/mounts
+    [ "$N" -le 1 ] || die 11 "More than one evidence drive is connected. Keep one, or use --evidence."
+    [ -n "$EV" ] || EV="$ROOT/Evidence"
+fi
+# Never on a disk of the machine itself: that could overwrite deleted files. Checked before
+# anything is made there, on the nearest folder that exists.
+case "$EV" in /*) ;; *) EV="$PWD/$EV" ;; esac
+NEAR="$EV"; while [ ! -d "$NEAR" ]; do NEAR=$(dirname "$NEAR"); done
+DEV=$(stat -c %d "$NEAR")
+for d in / /boot /home /var /usr /etc /opt /srv /tmp /root; do
+    [ -d "$d" ] && [ "$(stat -c %d "$d")" = "$DEV" ] && die 11 "$EV is on a disk of the machine you are examining. That can destroy deleted files. Connect an evidence drive."
+done
+mkdir -p "$EV" 2>/dev/null && [ -d "$EV" ] || die 11 "Cannot write to $EV. If the kit is write-protected (good), connect a second drive prepared as evidence drive."
+EV=$(cd "$EV" && pwd -P)
+( : > "$EV/.write-test" ) 2>/dev/null && rm -f "$EV/.write-test" || die 11 "Cannot write to $EV. If the kit is write-protected (good), connect a second drive prepared as evidence drive."
+FREE=$(df -Pk "$EV" | awk 'NR == 2 { print int($4 / 1048576) }')
+RAM=$(awk '/^MemTotal/ { print int($2 / 1048576) + 1 }' /proc/meminfo)
+FS=$(stat -f -c %T "$EV")
+say "      $EV ($FS, $FREE GB free)"
+case "$EV" in "$ROOT"/*) say "      Tools and evidence share one drive. Two drives are safer: the tools can then stay write-protected." ;; esac
+
+if [ "$ASK" = 1 ]; then
+    while [ -z "$CASE" ]; do read -r -p "      Case number: " CASE || die 12 "No input."; done
+    while [ -z "$INV" ];  do read -r -p "      Your name: " INV || die 12 "No input."; done
+    if [ -z "$MODE" ]; then
+        say "      1 = quick first look   2 = full   3 = full with a copy of the memory (slow, best for malware)"
+        while [ -z "$MODE" ]; do
+            read -r -p "      Choose 1, 2 or 3: " p || die 12 "No input."
+            case "$p" in 1) MODE=quick ;; 2) MODE=full ;; 3) MODE=memory ;; esac
+        done
+    fi
+fi
+[ -n "$CASE" ] && [ -n "$INV" ] && [ -n "$MODE" ] || die 12 "Case, investigator and mode are needed."
+if [ "$MODE" = memory ]; then
+    [ "$FS" = msdos ] && [ "$RAM" -ge 4 ] && die 11 "This drive is FAT32 and cannot hold files over 4 GB. Use an exFAT or NTFS evidence drive for the memory."
+    [ "$FREE" -ge $((RAM + RAM / 10 + 2)) ] || die 11 "The memory needs about $((RAM + RAM / 10 + 2)) GB, only $FREE GB is free."
+fi
+[ "$(df -Pk "$EV" | awk 'NR == 2 { print $4 }')" -ge 204800 ] || die 11 "Less than 200 MB is free."
+
+SAFE=$(printf '%s' "$CASE" | tr -c 'A-Za-z0-9_-' '_' | cut -c1-40)
+OUT="$EV/${SAFE}_$(uname -n | tr -c 'A-Za-z0-9._\n-' '_')_$(date -u +%Y%m%dT%H%M%SZ)"
+say "[3/4] Collecting ($MODE). Leave this window open..."
+set -- --case "$CASE" --investigator "$INV" --output "$OUT"
+[ "$MODE" = quick ] && set -- "$@" --profile triage
+[ "$MODE" = memory ] && set -- "$@" --full-memory
+bash "$ROOT/Kit/Linux/collect.sh" "$@"; CODE=$?
+sync
+
+say "[4/4] Checking the kit again..."
+BAD=$(check_kit); SAME=true
+{ [ -z "$BAD" ] && [ "$(kit_id)" = "$ID" ]; } || SAME=false
+printf '{"Kit":"%s","UnchangedBefore":true,"UnchangedAfter":%s,"Mode":"%s","ExitCode":%s,"Finished":"%s"}\n' \
+    "$ID" "$SAME" "$MODE" "$CODE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$OUT.kit.json"
+sync
+if [ "$SAME" = false ]; then
+    printf '%s\n' "$BAD" | head -20
+    die 13 "Something on this computer changed the kit while it ran. The evidence is in $OUT. Do not use this kit again: format it on a clean PC."
+fi
+say "      Unchanged."; say ""
+if [ "$CODE" = 0 ]; then say "  DONE."; else say "  DONE, but some parts failed (code $CODE). The report says which."; fi
+say "  Evidence: $OUT"
+say "  Next: unmount the drives. On your own PC, run Check-UsbKit.ps1 before you open anything."
+exit "$CODE"
