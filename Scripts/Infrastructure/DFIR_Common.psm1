@@ -172,4 +172,12 @@ function Get-DfirCaseInfo {
     $info
 }
 
+# A program worth a second look: not validly signed AND stored where any user can write.
+# Either one alone is common on a healthy machine.
+function Test-DfirOddProgram {
+    param([string]$Path, [string]$SignatureStatus)
+    ($SignatureStatus -in 'NotSigned', 'HashMismatch', 'NotTrusted') -and
+        ($Path -match '(?i)\\(AppData|Temp|Downloads|Public|PerfLogs|ProgramData|\$Recycle\.Bin)\\')
+}
+
 Export-ModuleMember -Function *

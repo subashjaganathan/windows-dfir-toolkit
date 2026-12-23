@@ -161,4 +161,6 @@ Write-Host "+==============================================================+" -F
 
 # Non-zero exit on failure so CI / scripted handoff can gate on it (safe: this script is run
 # standalone, never dot-sourced by the collection orchestrator).
+# The explicit 0 matters: without it the caller sees the exit code of an earlier command.
 if ($Overall -ne "VERIFIED") { exit 1 }
+exit 0
