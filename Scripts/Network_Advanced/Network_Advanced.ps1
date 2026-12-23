@@ -6,7 +6,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -42,21 +42,17 @@ try {
 # RDP saved connections and bitmap cache
 Write-Host "[*] Collecting RDP history..." -ForegroundColor Cyan
 $RDPHistory = [System.Collections.Generic.List[PSCustomObject]]::new()
-$RDPKey = "HKCU:\SOFTWARE\Microsoft\Terminal Server Client\Servers"
-if (Test-Path $RDPKey) {
-    Get-ChildItem $RDPKey -ErrorAction SilentlyContinue | ForEach-Object {
+foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+    $RDPKey = "$($U.Root)\Software\Microsoft\Terminal Server Client"
+    Get-ChildItem "$RDPKey\Servers" -ErrorAction SilentlyContinue | ForEach-Object {
         $Props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
-        $RDPHistory.Add([PSCustomObject]@{
-            ServerName   = $_.PSChildName
-            UsernameHint = $Props.UsernameHint
-        })
+        $RDPHistory.Add([PSCustomObject]@{ User=$U.User; ServerName=$_.PSChildName; UsernameHint=$Props.UsernameHint; Source="Servers" })
     }
-}
-$RDPMRUKey = "HKCU:\SOFTWARE\Microsoft\Terminal Server Client\Default"
-if (Test-Path $RDPMRUKey) {
-    $RDPMRUProps = Get-ItemProperty $RDPMRUKey -ErrorAction SilentlyContinue
-    $RDPMRUProps.PSObject.Properties | Where-Object { $_.Name -match "^MRU" } | ForEach-Object {
-        $RDPHistory.Add([PSCustomObject]@{ ServerName=$_.Value; Source="MRU" })
+    $RDPMRUProps = Get-ItemProperty "$RDPKey\Default" -ErrorAction SilentlyContinue
+    if ($RDPMRUProps) {
+        $RDPMRUProps.PSObject.Properties | Where-Object { $_.Name -match "^MRU" } | ForEach-Object {
+            $RDPHistory.Add([PSCustomObject]@{ User=$U.User; ServerName=$_.Value; UsernameHint=$null; Source="MRU" })
+        }
     }
 }
 
@@ -75,12 +71,14 @@ Write-Log "RDP history: $($RDPHistory.Count) | RDP Cache files: $($RDPCacheFiles
 Write-Host "[*] Collecting proxy configuration..." -ForegroundColor Cyan
 $ProxySettings = [PSCustomObject]@{
     WinHTTP      = ((netsh winhttp show proxy 2>&1) -join " ")
-    IEProxy      = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue |
-                     Select-Object ProxyEnable, ProxyServer, ProxyOverride, AutoConfigURL
+    IEProxy      = @(foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+                     Get-ItemProperty "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue |
+                         Select-Object @{ N="User"; E={ $U.User } }, ProxyEnable, ProxyServer, ProxyOverride, AutoConfigURL, AutoDetect })
     SystemProxy  = Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue |
                      Select-Object ProxySettingsPerUser, ProxyEnable, ProxyServer
-    WPADEnabled  = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue).AutoDetect
+    WPADEnabled  = $null
 }
+$ProxySettings.WPADEnabled = [bool]@($ProxySettings.IEProxy | Where-Object { $_.AutoDetect -eq 1 }).Count
 
 # DNS cache with suspicious domain detection
 Write-Host "[*] Collecting DNS cache with enrichment..." -ForegroundColor Cyan
@@ -146,4 +144,5 @@ $Hash = Get-FileHash -Path $JsonFile -Algorithm SHA256
 
 Write-Host "[+] Advanced network artifacts collected | WiFi: $($WiFiProfiles.Count) | RDP History: $($RDPHistory.Count) | Suspicious DNS: $($SuspiciousDomains.Count)" -ForegroundColor Green
 Write-Host "[+] JSON: $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

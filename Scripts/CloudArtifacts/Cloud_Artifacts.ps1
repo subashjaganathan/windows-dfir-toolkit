@@ -40,7 +40,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -79,9 +79,10 @@ foreach ($User in $AllUsers) {
             if (-not (Test-Path $ODFolder.FullName)) { continue }
 
             # OneDrive settings registry
-            $ODRegPath = "HKCU:\SOFTWARE\Microsoft\OneDrive\Accounts"
+            $Owner     = Get-DfirUserHives | Where-Object { $_.Readable -and $_.Profile -eq $User.FullName } | Select-Object -First 1
+            $ODRegPath = "$($Owner.Root)\Software\Microsoft\OneDrive\Accounts"
             $Accounts  = @()
-            if (Test-Path $ODRegPath) {
+            if ($Owner -and (Test-Path $ODRegPath)) {
                 $Accounts = @(Get-ChildItem $ODRegPath -ErrorAction SilentlyContinue | ForEach-Object {
                     $Props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
                     [PSCustomObject]@{
@@ -259,7 +260,7 @@ $CloudApps = @(
 
 $AllInstalled = @()
 $AllInstalled += @(Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue)
-$AllInstalled += @(Get-ItemProperty "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue)
+foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) { $AllInstalled += @(Get-ItemProperty "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue) }
 $InstalledCloudApps = @($AllInstalled | Where-Object {
     $App = $_
     $CloudApps | Where-Object { $App.DisplayName -and $App.DisplayName -match $_ }
@@ -315,9 +316,7 @@ if ($IsServer) {
                 TimeCreated = $E.TimeCreated.ToString("o")
                 EventID     = $E.Id
                 Level       = $E.LevelDisplayName
-                Message     = ($E.Message -replace "
-?
-"," ").Substring(0,[Math]::Min(200,$E.Message.Length))
+                Message     = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{200}).+$', '$1')
             })
         }
         Write-Log ("DFS replication events: " + $DFSEvents.Count)
@@ -360,4 +359,5 @@ $Hash = Get-FileHash -Path $JsonFile -Algorithm SHA256
 Write-Host "[+] Cloud artifacts collected" -ForegroundColor Green
 Write-Host "    OneDrive: $($OneDriveData.Count) | Teams: $($TeamsData.Count) | Cloud Creds: $($AzureCredData.Count)" -ForegroundColor Cyan
 Write-Host "[+] JSON: $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

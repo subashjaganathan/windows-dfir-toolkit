@@ -33,7 +33,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -81,7 +81,7 @@ foreach ($Target in $LogTargets) {
                 Level        = $Evt.LevelDisplayName
                 Source       = $Evt.ProviderName
                 Computer     = $Evt.MachineName
-                Message      = ($Evt.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(800,$Evt.Message.Length))
+                Message      = ("$($Evt.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{800}).+$', '$1')
                 RecordID     = $Evt.RecordId
             })
         }

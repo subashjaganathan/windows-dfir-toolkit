@@ -40,7 +40,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -115,7 +115,6 @@ $HelloEnrollment = [System.Collections.Generic.List[PSCustomObject]]::new()
 Get-ChildItem "C:\Users" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
     $UserName = $_.Name
     $NgcPath  = "$($_.FullName)\AppData\Local\Microsoft\Ngc"
-    $PinPath  = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI\NgcPin"
 
     $HasNGC   = Test-Path $NgcPath -ErrorAction SilentlyContinue
     $NgcCount = if ($HasNGC) { (Get-ChildItem $NgcPath -Recurse -ErrorAction SilentlyContinue).Count } else { 0 }

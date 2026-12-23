@@ -6,7 +6,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -50,13 +50,15 @@ foreach ($User in $AllUsers) {
 # Outlook profiles and account config
 Write-Host "[*] Collecting Outlook profile configuration..." -ForegroundColor Cyan
 $OutlookProfiles = [System.Collections.Generic.List[PSCustomObject]]::new()
-$OLProfileKey = "HKCU:\SOFTWARE\Microsoft\Office\*\Outlook\Profiles"
-Get-ChildItem $OLProfileKey -ErrorAction SilentlyContinue | ForEach-Object {
+$OfficeUsers = @(Get-DfirUserHives | Where-Object { $_.Readable })
+foreach ($U in $OfficeUsers) {
+Get-ChildItem "$($U.Root)\Software\Microsoft\Office\*\Outlook\Profiles" -ErrorAction SilentlyContinue | ForEach-Object {
     $ProfileName = $_.PSChildName
     Get-ChildItem $_.PSPath -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
         $Props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
         if ($Props."Account Name") {
             $OutlookProfiles.Add([PSCustomObject]@{
+                User         = $U.User
                 Profile      = $ProfileName
                 AccountName  = $Props."Account Name"
                 EmailAddress = $Props."Email"
@@ -65,14 +67,15 @@ Get-ChildItem $OLProfileKey -ErrorAction SilentlyContinue | ForEach-Object {
         }
     }
 }
+}
 
 # Office Recent files and macro settings
 Write-Host "[*] Collecting Office recent files and macro settings..." -ForegroundColor Cyan
 $OfficeApps = @("Word","Excel","PowerPoint","Access","OneNote")
 $OfficeData = [System.Collections.Generic.List[PSCustomObject]]::new()
+foreach ($U in $OfficeUsers) {
 foreach ($App in $OfficeApps) {
-    $RecentKey = "HKCU:\SOFTWARE\Microsoft\Office\*\$App\File MRU"
-    $MacroKey  = "HKCU:\SOFTWARE\Microsoft\Office\*\$App\Security"
+    $RecentKey = "$($U.Root)\Software\Microsoft\Office\*\$App\File MRU"
     Get-ChildItem $RecentKey -ErrorAction SilentlyContinue | ForEach-Object {
         $Props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
         $Files = @($Props.PSObject.Properties | Where-Object { $_.Name -match "^Item" } | ForEach-Object { $_.Value -replace "^\[.+\]\*","" })
@@ -85,6 +88,7 @@ foreach ($App in $OfficeApps) {
                 $MacroSetting= $MacroProps.VBAWarnings
             } catch {}
             $OfficeData.Add([PSCustomObject]@{
+                User          = $U.User
                 Application   = $App
                 RecentFiles   = $Files
                 RecentCount   = $Files.Count
@@ -94,16 +98,19 @@ foreach ($App in $OfficeApps) {
         }
     }
 }
+}
 
 # Office trusted locations
 Write-Host "[*] Checking Office Trusted Locations..." -ForegroundColor Cyan
 $TrustedLocations = [System.Collections.Generic.List[PSCustomObject]]::new()
+foreach ($U in $OfficeUsers) {
 foreach ($App in $OfficeApps) {
-    Get-ChildItem "HKCU:\SOFTWARE\Microsoft\Office\*\$App\Security\Trusted Locations" -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-ChildItem "$($U.Root)\Software\Microsoft\Office\*\$App\Security\Trusted Locations" -ErrorAction SilentlyContinue | ForEach-Object {
         Get-ChildItem $_.PSPath -ErrorAction SilentlyContinue | ForEach-Object {
             $Props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
             if ($Props.Path) {
                 $TrustedLocations.Add([PSCustomObject]@{
+                    User           = $U.User
                     Application    = $App
                     Path           = $Props.Path
                     AllowSubFolders= $Props.AllowSubFolders
@@ -113,6 +120,7 @@ foreach ($App in $OfficeApps) {
             }
         }
     }
+}
 }
 
 # Recently opened Office files with macro indicators
@@ -194,4 +202,5 @@ $Hash = Get-FileHash -Path $JsonFile -Algorithm SHA256
 
 Write-Host "[+] Email/Office artifacts collected | PST/OST: $($OutlookFiles.Count) | Macro Files: $($MacroFiles.Count) | JumpLists: $($JumpLists.Count)" -ForegroundColor Green
 Write-Host "[+] JSON: $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"

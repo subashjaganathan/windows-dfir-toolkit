@@ -43,7 +43,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -60,9 +60,13 @@ Write-Log "Threat hunting collection started"
 # -- COM Hijacking (HKCU overrides HKLM) ---------------------------------------
 Write-Host "[*] Checking COM hijacking indicators..." -ForegroundColor Cyan
 $COMHijacks = [System.Collections.Generic.List[PSCustomObject]]::new()
+function Get-DfirComServer($Path, $User) {
+    $k = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if ($k) { try { Expand-DfirUserPath "$($k.GetValue('', '', 'DoNotExpandEnvironmentNames'))" $User } finally { $k.Dispose() } }
+}
 try {
-    if (Test-Path "HKCU:\Software\Classes\CLSID") {
-        Get-ChildItem "HKCU:\Software\Classes\CLSID" -ErrorAction SilentlyContinue | ForEach-Object {
+    foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable -and $_.Classes })) {
+        Get-ChildItem "$($U.Classes)\CLSID" -ErrorAction SilentlyContinue | ForEach-Object {
             $CLSID = $_.PSChildName
             $HKLMPath = "HKLM:\Software\Classes\CLSID\$CLSID"
             $InprocKey= "$($_.PSPath)\InprocServer32"
@@ -70,8 +74,8 @@ try {
             # Parenthesise each Test-Path: '-or' is not a Test-Path parameter, so the
             # unparenthesised form bound '-or'/the second path as arguments to the first call.
             if ((Test-Path $InprocKey) -or (Test-Path $LocalSrv)) {
-                $HKCUVal = (Get-ItemProperty $InprocKey -ErrorAction SilentlyContinue)."(default)"
-                if (-not $HKCUVal) { $HKCUVal = (Get-ItemProperty $LocalSrv -ErrorAction SilentlyContinue)."(default)" }
+                $HKCUVal = Get-DfirComServer $InprocKey $U
+                if (-not $HKCUVal) { $HKCUVal = Get-DfirComServer $LocalSrv $U }
                 $OverridesHKLM = Test-Path $HKLMPath
 
                 # Resolve the server binary: expand env vars, strip quotes/arguments.
@@ -92,12 +96,17 @@ try {
                 # HKLM CLSID and the server binary is NOT in a trusted system location.
                 # Benign per-user COM registration (Office, browsers, .NET) is extremely common,
                 # so only record genuine candidates to keep the report free of false positives.
-                if ($OverridesHKLM -and -not $InSystemLoc) {
+                # When both point to the same program, nothing was redirected: the app registered itself twice.
+                $Machine = @("$HKLMPath\InprocServer32", "$HKLMPath\LocalServer32" | ForEach-Object { Get-DfirComServer $_ $U } | Where-Object { $_ })
+                $SameServer = $ServerPath -and @($Machine | Where-Object { [Environment]::ExpandEnvironmentVariables("$_").IndexOf($ServerPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
+                if ($OverridesHKLM -and -not $InSystemLoc -and -not $SameServer) {
                     $COMHijacks.Add([PSCustomObject]@{
                         CLSID            = $CLSID
-                        HKCUPath         = $_.PSPath
+                        User             = $U.User
+                        HKCUPath         = Get-DfirRealKey $_.PSPath
                         HKCUValue        = $HKCUVal
                         ServerPath       = $ServerPath
+                        MachineValue     = $Machine -join ' | '
                         OverridesHKLM    = $OverridesHKLM
                         InSystemLocation = $InSystemLoc
                         Suspicious       = $true
@@ -247,8 +256,8 @@ $SpoolerConfig = [PSCustomObject]@{
 Write-Host "[*] Collecting installed software..." -ForegroundColor Cyan
 $RegPaths = @(
     "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-    "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+    foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) { "$($U.Root)\Software\Microsoft\Windows\CurrentVersion\Uninstall" }
 )
 $DaysBack  = if ($env:DFIR_DAYS) { [int]$env:DFIR_DAYS } else { 30 }
 $SinceDate = (Get-Date).AddDays(-$DaysBack)
@@ -302,6 +311,7 @@ $Evidence = [PSCustomObject]@{
     ChainOfCustody     = [PSCustomObject]@{ CaseNumber=$CaseNum; Hostname=$Hostname; CollectedAt=([DateTime]::UtcNow).ToString("o"); ToolVersion=$Global:DFIR_ToolVersion }
     ArtifactType       = "ThreatHunting"
     COMHijackCandidates= $COMHijacks
+    UsersChecked       = @(Get-DfirUserCoverage)
     UACConfig          = $UACConfig
     DefenderExclusions = $DefenderExclusions
     LOLBASHits         = $LOLBASHits
@@ -327,4 +337,5 @@ Write-Host "[+] Threat hunting complete" -ForegroundColor Green
 Write-Host "    COM Hijacks: $($COMHijacks.Count) | LOLBAS Hits: $($LOLBASHits.Count) | Recent Installs: $($RecentlyInstalled.Count)" -ForegroundColor Cyan
 Write-Host "    UAC Disabled: $($UACConfig.UACDisabled) | Defender Exclusions: $($DefenderExclusions.ExclusionPath.Count + $DefenderExclusions.ExclusionProcess.Count)" -ForegroundColor Cyan
 Write-Host "[+] JSON: $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"
