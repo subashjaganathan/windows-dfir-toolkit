@@ -525,7 +525,7 @@ $env:VT_API_KEY = "your-virustotal-api-key"
 | DFIR_CASE | Case number for chain of custody | CASE-YYYYMMDD-HHMMSS |
 | DFIR_INV | Investigator name | Current Windows username |
 | DFIR_DAYS | Event log lookback days | 30 |
-| VT_API_KEY | VirusTotal API key | None (prompts if missing) |
+| VT_API_KEY | VirusTotal API key | None (lookup is skipped) |
 | DFIR_WINPMEM_SHA256 | Known-good WinPmem hash to pin/verify before RAM capture | None (unverified, warns) |
 | DFIR_COPY_PAGEFILE | Set to `1` to raw-capture pagefile/hiberfil/swapfile via VSS (large) | 0 (metadata only) |
 | DFIR_ADD_AV_EXCLUSION | Set to `1` to auto-add a Defender exclusion (modifies state) | 0 (guidance only) |
@@ -1489,6 +1489,10 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
 
 **More evidence**
 - `Program_History` reads Amcache, ShimCache, SRUM network use, jump lists, the file table and the change journal.
+- **Fixed: short event texts with line breaks could stop a script part-way**, so a whole list of events was missing
+  (PowerShell, system, Defender, Office, SQL Server, cloud, backup, domain controller events).
+- **Fixed: near the end, a run in an open window waited for a VirusTotal key** and stood still until somebody pressed
+  Enter. The key is now only read from `VT_API_KEY`.
 - **USB kit** (`USB_Kit`): one stick for Windows and Linux that checks itself before and after each run.
 - `Activity_Traces` reads the Recycle Bin, networks joined, routes, clipboard, MuiCache, the compatibility list,
   switched-off autostarts, `.rdp` files, addresses fetched by Windows, the Defender text log and the time zone.

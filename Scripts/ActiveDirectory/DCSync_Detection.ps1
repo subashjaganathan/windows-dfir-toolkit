@@ -125,7 +125,7 @@ try {
         $PSToolSignatures.Add([PSCustomObject]@{
             TimeCreated = $E.TimeCreated.ToString("o")
             EventID     = $E.Id
-            ScriptText  = ($E.Message -split "`r?`n" -join " ").Substring(0,[Math]::Min(300,$E.Message.Length))
+            ScriptText  = ("$($E.Message)" -replace '\r?\n', ' ' -replace '(?s)^(.{300}).+$', '$1')
             RiskLevel   = "CRITICAL"
         })
     }
