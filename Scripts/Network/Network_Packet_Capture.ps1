@@ -57,7 +57,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.1' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
 
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
@@ -403,7 +403,17 @@ if (-not $ConversionResult.Success) {
         Write-OK "etl2pcapng already in Tools folder"
     }
 
-    # Run conversion
+    # Run conversion. This starts a program as administrator, so record exactly which one, and
+    # refuse a downloaded copy that Microsoft did not sign.
+    if (Test-Path $Etl2PcapNg) {
+        $sig = Get-AuthenticodeSignature -LiteralPath $Etl2PcapNg
+        Write-Log "etl2pcapng SHA256 $((Get-FileHash -LiteralPath $Etl2PcapNg).Hash), signature $($sig.Status): $($sig.SignerCertificate.Subject)"
+        if ($DownloadSuccess -and ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation')) {
+            Write-Warn "Downloaded etl2pcapng is not signed by Microsoft - removed, keeping raw .etl"
+            Write-Log "Downloaded etl2pcapng rejected: not signed by Microsoft" "WARN"
+            Remove-Item -LiteralPath $Etl2PcapNg -Force
+        }
+    }
     if (Test-Path $Etl2PcapNg) {
         try {
             Write-Banner "Converting ETL to PCAPNG..."

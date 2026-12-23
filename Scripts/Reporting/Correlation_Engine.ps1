@@ -40,25 +40,25 @@ $ErrorActionPreference = "Continue"
 
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.1' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.2' }
 
 $BasePath = if ($EvidencePath) { $EvidencePath } elseif ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" }
-$CaseNum  = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd)" }
+$CaseInfo = Get-DfirCaseInfo $BasePath
+$CaseNum  = $CaseInfo.CaseNumber
 $Stamp    = Get-Date -Format "yyyyMMdd_HHmmss"
 $LogFile  = Join-Path $BasePath "Correlation_Engine_Execution.log"
 function Write-Log { param([string]$M,[string]$L="INFO") Add-Content $LogFile "$(Get-Date -Format o) [$L] :: $M" }
 
 # --- load evidence (latest file per ArtifactType) ------------------------------------
 $Evidence = @{}
-$HostName = $env:COMPUTERNAME
+$HostName = $CaseInfo.SafeHost
 foreach ($f in @(Get-ChildItem $BasePath -Filter '*.json' -File -ErrorAction SilentlyContinue |
-                 Where-Object { $_.Name -notmatch '\.hash\.json$|^Evidence_|^Correlation_Findings_|^IR_Report|^Collector_Footprint_' } |
+                 Where-Object { $_.Name -notmatch '\.hash\.json$|^Evidence_|^Correlation_Findings_|^Risk_Findings_|^IR_Report|^Collector_Footprint_' } |
                  Sort-Object LastWriteTime)) {
     try {
         $j = [IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json -ErrorAction Stop
         if ($j.ArtifactType) {
             $Evidence[$j.ArtifactType] = $j
-            if ($j.ChainOfCustody -and $j.ChainOfCustody.Hostname) { $HostName = $j.ChainOfCustody.Hostname }
         }
     } catch {}
 }
