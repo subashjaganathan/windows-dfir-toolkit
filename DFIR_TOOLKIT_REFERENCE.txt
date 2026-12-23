@@ -1212,5 +1212,5 @@ v1.0 (Initial Public Release)
   Tool Created by Subash J
   LinkedIn: https://www.linkedin.com/in/subash-j/
   GitHub  : https://github.com/DFIR-Hawk/windows-dfir-toolkit
-  Free. Open Source. No Dependencies. Court Ready.
+  Free. Open Source. No Dependencies. Verifiable output.
 ================================================================================

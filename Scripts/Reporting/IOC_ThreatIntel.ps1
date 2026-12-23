@@ -214,9 +214,6 @@ foreach ($F in $EvidenceFiles) {
             }
 
             "Network_Advanced" {
-                foreach ($W in $Data.WiFiProfiles) {
-                    if ($W.SSID) { $IOCDomains.Add("wifi:$($W.SSID)") | Out-Null }
-                }
                 foreach ($R in $Data.RDPHistory) {
                     if ($R.ServerName -and ((Is-ValidDomain $R.ServerName) -or (Is-PublicIP $R.ServerName))) {
                         if (Is-PublicIP $R.ServerName) { $IOCIPs.Add($R.ServerName) | Out-Null }
@@ -260,6 +257,21 @@ foreach ($F in $EvidenceFiles) {
                         Detail="RC4 TGS from $($K.ClientAddress) by $($K.RequestedBy)"
                         Source="Kerberoasting"; Severity="HIGH"
                     })
+                }
+            }
+
+            # What the correlation engine tied to an attack comes first.
+            "CorrelationFindings" {
+                foreach ($Fi in $Data.Findings) {
+                    $Text = @($Fi.Title, $Fi.Summary) + @($Fi.Evidence | ForEach-Object { $_.Detail }) -join "`n"
+                    foreach ($I in @(Get-DfirTextIndicators $Text)) {
+                        switch ($I.Type) {
+                            "IP"     { if (Is-PublicIP $I.Value) { $IOCIPs.Add($I.Value) | Out-Null } }
+                            "Domain" { if (Is-ValidDomain $I.Value) { $IOCDomains.Add($I.Value) | Out-Null } }
+                            "SHA256" { $IOCSHA256.Add($I.Value) | Out-Null }
+                        }
+                        $SuspiciousItems.Add([PSCustomObject]@{ Type=$(if ($I.Type -eq "IP") { "SuspiciousConnection" } else { "AttackChain" }); IOC=$I.Value; Detail=$Fi.Title; Source="Correlation $($Fi.RuleId)"; Severity=$Fi.Severity })
+                    }
                 }
             }
 
@@ -366,7 +378,7 @@ if (-not $SkipVT -and $APIKey) {
     $AllHashes       = @($IOCSHA256 | Where-Object { $_ -and $_.Length -eq 64 } | Sort-Object)
     $PriorityIPs     = @($SuspiciousItems | Where-Object { $_.Type -in @("SuspiciousConnection","BruteForce","SuspiciousLogon") } | ForEach-Object { $_.IOC } | Where-Object { Is-PublicIP $_ })
     $AllIPs          = @($IOCIPs)
-    $AllDomains      = @($IOCDomains | Where-Object { $_ -notmatch "^wifi:" })
+    $AllDomains      = @($IOCDomains)
 
     # Merge priority first, then rest, deduplicated (Select-Object -Unique keeps first-seen
     # order, so priority items survive the cap). Capture full de-duped counts BEFORE capping
@@ -525,7 +537,7 @@ a{color:#2563eb;text-decoration:none}
 <table><thead><tr><th>Type</th><th>IOC</th><th>Verdict</th><th>Detections</th><th>Country</th><th>Tags</th><th>Link</th></tr></thead>
 <tbody>$VTRows</tbody></table></div>
 <div class="section">
-<div class="section-header">Raw IOC List</div>
+<div class="section-header">All values seen (not assessed: most belong to normal programs)</div>
 <table><thead><tr><th>Type</th><th>Value</th></tr></thead><tbody>
 $(foreach($IP in $IOCIPs){"<tr><td>IP</td><td style='font-family:monospace;font-size:11px'>$(HtmlEnc $IP)</td></tr>"})
 $(foreach($D2 in $IOCDomains){"<tr><td>Domain</td><td style='font-family:monospace;font-size:11px'>$(HtmlEnc $D2)</td></tr>"})

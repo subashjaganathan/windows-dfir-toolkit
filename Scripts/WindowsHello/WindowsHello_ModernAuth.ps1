@@ -115,7 +115,6 @@ $HelloEnrollment = [System.Collections.Generic.List[PSCustomObject]]::new()
 Get-ChildItem "C:\Users" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
     $UserName = $_.Name
     $NgcPath  = "$($_.FullName)\AppData\Local\Microsoft\Ngc"
-    $PinPath  = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI\NgcPin"
 
     $HasNGC   = Test-Path $NgcPath -ErrorAction SilentlyContinue
     $NgcCount = if ($HasNGC) { (Get-ChildItem $NgcPath -Recurse -ErrorAction SilentlyContinue).Count } else { 0 }

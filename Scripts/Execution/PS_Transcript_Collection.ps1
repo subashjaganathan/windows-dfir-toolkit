@@ -37,12 +37,14 @@ if (Test-Path $PSPolicyKey) {
     $TranscriptConfig.MachineEnabled   = ($Props.EnableTranscripting -eq 1)
     $TranscriptConfig.MachineOutputDir = $Props.OutputDirectory
 }
-$PSPolicyKeyUser = "HKCU:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\Transcription"
-if (Test-Path $PSPolicyKeyUser) {
-    $Props2 = Get-ItemProperty $PSPolicyKeyUser -ErrorAction SilentlyContinue
-    $TranscriptConfig.UserEnabled   = ($Props2.EnableTranscripting -eq 1)
-    $TranscriptConfig.UserOutputDir = $Props2.OutputDirectory
+$UserTranscriptDirs = @()
+foreach ($U in @(Get-DfirUserHives | Where-Object { $_.Readable })) {
+    $Props2 = Get-ItemProperty "$($U.Root)\Software\Policies\Microsoft\Windows\PowerShell\Transcription" -ErrorAction SilentlyContinue
+    if (-not $Props2) { continue }
+    if ($Props2.EnableTranscripting -eq 1) { $TranscriptConfig.UserEnabled = $true }
+    if ($Props2.OutputDirectory) { $UserTranscriptDirs += Expand-DfirUserPath $Props2.OutputDirectory $U }
 }
+$TranscriptConfig.UserOutputDir = $UserTranscriptDirs -join '; '
 
 Write-Log "Transcription: Machine=$($TranscriptConfig.MachineEnabled) | Dir=$($TranscriptConfig.MachineOutputDir)"
 
@@ -53,9 +55,7 @@ $SearchPaths = [System.Collections.Generic.List[string]]::new()
 if ($TranscriptConfig.MachineOutputDir -and (Test-Path $TranscriptConfig.MachineOutputDir)) {
     $SearchPaths.Add($TranscriptConfig.MachineOutputDir)
 }
-if ($TranscriptConfig.UserOutputDir -and (Test-Path $TranscriptConfig.UserOutputDir)) {
-    $SearchPaths.Add($TranscriptConfig.UserOutputDir)
-}
+foreach ($D in $UserTranscriptDirs) { if (Test-Path -LiteralPath $D) { $SearchPaths.Add($D) } }
 
 # Default locations
 $DefaultPaths = @(
@@ -157,4 +157,5 @@ $Hash = Get-FileHash $JsonFile -Algorithm SHA256
 Write-Host "[+] PS Transcript collection complete | Found: $($Transcripts.Count) | Suspicious: $($SuspiciousTranscripts.Count)" -ForegroundColor Green
 Write-Host "[+] Output: $OutDir" -ForegroundColor Green
 Write-Host "[+] JSON  : $JsonFile" -ForegroundColor Green
+Dismount-DfirUserHives | Out-Null
 Write-Log "Completed"
