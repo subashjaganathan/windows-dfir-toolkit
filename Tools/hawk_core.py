@@ -387,7 +387,7 @@ def analyse(case):
         sure = {"high": "High: several strong or known-bad signs agree.",
                 "medium": "Medium: there is one strong sign, or several weaker ones.",
                 "low": "Low: the signs are weak or few."}.get(case.get("confidence"), "")
-        note = level in ("low", "medium") and any("Ransom_Note" in f["title"] for f in sus)
+        note = level in ("low", "medium") and any("ransom-note" in f["title"].lower().replace("_", "-") for f in sus)
         if note:
             head = "This reads like a ransom note. The text cannot harm you, but files on the computer it came from may be locked."
         if level == "info":
