@@ -93,12 +93,19 @@ $Pipeline = @(
     @{ Name = "IOC threat-intel (VT)";   Path = "Scripts\Reporting\IOC_ThreatIntel.ps1" }
 )
 
+# Evidence from an older toolkit version: the copied files are there, but nobody read them yet.
+$copies = @(Get-ChildItem $env:DFIR_OUTPUT -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(RegistryHives|MFT_USN|AppUsage_History)_' })
+if ($copies -and -not (Get-ChildItem $env:DFIR_OUTPUT -Filter 'Program_History_*.json' -ErrorAction SilentlyContinue)) {
+    $Pipeline = @(@{ Name = "Program and file history"; Path = "Scripts\Execution\Program_History.ps1"; Args = @{ EvidencePath = $env:DFIR_OUTPUT } }) + $Pipeline
+}
+
 $ok = 0; $failed = 0
 foreach ($step in $Pipeline) {
     $script = Join-Path $ToolkitRoot $step.Path
     Write-Host "--- $($step.Name) ---" -ForegroundColor Magenta
     if (-not (Test-Path $script)) { Write-Warning "  [!] Not found: $($step.Path)"; $failed++; continue }
-    try { & $script; Write-Host "  [+] $($step.Name) complete" -ForegroundColor Green; $ok++ }
+    $with = if ($step.Args) { $step.Args } else { @{} }
+    try { & $script @with; Write-Host "  [+] $($step.Name) complete" -ForegroundColor Green; $ok++ }
     catch { Write-Host "  [!] $($step.Name) failed: $_" -ForegroundColor Red; $failed++ }
     Write-Host ""
 }

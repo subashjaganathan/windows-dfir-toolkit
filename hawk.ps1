@@ -38,7 +38,7 @@ try {
     elseif ($a.Count -eq 3 -and $a[0] -eq 'compare') { Compare-HawkCase $a[1] $a[2] }
     else {
         Write-Host 'Without Python these work: summary DIR, ask "QUESTION" DIR, compare OLD NEW.'
-        Write-Host 'For --ai, platform, ui and mcp, install Python 3.6 or newer from python.org.'
+        Write-Host 'For note, memory, platform, ui, mcp, --word and --ai, install Python 3.6 or newer from python.org.'
         exit 2
     }
 } catch { Write-Host "[!] $($_.Exception.Message)" -ForegroundColor Red; exit 1 }

@@ -8,6 +8,8 @@ it never runs a sample and never changes evidence.
     summary   what was found, how serious it is and what to do next
     ask       answer a question about a finished case
     compare   what changed between two collections
+    note      write down scope, decisions and the review, kept beside the evidence
+    memory    run Volatility 3 on a memory image, or read its saved results
     platform  one page that brings several machines and scans together
     ui        an easy local web page for all of the above
     mcp       let an AI assistant read the cases over the Model Context Protocol
@@ -24,18 +26,24 @@ import glob
 import hashlib
 import hmac
 import html
+import importlib.util
+import io
 import ipaddress
 import json
 import os
 import re
 import secrets
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 import webbrowser
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -124,13 +132,28 @@ def _finding(fid, title, severity, suspicious, source, detail="", tech=(), categ
             "suspicious": bool(suspicious), "posture": bool(posture),
             "source": _clean(source, 80), "detail": _clean(detail, 1200),
             "techniques": tech, "tactic": _tactic(tech, category),
-            "time": _clean(when, 40), "steps": [_clean(s, 300) for s in steps if s]}
+            "time": _clean(when, 40) if isinstance(when, str) else "", "steps": [_clean(s, 300) for s in steps if s]}
 
 
 def _new_case(tool, path):
     return {"tool": tool, "path": path, "host": "", "case": "", "collected_at": "",
             "tool_version": "", "findings": [], "notes": [], "sources": [],
-            "inventory": {}, "sha256": ""}
+            "inventory": {}, "sha256": "", "addresses": set(), "accounts": set()}
+
+
+def _private_ips(text):
+    """Internal addresses in a text. They name machines; they are not proof of anything."""
+    out = set()
+    for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", str(text or "")):
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        # Real private ranges only: is_private also covers documentation addresses.
+        if ip.startswith(("10.", "192.168.")) or re.match(r"172\.(1[6-9]|2\d|3[01])\.", ip):
+            if not (a.is_loopback or a.is_unspecified or ip.endswith((".0", ".255"))):
+                out.add(ip)
+    return out
 
 
 def _load_linux(path, docs):
@@ -153,7 +176,14 @@ def _load_linux(path, docs):
                 f.get("id"), f.get("description"), f.get("severity"), f.get("is_suspicious"),
                 collector, json.dumps(data, ensure_ascii=False) if data else "",
                 f.get("mitre_techniques") or [], f.get("subcategory") or f.get("category"),
-                f.get("timestamp")))
+                f.get("event_time")))
+            if collector == "network" and f.get("subcategory") == "interfaces" and isinstance(data, dict):
+                case["addresses"] |= _private_ips(data.get("addresses"))
+            if collector == "users" and isinstance(data, dict):
+                case["accounts"].update(_clean(data[k], 80) for k in ("user", "username") if isinstance(data.get(k), str))
+            kind = _clean(f.get("event_time_kind"), 40)
+            if case["findings"][-1]["time"] and kind and kind != "event":
+                case["findings"][-1]["time_kind"] = kind
             if collector in ("persistence", "users", "kernel", "forensic_paths"):
                 label = "%s / %s" % (collector, f.get("subcategory"))
                 rows = case["inventory"].setdefault(_clean(label, 120), set())
@@ -190,7 +220,7 @@ def _load_windows(path, docs):
         for i, f in enumerate(rows):
             if not isinstance(f, dict) or not f.get("Severity"):
                 continue
-            if kind == "RiskFindings" and str(f.get("Category", "")).startswith(("Correlated", "Forensic paths")):
+            if kind == "RiskFindings" and str(f.get("Category", "")).startswith(("Correlated", "Forensic paths", "Activity traces")):
                 continue
             title = f.get("Title") or f.get("Finding") or f.get("Description")
             if not title:
@@ -214,6 +244,14 @@ def _load_windows(path, docs):
                                                not in (None, "")), 400))
     case["users"] = {_clean(r["User"], 80) for r in (latest.get("ForensicPaths") or {}).get("Data") or []
                      if isinstance(r, dict) and r.get("User")}
+    case["accounts"] |= case["users"] | {_clean(r.get("UserName"), 80) for r in
+                                         (latest.get("LocalUsersAndGroups") or {}).get("Users") or [] if isinstance(r, dict)}
+    for r in (latest.get("NetworkConnections") or {}).get("Data") or []:
+        if isinstance(r, dict):
+            case["addresses"] |= _private_ips(r.get("LocalAddress"))
+    for r in (latest.get("SystemInformation") or {}).get("NetworkAdapters") or []:
+        if isinstance(r, dict):
+            case["addresses"] |= _private_ips(r.get("IPv4"))
     if "RiskFindings" not in latest:
         case["notes"].append("This collection was made before v1.2, so its risk findings were "
                              "not saved. Run Analyze-Evidence.ps1 on it to add them.")
@@ -249,6 +287,185 @@ def _load_scan(path, doc):
     return case
 
 
+MEMORY = "Memory analysis"
+
+
+def _rows(doc, name):
+    """Rows of one Volatility plugin, sub-rows included. None: it did not run or failed."""
+    p = (doc.get("plugins") or {}).get(name)
+    if not isinstance(p, dict) or not isinstance(p.get("rows"), list):
+        return None
+    out, todo = [], list(reversed(p["rows"]))
+    while todo:
+        r = todo.pop()
+        if isinstance(r, dict):
+            out.append(r)
+            kids = r.get("__children")
+            todo += reversed([c for c in kids if isinstance(c, dict)] if isinstance(kids, list) else [])
+    return out
+
+
+def _num(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return -1
+
+
+def _load_memory(path, doc):
+    """Findings from saved Volatility 3 results. Fixed rules; nothing is run."""
+    case = _new_case(MEMORY, path)
+    image = doc.get("image") if isinstance(doc.get("image"), dict) else {}
+    case["host"] = _clean(doc.get("host") or image.get("name"), 160)
+    case["case"], case["tool_version"] = _clean(doc.get("case"), 80), _clean(doc.get("volatility"), 40)
+    case["collected_at"], case["memory_image"] = _clean(doc.get("memory_time") or doc.get("made_at"), 40), image
+    rules, windows = KNOW["memory"], doc.get("os") == "windows"
+    pre = "windows." if windows else "linux."
+    out, seen = case["findings"], {}
+
+    def rx(name, text):
+        return re.search(rules[name], str(text or ""), re.I)
+
+    def add(rule, title, sev, detail, tech, when="", category=""):
+        seen[rule] = seen.get(rule, 0) + 1
+        out.append(_finding("%s-%03d" % (rule, seen[rule]), title, sev, sev in ("medium", "high", "critical"), "memory",
+                            detail, tech, category, when))
+
+    for name, p in sorted((doc.get("plugins") or {}).items()):
+        if isinstance(p, dict) and isinstance(p.get("rows"), list):
+            case["sources"].append(_clean(name, 60))
+        else:
+            case["notes"].append(_clean("%s could not be read: %s" % (name, (p or {}).get("error") if isinstance(p, dict) else "damaged"), 400))
+
+    procs = {}
+    for r in _rows(doc, pre + "pslist") or []:
+        procs[_num(r.get("PID"))] = {"name": str(r.get("ImageFileName") or r.get("COMM") or ""), "ppid": _num(r.get("PPID")),
+                                     "start": r.get("CreateTime") or r.get("CREATION TIME") or "", "end": r.get("ExitTime"), "args": ""}
+    for r in _rows(doc, pre + ("cmdline" if windows else "psaux")) or []:
+        pid = _num(r.get("PID"))
+        args = r.get("Args") or r.get("ARGS") or ""
+        if pid in procs and "required memory at" not in str(args).lower():
+            procs[pid]["args"] = str(args)
+    who = lambda pid: "%s (PID %s)" % (procs.get(pid, {}).get("name") or "unknown", pid)
+    label = "process in memory"
+    case["inventory"][label] = {_clean("%s | %s" % (p["name"], p["args"]), 300) for p in procs.values()}
+
+    # 1. In memory but missing from the system's own list. Ended programs are normal leftovers.
+    for r in _rows(doc, pre + "psscan") or []:
+        pid = _num(r.get("PID"))
+        if pid in procs or pid <= 0 or not procs:
+            continue
+        name = str(r.get("ImageFileName") or r.get("COMM") or "")
+        if windows and (r.get("ExitTime") or _num(r.get("Threads")) <= 0 or _num(r.get("Threads")) > 5000 or not re.match(r"^[\w .\-()+]{2,16}$", name)):
+            continue
+        if not windows and (str(r.get("EXIT_STATE")) != "TASK_RUNNING" or _num(r.get("TID")) != pid):
+            continue
+        add("MEM-HIDDEN", "A running program is hidden from the system's own list: %s (PID %d)" % (name, pid), "high",
+            "Found by searching memory, not in the process list. Parent PID %s. Memory can change while it is copied, so check it by hand." % r.get("PPID"),
+            ["T1014"], r.get("CreateTime"))
+
+    # 2. Who started whom
+    for pid, p in procs.items():
+        name, parent = p["name"].lower(), procs.get(p["ppid"])
+        if windows and parent:
+            want = rules["parents"].get(name)
+            if want and parent["name"].lower() not in want:
+                add("MEM-PARENT", "%s was started by %s, which is not normal" % (who(pid), who(p["ppid"])), "high",
+                    "Expected parent: %s. A PID can be used again, so compare the start times: %s and %s. Command: %s"
+                    % (" or ".join(want), p["start"], parent["start"], p["args"]), ["T1036.005"], p["start"])
+            if rx("documents", parent["name"]) and rx("shells", name):
+                add("MEM-DOC", "A document program started a command program: %s started %s" % (who(p["ppid"]), who(pid)), "high",
+                    p["args"], ["T1204.002", "T1059"], p["start"])
+        path = p["args"].strip().strip('"')
+        if path and rx("odd_place", path.split('"')[0][:300] if p["args"].startswith('"') else path.split(" ")[0] if not windows else path[:300]):
+            add("MEM-PLACE", "A program runs from an unusual place: %s" % who(pid), "medium", p["args"], ["T1036"], p["start"])
+
+    # 3. Commands: running programs and the shell history kept in memory
+    commands = [(who(pid), p["args"], p["start"], "running") for pid, p in procs.items() if p["args"]]
+    commands += [("%s (PID %s)" % (r.get("Process"), r.get("PID")), str(r.get("Command") or ""), r.get("CommandTime"), "typed")
+                 for r in ([] if windows else _rows(doc, "linux.bash") or [])]
+    for title, sev, tech, pattern in rules["commands"]:
+        hits = [c for c in commands if re.search(pattern, c[1][:4000], re.I)]
+        if hits:
+            hits.sort(key=lambda c: str(c[2] or "9"))
+            add("MEM-CMD", "%s%s: %s" % (title[0].upper(), title[1:], hits[0][1][:140]), sev,
+                " | ".join("%s, %s %s: %s" % (h[0], h[3], h[2] or "at an unknown time", h[1][:300]) for h in hits[:8]), [tech], hits[0][2])
+
+    # 4. Program code where only data belongs
+    quiet = []
+    byproc = {}
+    for r in _rows(doc, pre + "malware.malfind") or []:
+        byproc.setdefault(_num(r.get("PID")), []).append(r)
+    for pid, rows in byproc.items():
+        name = str(rows[0].get("Process") or "")
+        dump = lambda r: re.sub(r"\s", "", str(r.get("Hexdump") or ""))[:8].lower()
+        program = [r for r in rows if "MZ" in str(r.get("Notes") or "") or dump(r).startswith(("4d5a", "7f454c46"))]
+        where = ", ".join("%s %s" % (r.get("Start VPN") or r.get("Start"), r.get("Protection")) for r in rows[:6])
+        when = procs.get(pid, {}).get("start", "")
+        if program:
+            add("MEM-INJECT", "A whole program is hidden inside the memory of %s (PID %d)" % (name, pid), "high",
+                "%d area(s) that can be written and run start like a program file: %s" % (len(program), where), ["T1055"], when)
+        elif rx("jit", name):
+            quiet.append("%s (PID %d)" % (name, pid))
+        else:
+            add("MEM-INJECT", "%s (PID %d) has memory that can be written and run" % (name, pid), "medium",
+                "%d area(s): %s. Some normal programs do this too." % (len(rows), where), ["T1055"], when)
+    if quiet:
+        add("MEM-JIT", "%d program(s) make code while running, as browsers and script engines do" % len(quiet), "info", ", ".join(quiet), [])
+
+    # 5. Plugins whose rows are findings by themselves
+    # Windows does not care about capital letters or how the disk is written; Volatility's check does.
+    disk = lambda p: re.sub(r"^(\\device\\harddiskvolume\d+|\\\?\?\\[a-z]:|[a-z]:)", "", re.sub(r"^\\systemroot(?=\\)", r"\\windows", str(p or "").lower()))
+    direct = ([("malware.hollowprocesses", "MEM-HOLLOW", "The program in memory is not the one on disk: {Process} (PID {PID})", "critical", ["T1055.012"], lambda r: True),
+               ("malware.pebmasquerade", "MEM-MASK", "A program hides its real name: {EPROCESS_ImageFileName} (PID {PID})", "high", ["T1036"],
+                lambda r: r.get("PEB_ImageFilePath_Spoofed") is True and disk(r.get("PEB_ImageFilePath")) != disk(r.get("EPROCESS_SeAudit_ImageFileName"))),
+               ("malware.processghosting", "MEM-GHOST", "A program runs from a file that was deleted before it started: {Process} (PID {PID})", "high", ["T1055"],
+                lambda r: _num(r.get("DeletePending")) == 1 or _num(r.get("DeleteOnClose")) == 1),
+               ("malware.drivermodule", "MEM-DRIVER", "A driver is hidden from the system's own list: {Driver Name}", "high", ["T1014"],
+                lambda r: r.get("Known Exception") is False)] if windows else
+              [("malware.check_syscall", "MEM-HOOK", "A system call was replaced: number {Index} in {Table Name}", "critical", ["T1014"],
+                lambda r: str(r.get("Handler Symbol") or "UNKNOWN").upper() == "UNKNOWN"),
+               ("malware.hidden_modules", "MEM-MODULE", "A kernel module is hidden: {Module Name}{Name}", "critical", ["T1014", "T1547.006"], lambda r: True),
+               ("malware.check_idt", "MEM-HOOK", "An interrupt handler was replaced: number {Index}", "critical", ["T1014"], lambda r: str(r.get("Module")).upper() == "UNKNOWN"),
+               ("malware.tty_check", "MEM-HOOK", "Keyboard input is read by unknown kernel code: {Name}", "high", ["T1056.001"], lambda r: str(r.get("Module")).upper() == "UNKNOWN"),
+               ("malware.keyboard_notifiers", "MEM-HOOK", "Unknown kernel code is told about every key", "high", ["T1056.001"], lambda r: str(r.get("Module")).upper() == "UNKNOWN"),
+               ("malware.netfilter", "MEM-HOOK", "Unknown kernel code reads network traffic: {Hook}", "high", ["T1014"], lambda r: str(r.get("Is Hooked")).lower() == "true"),
+               ("malware.check_creds", "MEM-CREDS", "Programs share one set of rights, as after a privilege trick: PIDs {PIDs}", "high", ["T1068"], lambda r: True),
+               ("malware.process_spoofing", "MEM-GONE", "The program file of a running program was deleted: {Comm} (PID {PID})", "medium", ["T1070.004"], lambda r: r.get("Exe_Deleted") is True)])
+    for name, rule, title, sev, tech, bad in direct:
+        for r in [r for r in _rows(doc, pre + name) or [] if bad(r)][:40]:
+            text = re.sub(r"\{([^}]+)\}", lambda m: str(r.get(m.group(1), "")), title)
+            add(rule, text, sev, ", ".join("%s: %s" % (k, v) for k, v in r.items() if k != "__children" and v not in (None, "")), tech,
+                procs.get(_num(r.get("PID")), {}).get("start", ""))
+
+    # 6. Services and connections
+    for r in _rows(doc, "windows.svcscan") or []:
+        path = str(r.get("Binary (Registry)") or r.get("Binary") or "")
+        if rx("odd_place", path):
+            add("MEM-SERVICE", "A service runs from an unusual place: %s" % r.get("Name"), "high", "%s, state %s" % (path, r.get("State")), ["T1543.003"])
+    talks, rows = [], _rows(doc, "windows.netscan" if windows else "linux.sockstat")
+    for r in rows or []:
+        local, far = str(r.get("LocalAddr") or r.get("Source Addr") or ""), str(r.get("ForeignAddr") or r.get("Destination Addr") or "")
+        case["addresses"] |= _private_ips(local)
+        try:
+            public = ipaddress.ip_address(far).is_global
+        except ValueError:
+            continue
+        if public or _private_ips(far):
+            pid = _num(r.get("PID"))
+            owner = str(r.get("Owner") or r.get("Process Name") or procs.get(pid, {}).get("name") or "unknown")
+            port = r.get("ForeignPort") or r.get("Destination Port")
+            line = "%s (PID %s) to %s port %s, %s %s" % (owner, pid, far, port, r.get("State") or "", r.get("Created") or "")
+            if line not in talks:
+                talks.append(line)
+                if windows and public and rx("quiet", owner):
+                    add("MEM-NET", "%s talks to the internet: %s port %s" % (owner, far, port), "medium", line, ["T1071"], r.get("Created"))
+    if talks:
+        add("MEM-TALK", "%d network connection(s) in memory" % len(talks), "info", " | ".join(talks[:60]), [])
+    case["findings"] = [f for f in out]
+    return case
+
+
 def _load(path):
     path = os.path.abspath(path)
     if os.path.isfile(path):
@@ -265,6 +482,7 @@ def _load(path):
         docs = docs if isinstance(docs, list) else [docs]
         cases = [_load_scan(path, d) for d in docs
                  if isinstance(d, dict) and "verdict" in d and "findings" in d]
+        cases += [_load_memory(path, d) for d in docs if isinstance(d, dict) and d.get("hawk_memory") == 1]
         if not cases:
             raise HawkError("%s is not a Hawk Malware Scan JSON report. For a Windows or Linux "
                             "collection, give the evidence folder." % path)
@@ -288,6 +506,8 @@ def _load(path):
             windows.append((name, doc))
         elif isinstance(doc, dict) and "verdict" in doc and "findings" in doc:
             scans.append(_load_scan(f, doc))
+        elif isinstance(doc, dict) and doc.get("hawk_memory") == 1:
+            scans.append(_load_memory(f, doc))
     cases = []
     if linux:
         cases.append(_load_linux(path, linux))
@@ -371,15 +591,14 @@ def _stamp(value):
     return "%s %s" % m.groups() if m else ""
 
 
-def events_of(case):
-    """Dated findings in the order they happened. The Linux and file tools note when they
-    looked, not when it happened, so their times are not used as event times."""
-    if case["tool"] != "Windows DFIR Toolkit":
-        return []
-    rows = [{"time": _stamp(f["time"]), "level": f["severity"], "id": f["id"], "title": f["title"],
+def events_of(case, limit=15):
+    """Dated findings in the order they happened. Only times of the event itself count, never
+    the time when a collector looked. What a time stands for is said when it is not the event."""
+    rows = [{"time": _stamp(f["time"]), "level": f["severity"], "id": f["id"],
+             "title": f["title"] + (" (%s)" % f["time_kind"] if f.get("time_kind") else ""),
              "detail": f["detail"][:300]}
             for f in suspicious(case) if not f["posture"] and _stamp(f["time"])]
-    return sorted(rows, key=lambda r: r["time"])[:15]
+    return sorted(rows, key=lambda r: r["time"])[:limit]
 
 
 def _unknown(level, tactics, events):
@@ -663,6 +882,157 @@ def render_compare(d):
         out.append("\nNot collected this time, so changes there are unknown: "
                    + ", ".join(d["not_collected_this_time"]))
     return "\n".join(out)
+
+
+# ---- analyst notes ------------------------------------------------------
+
+DECISIONS = {"confirmed": "Confirmed", "expected": "Expected, not an attack", "false alarm": "False alarm", "open": "Still open"}
+CONCLUSIONS = {"": "Not decided yet", "attack": "Attack confirmed", "no attack": "No attack", "more work": "More work needed"}
+_NOTE_TEXT = {"scope": "Scope", "questions": "Questions to answer", "summary": "Analyst's summary"}
+NOTES_FOLDER = "Hawk_Notes"
+
+
+def case_key(case):
+    """The same for one collection wherever its folder is copied."""
+    parts = [case["tool"], case["host"].lower(), case["case"], str(case["collected_at"]), case["sha256"]]
+    return hashlib.sha256("|".join(parts).encode("utf-8", "replace")).hexdigest()[:20]
+
+
+def _finding_key(f):
+    return "%s|%s" % (f["id"], hashlib.sha256(f["title"].encode("utf-8", "replace")).hexdigest()[:12])
+
+
+def notes_folder(path):
+    """The nearest Hawk_Notes folder above the evidence; otherwise one beside the evidence.
+    Never inside the evidence folder: evidence is not changed."""
+    here = first = os.path.dirname(os.path.abspath(path))
+    for _ in range(4):
+        if os.path.isdir(os.path.join(here, NOTES_FOLDER)):
+            return os.path.join(here, NOTES_FOLDER)
+        here = os.path.dirname(here)
+    return os.path.join(first, NOTES_FOLDER)
+
+
+def load_notes(case, folder=None):
+    """The saved notes for a case, or an empty set."""
+    notes = {"hawk_notes": 1, "target": case["host"], "tool": case["tool"], "case": case["case"],
+             "collected_at": str(case["collected_at"]), "scope": "", "questions": "", "summary": "", "conclusion": "",
+             "analyst": "", "reviewer": "", "review": "", "reviewed_at": "", "decisions": {}, "history": []}
+    path = os.path.join(folder or notes_folder(case["path"]), case_key(case) + ".json")
+    if not os.path.isfile(path) or os.path.islink(path):
+        return notes
+    try:
+        doc = _read_json(path)
+    except (OSError, ValueError) as exc:
+        raise HawkError("The notes for %s cannot be read (%s): %s" % (case["host"], _clean(exc, 120), path))
+    if not isinstance(doc, dict) or doc.get("hawk_notes") != 1:
+        raise HawkError("This is not a Hawk notes file: %s" % path)
+    for k, v in notes.items():
+        if type(doc.get(k)) is type(v):
+            notes[k] = _clean(doc[k], 8000) if isinstance(v, str) else doc[k]
+    notes["decisions"] = {str(k): {n: _clean(d.get(n), 2000) for n in ("decision", "comment", "by", "at", "id", "title")}
+                          for k, d in notes["decisions"].items() if isinstance(d, dict) and d.get("decision") in DECISIONS}
+    notes["history"] = [h for h in notes["history"] if isinstance(h, dict)]
+    if notes["conclusion"] not in CONCLUSIONS:
+        notes["conclusion"] = ""
+    return notes
+
+
+def save_note(case, by, folder=None, finding=None, decision=None, comment="", conclusion=None, review=False, **text):
+    """Change one thing in the notes and write down who did it and when."""
+    by = _clean(by, 80).strip()
+    if not by:
+        raise HawkError("Give your name: every note says who wrote it.")
+    folder = folder or notes_folder(case["path"])
+    notes = load_notes(case, folder)
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    done = []
+    for k, v in text.items():
+        if k not in _NOTE_TEXT:
+            raise HawkError("Unknown note: " + _clean(k, 40))
+        v = _clean(v, 8000).strip()
+        if v != notes[k]:
+            notes[k] = v
+            done.append("%s changed" % _NOTE_TEXT[k])
+    if conclusion is not None and conclusion != notes["conclusion"]:
+        if conclusion not in CONCLUSIONS:
+            raise HawkError("The conclusion must be one of: " + ", ".join(k for k in CONCLUSIONS if k))
+        notes["conclusion"] = conclusion
+        done.append("Conclusion: " + CONCLUSIONS[conclusion])
+    if finding:
+        f = next((f for f in case["findings"] if f["id"].lower() == str(finding).lower()), None)
+        if not f:
+            raise HawkError("There is no finding with the ID %s in this case." % _clean(finding, 80))
+        comment = _clean(comment, 2000).strip()
+        if decision not in DECISIONS:
+            raise HawkError("The decision must be one of: " + ", ".join(DECISIONS))
+        if decision in ("expected", "false alarm") and len(comment) < 5:
+            raise HawkError("Write down the reason. A finding is only set aside with a reason that others can check.")
+        notes["decisions"][_finding_key(f)] = {"decision": decision, "comment": comment, "by": by, "at": now,
+                                               "id": f["id"], "title": f["title"]}
+        done.append("%s: %s%s" % (f["id"], DECISIONS[decision], ". " + comment if comment else ""))
+    if review:
+        if done:
+            raise HawkError("Save your changes first. A review confirms notes that are finished.")
+        if not notes["analyst"]:
+            raise HawkError("There is nothing to review yet.")
+        writers = {str(h.get("by", "")).strip().lower() for h in notes["history"] if h.get("what") != "Reviewed"}
+        if by.lower() in writers:
+            raise HawkError("The reviewer must be someone who did not write these notes.")
+        notes.update(reviewer=by, review="reviewed", reviewed_at=now)
+        done.append("Reviewed")
+    elif done:
+        notes["analyst"] = by
+        if notes["review"]:
+            notes.update(review="", reviewer="", reviewed_at="")
+            done.append("the earlier review no longer counts")
+    if not done:
+        return notes
+    notes["history"].append({"at": now, "by": by, "what": "; ".join(done)})
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, case_key(case) + ".json")
+    temp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+    with open(temp, "x", encoding="utf-8") as fh:
+        json.dump(notes, fh, indent=1, ensure_ascii=False)
+    os.replace(temp, path)
+    return notes
+
+
+def with_notes(case, notes=None):
+    """A copy of the case in which a person's decisions count. What was set aside stays
+    visible, with the reason and the name."""
+    notes = notes or load_notes(case)
+    if not notes["history"]:
+        return case
+    out = dict(case, findings=[dict(f) for f in case["findings"]], review=notes, set_aside=[], notes=list(case["notes"]))
+    left = dict(notes["decisions"])
+    for f in out["findings"]:
+        d = left.pop(_finding_key(f), None)
+        if d:
+            f["decision"] = d
+            if d["decision"] in ("expected", "false alarm") and f["suspicious"]:
+                f["suspicious"] = False
+                out["set_aside"].append(f)
+    if out["set_aside"]:
+        out["notes"].insert(0, "%d finding(s) were set aside by a person and do not count in the result: %s." % (
+            len(out["set_aside"]), ", ".join(f["id"] for f in out["set_aside"][:20])))
+    if left:
+        out["notes"].append("%d decision(s) belong to findings that this version no longer shows: %s." % (
+            len(left), ", ".join(d["id"] for d in left.values())))
+    return out
+
+
+def notes_rows(case):
+    """(label, text) pairs for a report."""
+    n = case.get("review")
+    if not n:
+        return []
+    rows = [("Conclusion of the analyst", CONCLUSIONS.get(n["conclusion"], ""))]
+    rows += [(label, n[k]) for k, label in (("summary", "Summary"), ("scope", "Scope"), ("questions", "Questions to answer")) if n[k]]
+    rows.append(("Analyst", n["analyst"]))
+    rows.append(("Review", "Reviewed by %s on %s UTC" % (n["reviewer"], n["reviewed_at"][:16].replace("T", " "))
+                 if n["review"] else "Not reviewed yet"))
+    return rows
 
 
 # ---- masking ------------------------------------------------------------
@@ -961,30 +1331,157 @@ def _badge(s):
     return "<span class='b %s'>%s</span>" % (s, s.upper())
 
 
-def shared_indicators(cases):
-    """Addresses, domains and hashes that show up on more than one target."""
-    seen = {}
+_SAME = {"points": "%s names it", "account": "same account in suspicious findings", "internal": "same internal address",
+         "address": "same address or domain", "file": "same file"}
+_PLAIN_WORDS = {"admin", "backup", "test", "service", "server", "local", "network", "data", "mail", "web", "sync", "docker",
+                "postgres", "mysql", "git", "ftp", "sshd", "windows", "linux", "none", "null", "unknown", "n/a", "everyone"}
+
+
+def _names(case):
+    host = case["host"].lower()
+    return {n for n in (host, host.split(".")[0]) if len(n) >= 3 and n not in _PLAIN_WORDS | {"localhost"}}
+
+
+def _has_word(word, text):
+    return re.search(r"(?<![a-z0-9_])" + re.escape(word) + r"(?![a-z0-9_]|[.-][a-z0-9])", text) is not None
+
+
+def links_between(cases):
+    """What connects these machines and files. Each link says why and names its findings:
+    a machine named in another machine's findings (by name or own address), an account, an
+    internal or internet address, a domain or a file that shows up on more than one."""
+    machine = [c["tool"] != "Hawk Malware Scan" for c in cases]
+    text = []
+    for c in cases:
+        text.append([(f, (f["title"] + " " + f["detail"]).lower()) for f in suspicious(c) if not f["posture"]])
+    out = {}
+
+    def add(kind, value, i, ids=()):
+        row = out.setdefault((kind, value), {"kind": kind, "value": value, "on": [], "findings": [], "from": []})
+        if i not in row["on"]:
+            row["on"].append(i)
+        row["findings"] += [x for x in ids if x not in row["findings"]]
+        return row
+
+    owner = {}
     for i, c in enumerate(cases):
-        values = set()
+        if machine[i]:
+            for ip in c["addresses"]:
+                owner.setdefault(ip, set()).add(c["host"].lower())
+    # 1. one machine's findings name another machine
+    for i, target in enumerate(cases):
+        if not machine[i]:
+            continue
+        own = _names(target) | {ip for ip in target["addresses"] if owner.get(ip) == {target["host"].lower()}}
+        for j, c in enumerate(cases):
+            if i == j or not machine[j] or c["host"].lower() == target["host"].lower():
+                continue
+            ids = [f["id"] for f, s in text[j] if any(_has_word(n, s) for n in own)]
+            if ids:
+                row = add("points", target["host"], j, ids[:5])
+                if j not in row["from"]:
+                    row["from"].append(j)
+                add("points", target["host"], i)
+    # 2. accounts
+    known = set()
+    for i, c in enumerate(cases):
+        if machine[i]:
+            m = Masker()
+            m.learn("\n".join(f["title"] + " " + f["detail"] for f, _ in text[i]))
+            known |= {v.lower() for k, v in m.back.items() if k.startswith("USER-")} | {a.lower() for a in c["accounts"]}
+    hosts = set().union(*[_names(c) for c in cases]) if cases else set()
+    for a in known:
+        a = a.split("\\")[-1]
+        if len(a) < 3 or a in _COMMON_USERS or a in _PLAIN_WORDS or a in hosts or a.isdigit():
+            continue
+        for i in range(len(cases)):
+            ids = [f["id"] for f, s in text[i] if machine[i] and _has_word(a, s)]
+            if ids:
+                add("account", a, i, ids[:3])
+    # 3. addresses, domains and files
+    for i, c in enumerate(cases):
         for f in suspicious(c):
-            text = f["title"] + " " + f["detail"]
-            values.update(re.findall(r"\b[0-9a-fA-F]{64}\b", text))
-            values.update(urlsplit(u).hostname or "" for u in re.findall(r"https?://[^\s\"'<>\\)\]]+", text)
-                          if re.match(r"https?://[\w.\-:]+(?:/|$)", u))
-            for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", text):
+            s = f["title"] + " " + f["detail"]
+            for h in re.findall(r"\b[0-9a-fA-F]{64}\b", s):
+                add("file", h.lower(), i, [f["id"]])
+            for u in re.findall(r"https?://[^\s\"'<>\\)\]]+", s):
+                if re.match(r"https?://[\w.\-:]+(?:/|$)", u) and urlsplit(u).hostname:
+                    add("address", urlsplit(u).hostname.lower(), i, [f["id"]])
+            for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", s):
                 try:
-                    if ipaddress.ip_address(ip).is_global:
-                        values.add(ip)
+                    # Documentation addresses count too: training cases use them.
+                    if ipaddress.ip_address(ip).is_global or ip.startswith(("192.0.2.", "198.51.100.", "203.0.113.")):
+                        add("address", ip, i, [f["id"]])
                 except ValueError:
                     pass
+            if machine[i]:
+                for ip in _private_ips(s):
+                    if ip not in owner:
+                        add("internal", ip, i, [f["id"]])
         for kind in ("ipv4", "domain", "sha256"):
-            values.update(str(v) for v in (c.get("iocs") or {}).get(kind) or [])
+            for v in (c.get("iocs") or {}).get(kind) or []:
+                add("file" if kind == "sha256" else "address", str(v).lower(), i)
         if c["sha256"]:
-            values.add(c["sha256"])
-        for v in values:
-            if v:
-                seen.setdefault(v.lower(), set()).add(i)
-    return sorted(((v, sorted(ix)) for v, ix in seen.items() if len(ix) > 1), key=lambda x: (-len(x[1]), x[0]))[:200]
+            add("file", c["sha256"].lower(), i)
+    rows = []
+    for r in out.values():
+        r["on"].sort()
+        # Two collections of the same machine are not two machines.
+        if len({(cases[i]["host"] or str(i)).lower() for i in r["on"]}) < 2:
+            continue
+        r["why"] = (_SAME["points"] % ", ".join(sorted({cases[i]["host"] for i in r["from"]})) if r["kind"] == "points" else _SAME[r["kind"]])
+        rows.append(r)
+    order = list(_SAME)
+    return sorted(rows, key=lambda r: (order.index(r["kind"]), -len(r["on"]), r["value"]))[:200]
+
+
+def _seen_on(row, cases):
+    names = []
+    for i in row["on"]:
+        n = cases[i]["host"] or "?"
+        if n not in names:
+            names.append(n)
+    return names
+
+
+def not_collected(cases):
+    """Internal addresses in serious findings that belong to none of these machines."""
+    known = set().union(*[c["addresses"] for c in cases]) if cases else set()
+    if not any(c["addresses"] for c in cases):
+        return []                                        # own addresses unknown: every hit would be a guess
+    out = {}
+    for c in cases:
+        if c["tool"] != "Hawk Malware Scan":
+            for f in suspicious(c):
+                if _rank(f) >= 3 and not f["posture"]:
+                    for ip in _private_ips(f["title"] + " " + f["detail"]) - known:
+                        out.setdefault(ip, []).append("%s (%s)" % (f["id"], c["host"]))
+    return sorted(out.items())[:30]
+
+
+def all_events(cases):
+    """The dated findings of every machine in one list."""
+    rows, seen = [], set()
+    for c in cases:
+        for e in events_of(c, 40):
+            key = (c["host"], e["time"], e["title"])      # two collections can hold the same event
+            if key not in seen:
+                seen.add(key)
+                rows.append(dict(e, host=c["host"] or "?"))
+    return sorted(rows, key=lambda r: r["time"])[:80]
+
+
+def render_links(cases):
+    """Terminal text: how several machines and files belong together."""
+    links, out = links_between(cases), []
+    if links:
+        out.append("Links between them")
+        out += ["  - %s: %s (%s)" % (r["value"], ", ".join(_seen_on(r, cases)), r["why"]) for r in links[:25]]
+    extra = not_collected(cases)
+    if extra:
+        out.append("Internal machines named in serious findings but not collected")
+        out += ["  - %s, see %s" % (ip, ", ".join(ids[:3])) for ip, ids in extra]
+    return "\n".join(out)
 
 
 def briefing_html(a):
@@ -1008,6 +1505,11 @@ def briefing_html(a):
     if a["unknown"]:
         p.append("<h3>What is not known</h3><ul>%s</ul>" % "".join("<li>%s</li>" % _e(s) for s in a["unknown"]))
     return "".join(p)
+
+
+def _decided(f):
+    d = f.get("decision")
+    return "<div><b>%s</b> by %s%s</div>" % (_e(DECISIONS[d["decision"]]), _e(d["by"]), ": " + _e(d["comment"]) if d["comment"] else "") if d else ""
 
 
 def build_html(cases, title="Hawk case report", ai=None):
@@ -1034,16 +1536,29 @@ def build_html(cases, title="Hawk case report", ai=None):
     p.append("</table></div>")
 
     ordered = [c for c, _ in data]
-    links = shared_indicators(ordered)
+    links = links_between(ordered)
     if len(data) > 1:
         p.append("<h2>Links between targets</h2><div class='card scroll'>")
         if links:
-            p.append("<p>The same address, domain or file was seen in more than one place.</p><table><tr><th>Indicator</th>"
-                     "<th>Seen on</th></tr>" + "".join("<tr><td>%s</td><td>%s</td></tr>" % (
-                         _e(v), _e(", ".join(ordered[i]["host"] or "?" for i in ix))) for v, ix in links) + "</table>")
+            p.append("<p>These connect the machines and files in this report. Check each one: a shared account or internal "
+                     "address can also be normal work.</p><table><tr><th>What</th><th>Seen on</th><th>Why it is a link</th></tr>"
+                     + "".join("<tr><td>%s</td><td>%s</td><td>%s%s</td></tr>" % (
+                         _e(r["value"]), _e(", ".join(_seen_on(r, ordered))), _e(r["why"]),
+                         "<div class='mut'>%s</div>" % _e(", ".join(r["findings"][:6])) if r["findings"] else "") for r in links) + "</table>")
         else:
-            p.append("<p>No shared address, domain or file was found.</p>")
+            p.append("<p>No shared machine name, account, address, domain or file was found.</p>")
+        extra = not_collected(ordered)
+        if extra:
+            p.append("<h3>Machines to look at next</h3><p>These internal addresses are in serious findings, but no evidence from "
+                     "them is in this report.</p><ul>%s</ul>" % "".join(
+                         "<li>%s <span class='mut'>%s</span></li>" % (_e(ip), _e(", ".join(ids[:4]))) for ip, ids in extra))
         p.append("</div>")
+        events = all_events(ordered)
+        if len({e["host"] for e in events}) > 1:
+            p.append("<h2>All machines in order of time (UTC)</h2><div class='card scroll'><table><tr><th>Time</th><th>Machine</th>"
+                     "<th>Level</th><th>What</th></tr>%s</table></div>" % "".join(
+                         "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                             _e(e["time"]), _e(e["host"]), _badge(e["level"]), _e(e["title"])) for e in events))
 
     stages = {}
     for _, a in data:
@@ -1068,7 +1583,17 @@ def build_html(cases, title="Hawk case report", ai=None):
     for i, (c, a) in enumerate(data):
         p.append("<h2 id='t%d'>%s %s</h2><div class='card'><h3>%s</h3><p class='mut'>How sure: %s</p>" % (
             i, _e(a["host"] or "unknown"), _badge(a["level"]), _e(a["headline"]), _e(a["confidence"])))
+        rows = notes_rows(c)
+        if rows:
+            p.append("<h3>Notes of the analyst</h3><div class='scroll'><table>%s</table></div>" % "".join(
+                "<tr><th>%s</th><td>%s</td></tr>" % (_e(k), _e(v).replace("\n", "<br>")) for k, v in rows))
         p.append(briefing_html(a))
+        if c.get("set_aside"):
+            p.append("<h3>Set aside by a person</h3><p>The tool reported these. They do not count in the result above.</p><div class='scroll'><table><tr><th>"
+                     "Finding</th><th>Decision and reason</th><th>By</th></tr>%s</table></div>" % "".join(
+                         "<tr><td>%s %s<div class='mut'>%s</div></td><td><b>%s.</b> %s</td><td>%s<div class='mut'>%s UTC</div></td></tr>" % (
+                             _badge(f["severity"]), _e(f["title"]), _e(f["id"]), _e(DECISIONS[f["decision"]["decision"]]), _e(f["decision"]["comment"]),
+                             _e(f["decision"]["by"]), _e(f["decision"]["at"][:16].replace("T", " "))) for f in c["set_aside"]))
         if a["limits"]:
             p.append("<h3>What could not be checked</h3><ul>%s</ul>" % "".join("<li>%s</li>" % _e(s) for s in a["limits"]))
         sus = suspicious(c)
@@ -1077,7 +1602,7 @@ def build_html(cases, title="Hawk case report", ai=None):
         for f in sus[:300]:
             tech = "<br>".join("%s %s" % (t, _e(KNOW["techniques"].get(t, [""])[0])) for t in f["techniques"])
             p.append("<tr><td>%s</td><td>%s%s<div class='mut'>%s</div></td><td>%s</td><td>%s</td></tr>" % (
-                _badge(f["severity"]), _e(f["title"]), " <span class='mut'>(setting to improve)</span>" if f["posture"] else "",
+                _badge(f["severity"]), _e(f["title"]) + _decided(f), " <span class='mut'>(setting to improve)</span>" if f["posture"] else "",
                 _e(f["id"] + " - " + f["source"] + (": " + f["detail"][:400] if f["detail"] else "")), tech, _e(steps_for(f)[0])))
         p.append("</table></div>%s</details>" % ("<p>Showing the 300 most serious.</p>" if len(sus) > 300 else ""))
         if a["nist"]:
@@ -1092,6 +1617,217 @@ def build_html(cases, title="Hawk case report", ai=None):
              "Corporation, used under the ATT&amp;CK terms of use.</p></div></main></body></html>"
              % (st["attack"], st["csf"], st["controls"], st["ir"]))
     return "\n".join(p)
+
+
+# ---- Word report (written with the standard library only) ---------------
+
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_WORD_COLOUR = {"critical": "A3271A", "high": "A04606", "medium": "7D5A00", "low": "3F6B10", "info": "4B5B7A"}
+
+
+def _wt(v):
+    """Text for Word: defanged links and only characters that XML allows."""
+    text = re.sub(r"(?i)\bhttp(s?)://", r"hxxp\1[://]", str(v))
+    text = re.sub("[^\t\n\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", " ", text)
+    return html.escape(text, quote=False)
+
+
+class _Doc:
+    """Just enough of a Word document: headings, text, bullets and tables."""
+
+    def __init__(self):
+        self.body = []
+
+    @staticmethod
+    def run(text, bold=False, colour="", size=0):
+        props = ("<w:b/>" if bold else "") + ("<w:color w:val='%s'/>" % colour if colour else "") + (
+            "<w:sz w:val='%d'/>" % size if size else "")
+        lines = _wt(text).split("\n")
+        return "<w:r>%s%s</w:r>" % ("<w:rPr>%s</w:rPr>" % props if props else "", "<w:br/>".join(
+            "<w:t xml:space='preserve'>%s</w:t>" % line for line in lines))
+
+    def para(self, *runs, **kw):
+        style = kw.get("style", "")
+        self.body.append(self._p(runs, style))
+
+    def _p(self, runs, style=""):
+        return "<w:p>%s%s</w:p>" % ("<w:pPr><w:pStyle w:val='%s'/></w:pPr>" % style if style else "", "".join(
+            r if r.startswith("<w:r>") else self.run(r) for r in runs))
+
+    def head(self, text, level=1):
+        self.para(text, style="Heading%d" % level)
+
+    def bullets(self, items):
+        for i in items:
+            self.para(i, style="ListBullet")
+
+    def table(self, widths, header, rows):
+        """widths in percent. A cell is text or a list of runs."""
+        total = 9638                                       # text width of A4 with 2 cm margins, in twentieths of a point
+        w = [total * x // 100 for x in widths]
+
+        def cell(value, i, top):
+            runs = value if isinstance(value, list) else [self.run(value, bold=top)]
+            return ("<w:tc><w:tcPr><w:tcW w:w='%d' w:type='dxa'/>%s</w:tcPr>%s</w:tc>"
+                    % (w[i], "<w:shd w:val='clear' w:color='auto' w:fill='E4EBF7'/>" if top else "", self._p(runs, "TableText")))
+        out = ["<w:tbl><w:tblPr><w:tblStyle w:val='HawkTable'/><w:tblW w:w='%d' w:type='dxa'/><w:tblLayout w:type='fixed'/></w:tblPr><w:tblGrid>%s</w:tblGrid>"
+               % (total, "".join("<w:gridCol w:w='%d'/>" % x for x in w))]
+        for n, row in enumerate(([header] if header else []) + rows):
+            top = bool(header) and n == 0
+            out.append("<w:tr><w:trPr><w:cantSplit/>%s</w:trPr>%s</w:tr>" % (
+                "<w:tblHeader/>" if top else "", "".join(cell(v, i, top or (not header and i == 0)) for i, v in enumerate(row))))
+        self.body.append("".join(out) + "</w:tbl>" + self._p([], "TableText"))
+
+    def bytes(self, title, author):
+        style = lambda sid, name, based, ppr, rpr: (
+            "<w:style w:type='paragraph' w:styleId='%s'><w:name w:val='%s'/>%s<w:qFormat/><w:pPr>%s</w:pPr><w:rPr>%s</w:rPr></w:style>"
+            % (sid, name, "<w:basedOn w:val='%s'/>" % based if based else "", ppr, rpr))
+        ink = "<w:color w:val='0C1A33'/>"
+        styles = ("<w:styles xmlns:w='%s'><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii='Calibri' w:hAnsi='Calibri' w:cs='Calibri' w:eastAsia='Calibri'/>"
+                  "<w:sz w:val='22'/><w:lang w:val='en-GB'/></w:rPr></w:rPrDefault></w:docDefaults>" % _W_NS
+                  + "<w:style w:type='paragraph' w:default='1' w:styleId='Normal'><w:name w:val='Normal'/><w:pPr><w:spacing w:after='120' w:line='264' w:lineRule='auto'/></w:pPr></w:style>"
+                  + style("Title", "Title", "Normal", "<w:spacing w:before='240' w:after='80'/>", "<w:b/>" + ink + "<w:sz w:val='52'/>")
+                  + style("Heading1", "heading 1", "Normal", "<w:keepNext/><w:spacing w:before='360' w:after='100'/><w:outlineLvl w:val='0'/>", "<w:b/>" + ink + "<w:sz w:val='32'/>")
+                  + style("Heading2", "heading 2", "Normal", "<w:keepNext/><w:spacing w:before='240' w:after='80'/><w:outlineLvl w:val='1'/>", "<w:b/>" + ink + "<w:sz w:val='25'/>")
+                  + style("ListBullet", "List Bullet", "Normal", "<w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr><w:spacing w:after='50'/>", "")
+                  + style("TableText", "Table Text", "Normal", "<w:spacing w:before='30' w:after='30' w:line='240' w:lineRule='auto'/>", "<w:sz w:val='19'/>")
+                  + "<w:style w:type='table' w:styleId='HawkTable'><w:name w:val='Hawk Table'/><w:tblPr><w:tblBorders>"
+                  + "".join("<w:%s w:val='single' w:sz='4' w:space='0' w:color='B9C6DC'/>" % s for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
+                  + "</w:tblBorders><w:tblCellMar><w:left w:w='90' w:type='dxa'/><w:right w:w='90' w:type='dxa'/></w:tblCellMar></w:tblPr></w:style></w:styles>")
+        numbering = ("<w:numbering xmlns:w='%s'><w:abstractNum w:abstractNumId='0'><w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='bullet'/>"
+                     "<w:lvlText w:val='\u2022'/><w:lvlJc w:val='left'/><w:pPr><w:ind w:left='500' w:hanging='260'/></w:pPr></w:lvl></w:abstractNum>"
+                     "<w:num w:numId='1'><w:abstractNumId w:val='0'/></w:num></w:numbering>" % _W_NS)
+        rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        ct = "application/vnd.openxmlformats-officedocument.wordprocessingml.%s+xml"
+        head = "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>"
+        field = "<w:r><w:fldChar w:fldCharType='begin'/></w:r><w:r><w:instrText xml:space='preserve'> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType='end'/></w:r>"
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        parts = {
+            "[Content_Types].xml": "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'><Default Extension='rels' ContentType='application/vnd.openxmlformats-package.relationships+xml'/>"
+                + "<Default Extension='xml' ContentType='application/xml'/><Override PartName='/word/document.xml' ContentType='%s'/>" % (ct % "document.main")
+                + "".join("<Override PartName='/word/%s.xml' ContentType='%s'/>" % (n, ct % n.rstrip("1")) for n in ("styles", "numbering", "footer1"))
+                + "<Override PartName='/docProps/core.xml' ContentType='application/vnd.openxmlformats-package.core-properties+xml'/></Types>",
+            "_rels/.rels": "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='%s/officeDocument' Target='word/document.xml'/>"
+                "<Relationship Id='rId2' Type='http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties' Target='docProps/core.xml'/></Relationships>" % rel,
+            "word/_rels/document.xml.rels": "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'>%s</Relationships>" % "".join(
+                "<Relationship Id='rId%d' Type='%s/%s' Target='%s.xml'/>" % (i + 1, rel, n.rstrip("1"), n) for i, n in enumerate(("styles", "numbering", "footer1"))),
+            "word/styles.xml": styles, "word/numbering.xml": numbering,
+            "word/footer1.xml": "<w:ftr xmlns:w='%s'><w:p><w:pPr><w:pStyle w:val='TableText'/></w:pPr>%s%s</w:p></w:ftr>" % (_W_NS, self.run(title + "  |  Page "), field),
+            "docProps/core.xml": "<cp:coreProperties xmlns:cp='http://schemas.openxmlformats.org/package/2006/metadata/core-properties' xmlns:dc='http://purl.org/dc/elements/1.1/' "
+                "xmlns:dcterms='http://purl.org/dc/terms/' xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'><dc:title>%s</dc:title><dc:creator>%s</dc:creator>"
+                "<dcterms:created xsi:type='dcterms:W3CDTF'>%s</dcterms:created></cp:coreProperties>" % (_wt(title), _wt(author), now),
+            "word/document.xml": "<w:document xmlns:w='%s' xmlns:r='%s'><w:body>%s<w:sectPr><w:footerReference w:type='default' r:id='rId3'/><w:pgSz w:w='11906' w:h='16838'/>"
+                "<w:pgMar w:top='1134' w:right='1134' w:bottom='1134' w:left='1134' w:header='567' w:footer='567' w:gutter='0'/></w:sectPr></w:body></w:document>"
+                % (_W_NS, rel, "".join(self.body))}
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, text in parts.items():
+                z.writestr(name, (head + text).encode("utf-8"))
+        return out.getvalue()
+
+
+def build_docx(cases, title="Hawk case report", ai=None):
+    """The report as a Word file that can be edited and signed."""
+    data = sorted(((c, analyse(c)) for c in cases), key=lambda x: -SEV.index(x[1]["level"]))
+    ordered = [c for c, _ in data]
+    d = _Doc()
+    lv = lambda s: _Doc.run(s.upper(), bold=True, colour=_WORD_COLOUR[s])
+    noted = [c["review"] for c in ordered if c.get("review")]
+    people = sorted({n["analyst"] for n in noted if n["analyst"]})
+    unreviewed = [c for c in ordered if not (c.get("review") or {}).get("review")]
+    d.para(title, style="Title")
+    d.table([28, 72], None, [
+        ["Case", ", ".join(sorted({c["case"] for c in ordered if c["case"]})) or "not given"],
+        ["Machines and files", ", ".join(dict.fromkeys(c["host"] or "unknown" for c in ordered))],
+        ["Report made", datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC") + ", Hawk core " + CORE_VERSION],
+        ["Analyst", ", ".join(people) or "______________________________"],
+        ["Review", "Draft: %d of %d result(s) not reviewed by a second person" % (len(unreviewed), len(ordered)) if unreviewed else
+         "Reviewed by " + ", ".join(sorted({n["reviewer"] for n in noted}))],
+        ["Handling", "Confidential. Contains details of a security incident."]])
+    d.head("1. Result in short")
+    d.table([24, 13, 63], ["Machine or file", "Result", "What it means"],
+            [[c["host"] or "unknown", [lv(a["level"])], a["headline"]] for c, a in data])
+    for c in ordered:
+        n = c.get("review")
+        if n and (n["summary"] or n["conclusion"]):
+            d.para(_Doc.run("%s: %s. " % (c["host"], CONCLUSIONS[n["conclusion"]]), bold=True), n["summary"])
+    for k, label in (("scope", "Scope"), ("questions", "Questions to answer")):
+        rows = [(c, c["review"][k]) for c in ordered if c.get("review") and c["review"][k]]
+        if rows:
+            d.head(label, 2)
+            for c, v in rows:
+                d.para(_Doc.run(c["host"] + ": ", bold=True), v)
+    n = 2
+    if len(ordered) > 1:
+        links, extra, events = links_between(ordered), not_collected(ordered), all_events(ordered)
+        d.head("%d. How they belong together" % n)
+        n += 1
+        if links:
+            d.table([36, 30, 34], ["What", "Seen on", "Why it is a link"], [[r["value"], ", ".join(_seen_on(r, ordered)), r["why"]] for r in links[:40]])
+        else:
+            d.para("No shared machine name, account, address, domain or file was found.")
+        if extra:
+            d.head("Machines to look at next", 2)
+            d.para("These internal addresses are in serious findings, but no evidence from them is in this report.")
+            d.bullets("%s: %s" % (ip, ", ".join(ids[:4])) for ip, ids in extra)
+        if events:
+            d.head("%d. What happened, in order of time (UTC)" % n)
+            n += 1
+            d.table([17, 19, 12, 52], ["Time", "Machine", "Level", "What"], [[e["time"], e["host"], [lv(e["level"])], e["title"]] for e in events])
+    for c, a in data:
+        d.head("%d. %s" % (n, c["host"] or "unknown"))
+        n += 1
+        d.para(_Doc.run(a["headline"], bold=True))
+        d.para(lv(a["level"]), "  How sure: " + a["confidence"])
+        d.para("%s. Collected %s UTC. %d records from %d checks.%s" % (
+            c["tool"], str(a["collected_at"])[:16].replace("T", " ") or "at an unknown time", a["total"], a["sources"],
+            " SHA-256: " + c["sha256"] if c["sha256"] else ""))
+        if a["groups"]:
+            d.head("What was found", 2)
+            for g in a["groups"]:
+                d.para(_Doc.run("%s " % g["label"], bold=True), "(%s): %s" % (g["plain"], "; ".join(g["examples"])), style="ListBullet")
+        if len(ordered) == 1 and a["events"]:
+            d.head("In order of time (UTC)", 2)
+            d.table([18, 14, 68], ["Time", "Level", "What"], [[e["time"], [lv(e["level"])], e["title"]] for e in events_of(c, 60)])
+        d.head("What to do", 2)
+        d.table([15, 53, 18, 14], ["When", "Step", "Owner", "Done on"], [[a["plan"][i], "%d. %s" % (i + 1, s), "", ""] for i, s in enumerate(a["next_steps"])])
+        sus = suspicious(c)
+        if sus:
+            d.head("Findings", 2)
+            d.table([13, 49, 38], ["Level", "Finding", "Evidence"], [[
+                [lv(f["severity"])], [_Doc.run(f["title"], bold=True), _Doc.run("\n" + " ".join(
+                    [f["id"]] + ["%s %s" % (x, KNOW["techniques"].get(x, [""])[0]) for x in f["techniques"][:3]]))] + (
+                    [_Doc.run("\n%s by %s. %s" % (DECISIONS[f["decision"]["decision"]], f["decision"]["by"], f["decision"]["comment"]), bold=True)] if f.get("decision") else []),
+                (f["time"][:19].replace("T", " ") + " UTC\n" if f["time"] else "") + f["detail"][:350]] for f in sus[:80]])
+            if len(sus) > 80:
+                d.para("The 80 most serious of %d findings are shown. The web report lists more." % len(sus))
+        if c.get("set_aside"):
+            d.head("Set aside by a person", 2)
+            d.para("The tool reported these. They do not count in the result.")
+            d.table([42, 40, 18], ["Finding", "Decision and reason", "By"], [[f["id"] + ": " + f["title"], "%s. %s" % (
+                DECISIONS[f["decision"]["decision"]], f["decision"]["comment"]), "%s\n%s" % (f["decision"]["by"], f["decision"]["at"][:10])] for f in c["set_aside"]])
+        if a["unknown"]:
+            d.head("What is not known", 2)
+            d.bullets(a["unknown"])
+        if a["limits"]:
+            d.head("What could not be checked", 2)
+            d.bullets(a["limits"])
+    if ai:
+        d.head("%d. AI advice (Claude)" % n)
+        n += 1
+        d.para("Written by %s from a masked summary. This is advice, not evidence." % ai["model"])
+        d.para(ai["text"])
+    d.head("%d. Method and sign-off" % n)
+    st = KNOW["standards"]
+    d.para("The findings come from fixed rules that read saved evidence. The evidence was not changed. Attack techniques follow %s. "
+           "Handling follows the ideas of %s and %s. This report does not prove compliance." % (st["attack"], st["ir"], st["forensics"]))
+    history = sorted(((h.get("at", ""), c["host"], h.get("by", ""), h.get("what", "")) for c in ordered for h in (c.get("review") or {}).get("history", [])))
+    if history:
+        d.head("Who changed the notes", 2)
+        d.table([17, 19, 17, 47], ["Time (UTC)", "Machine or file", "By", "What"], [[str(x[0])[:16].replace("T", " ")] + [str(v) for v in x[1:]] for x in history[-60:]])
+    d.table([25, 35, 20, 20], ["Role", "Name", "Date", "Signature"], [["Written by", ", ".join(people), "", ""], ["Reviewed by", ", ".join(
+        sorted({x["reviewer"] for x in noted if x["reviewer"]})), "", ""], ["Approved by", "", "", ""]])
+    return d.bytes(title, ", ".join(people) or "Hawk")
 
 
 # ---- MCP server (stdio) -------------------------------------------------
@@ -1126,6 +1862,9 @@ class McpServer:
         self.add("ask_case", "Answer a question about a case with offline rules, citing finding IDs.",
                  _schema(["path", "question"], path=path, question={"type": "string"}),
                  lambda a: answer(self._load(a), a["question"]))
+        self.add("linked_cases", "How machines and files belong together: names, accounts, addresses and files seen in more "
+                 "than one case, and one timeline for all. Without paths, every case is used.",
+                 _schema(paths={"type": "string", "description": "Optional: paths from list_cases, separated by new lines."}), self._links)
         self.add("compare_cases", "Show what changed between an older and a newer collection of the same machine or file.",
                  _schema(["old", "new"], old=path, new=path),
                  lambda a: compare(self._load(a, "old")[0], self._load(a, "new")[0]))
@@ -1143,7 +1882,7 @@ class McpServer:
         return self.open(self.resolve(args[key]))
 
     def open(self, path):
-        cases = load(path)
+        cases = [with_notes(c) for c in load(path)]
         self.masker.study(cases)
         return cases
 
@@ -1159,6 +1898,14 @@ class McpServer:
                 out.append({"path": rel, "tool": c["tool"], "target": c["host"], "collected_at": c["collected_at"],
                             "level": analyse(c)["level"]})
         return out
+
+    def _links(self, a):
+        picked = [self.resolve(p.strip()) for p in a.get("paths", "").splitlines() if p.strip()] or discover(self.root)
+        cases = [c for p in picked for c in self.open(p)]
+        return {"links": [{"what": r["value"], "seen_on": _seen_on(r, cases), "why": r["why"], "findings": r["findings"][:8]}
+                          for r in links_between(cases)],
+                "not_collected": [{"address": ip, "findings": ids} for ip, ids in not_collected(cases)],
+                "timeline": [{k: e[k] for k in ("time", "host", "level", "id", "title")} for e in all_events(cases)]}
 
     def _findings(self, a):
         low = SEV.index(a.get("min_severity", "medium"))
@@ -1292,6 +2039,157 @@ class McpServer:
                 stdout.flush()
 
 
+# ---- memory images (Volatility 3) ---------------------------------------
+
+_PLUGINS = {
+    "windows": ["info", "pslist", "psscan", "cmdline", "netscan", "malware.malfind", "malware.hollowprocesses", "svcscan",
+                "malware.drivermodule", "malware.pebmasquerade", "malware.processghosting", "envars"],
+    "linux": ["pslist", "psscan", "psaux", "bash", "malware.malfind", "malware.check_syscall", "malware.hidden_modules", "malware.check_idt",
+              "malware.tty_check", "malware.netfilter", "malware.keyboard_notifiers", "malware.check_creds", "malware.process_spoofing",
+              "sockstat", "envars"]}
+
+
+def _volatility(given=None):
+    """The command that starts Volatility 3."""
+    if given:
+        if not os.path.isfile(given):
+            raise HawkError("Not found: %s" % given)
+        given = os.path.abspath(given)
+        return [sys.executable, given] if given.lower().endswith(".py") else [given]
+    for name in ("vol", "volatility3", "vol3"):
+        found = shutil.which(name)
+        if found:
+            return [found]
+    if importlib.util.find_spec("volatility3"):
+        return [sys.executable, "-c", "from volatility3.cli import main; main()"]
+    raise HawkError("Volatility 3 is not installed. Install it with: pip install volatility3 "
+                    "(or give its place with --vol). You can also read saved results: give a folder of Volatility JSON files.")
+
+
+def _slim(rows, limit=200000):
+    """Keep the evidence file small: shorten code dumps and cut endless lists."""
+    out = []
+    for r in rows[:limit]:
+        if isinstance(r, dict):
+            r = {k: (v[:200] if k in ("Hexdump", "Disasm") and isinstance(v, str) else v[:4000] if isinstance(v, str) else
+                     str(v)[:200] if k in ("Hexdump", "Disasm") else v) for k, v in r.items()}
+            if isinstance(r.get("__children"), list):
+                r["__children"] = _slim(r["__children"], limit)
+            out.append(r)
+    return out
+
+
+def _plugin_name(text):
+    """'case1_windows.pslist.PsList.json' -> 'windows.pslist'"""
+    low = text.lower()
+    best = ""
+    for system, names in _PLUGINS.items():
+        for n in names:
+            for form in (n, n.split(".")[-1]):
+                if re.search(r"(?<![a-z])%s[._]%s(?![a-z])" % (system, form.replace(".", "[._]")), low) and len(form) >= len(best.split(".", 1)[-1] if best else ""):
+                    best = "%s.%s" % (system, n)
+    return best
+
+
+def _run_plugin(vol, image, plugin, extra, timeout):
+    """One Volatility run -> {"rows": [...]} or {"error": "..."}"""
+    forms = [plugin] + ([plugin.replace(".malware.", ".")] if ".malware." in plugin else [])    # name in older versions
+    for form in forms:
+        try:
+            p = subprocess.run(vol + ["-q", "-r", "json"] + extra + ["-f", image, form], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return {"error": "took longer than %d minutes" % (timeout // 60)}
+        text, err = p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+        if "invalid choice" in err and form != forms[-1]:
+            continue
+        try:
+            rows = json.loads(text[text.index("["):], strict=False)
+            if p.returncode == 0 and isinstance(rows, list):
+                return {"rows": _slim(rows)}
+        except (ValueError, RecursionError):
+            pass
+        if re.search(r"symbol_table_name|symbol table|unsatisfied", err + text, re.I):
+            return {"error": "no symbol file for this system version"}
+        lines = [x.strip() for x in err.splitlines() if x.strip() and not x.startswith("Volatility 3")]
+        return {"error": _clean(lines[-1] if lines else "no result", 300)}
+    return {"error": "not in this version of Volatility"}
+
+
+def read_memory(source, out, host="", case="", system="", vol=None, get_symbols=False, symbols=None, timeout=3600, say=lambda s: None):
+    """Analyse a memory image, or a folder of saved Volatility JSON results. Returns the new evidence file."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    doc = {"hawk_memory": 1, "host": host, "case": case, "os": system, "made_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "memory_time": "",
+           "volatility": "", "image": {"name": os.path.basename(os.path.abspath(source))}, "plugins": {}}
+    if os.path.isdir(source):
+        for f in sorted(glob.glob(os.path.join(glob.escape(source), "*.json"))):
+            name = _plugin_name(os.path.basename(f))
+            if not name or os.path.islink(f):
+                continue
+            try:
+                rows = _read_json(f)
+                doc["plugins"][name] = {"rows": _slim(rows)} if isinstance(rows, list) else {"error": "not a Volatility JSON list"}
+            except (OSError, ValueError) as exc:
+                doc["plugins"][name] = {"error": _clean(exc, 200)}
+        if not doc["plugins"]:
+            raise HawkError("No Volatility JSON results found in %s. Make them with: vol -r json -f IMAGE windows.pslist > windows.pslist.json" % source)
+        doc["os"] = system or ("windows" if any(n.startswith("windows.") for n in doc["plugins"]) else "linux")
+    else:
+        if not os.path.isfile(source):
+            raise HawkError("Not found: %s" % source)
+        command = _volatility(vol)
+        extra = ([] if get_symbols else ["--offline"]) + (["-s", symbols] if symbols else [])
+        before = os.stat(source)
+        say("Reading %s (%.1f GB). This can take from a few minutes to an hour." % (source, before.st_size / float(1 << 30)))
+        if not system:
+            probe = _run_plugin(command, source, "windows.info", extra, timeout)
+            system = "windows" if probe.get("rows") else ""
+            if system:
+                doc["plugins"]["windows.info"] = probe
+            else:
+                probe2 = _run_plugin(command, source, "linux.pslist", extra, timeout)
+                if probe2.get("rows"):
+                    system = "linux"
+                    doc["plugins"]["linux.pslist"] = probe2
+                else:
+                    raise HawkError("Volatility could not read this image (Windows: %s; Linux: %s). It may need a symbol file: run again with "
+                                    "--get-symbols to let Volatility download it from Microsoft (Windows), or give a folder with --symbols (Linux)."
+                                    % (probe.get("error"), probe2.get("error")))
+        doc["os"] = system
+        todo = [system + "." + n for n in _PLUGINS[system] if system + "." + n not in doc["plugins"]]
+        # The first run fills Volatility's cache; the others can then share the work.
+        with ThreadPoolExecutor(max_workers=max(1, min(3, (os.cpu_count() or 2) // 2))) as pool:
+            jobs = {n: pool.submit(_run_plugin, command, source, n, extra, timeout) for n in todo}
+            for n in todo:
+                doc["plugins"][n] = jobs[n].result()
+                say("  %-34s %s" % (n, "%d rows" % len(doc["plugins"][n]["rows"]) if "rows" in doc["plugins"][n] else "not read: " + doc["plugins"][n]["error"]))
+        say("Calculating the SHA-256 of the image...")
+        digest = hashlib.sha256()
+        with open(source, "rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(block)
+        after = os.stat(source)
+        doc["image"].update(size=after.st_size, sha256=digest.hexdigest(),
+                            unchanged=(before.st_size, before.st_mtime) == (after.st_size, after.st_mtime))
+    env = _rows(doc, doc["os"] + ".envars") or []
+    names = [str(r.get("Value") or r.get("VALUE") or "") for r in env if str(r.get("Variable") or r.get("KEY") or "").upper() in ("COMPUTERNAME", "HOSTNAME")]
+    # Everything else in there can hold passwords and is not needed.
+    if doc["os"] + ".envars" in doc["plugins"]:
+        doc["plugins"].pop(doc["os"] + ".envars")
+    doc["host"] = doc["host"] or (max(set(names), key=names.count) if any(names) else doc["image"]["name"])
+    for r in _rows(doc, "windows.info") or []:
+        if r.get("Variable") == "SystemTime":
+            doc["memory_time"] = str(r.get("Value") or "").replace(" ", "T")
+    os.makedirs(out, exist_ok=True)
+    target = os.path.join(out, "MEMORY_%s_%s.json" % (re.sub(r"[^\w.-]", "_", doc["host"])[:60], now.strftime("%Y%m%d_%H%M%S")))
+    text = json.dumps(doc, indent=0, default=str).encode("utf-8")
+    with open(target, "xb") as fh:
+        fh.write(text)
+    with open(target + ".hash.json", "w", encoding="utf-8") as fh:
+        json.dump({"FileName": os.path.basename(target), "Algorithm": "SHA256", "SHA256": hashlib.sha256(text).hexdigest()}, fh)
+    return target
+
+
 # ---- local web page -----------------------------------------------------
 
 def _dashboard(cases):
@@ -1306,8 +2204,8 @@ def _dashboard(cases):
     order = [TACTICS[t]["label"] for t in TACTIC_ORDER] + ["Other"]
     return {"counts": {s: sum(a["counts"][s] for a in items) for s in reversed(SEV)},
             "stages": sorted(stages.values(), key=lambda s: order.index(s["label"])),
-            "links": [{"value": v, "on": [cases[i]["host"] or "?" for i in ix]}
-                      for v, ix in shared_indicators(cases)[:50]]}
+            "links": [{"value": r["value"], "why": r["why"], "on": _seen_on(r, cases)} for r in links_between(cases)[:50]],
+            "missing": [{"value": ip, "in": ids[:4]} for ip, ids in not_collected(cases)]}
 
 
 class UiServer:
@@ -1319,7 +2217,7 @@ class UiServer:
     def __init__(self, root, port=8765, scan=None):
         self.root, self.scan = os.path.realpath(root), scan
         self.key = secrets.token_urlsafe(24)
-        self.cases, self.lock = {}, threading.Lock()
+        self.cases, self.lock, self.writing = {}, threading.Lock(), threading.Lock()
         self.refresh()
         handler = type("Handler", (_UiHandler,), {"app": self})
         self.httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
@@ -1342,10 +2240,12 @@ class UiServer:
         with self.lock:
             cases = dict(self.cases)
         out = []
+        cases = {i: with_notes(c) for i, c in cases.items()}
         for cid, c in cases.items():
-            a = analyse(c)
+            a, n = analyse(c), c.get("review") or {}
             out.append({"id": cid, "tool": a["tool"], "target": a["host"] or "unknown", "level": a["level"],
                         "headline": a["headline"], "at": a["collected_at"],
+                        "conclusion": n.get("conclusion", ""), "reviewed": bool(n.get("review")),
                         "path": os.path.relpath(c["path"], self.root)})
         out.sort(key=lambda x: (-SEV.index(x["level"]), x["target"]))
         return {"root": self.root, "cases": out, "can_scan": bool(self.scan), "version": CORE_VERSION,
@@ -1356,7 +2256,7 @@ class UiServer:
         with self.lock:
             if not isinstance(ids, list) or not ids or any(i not in self.cases for i in ids):
                 raise HawkError("That case is no longer available. Refresh the list.")
-            return [self.cases[i] for i in ids]
+            return [with_notes(self.cases[i]) for i in ids]
 
     def api(self, name, body):
         """One page action. `body` is the decoded JSON from the page."""
@@ -1371,7 +2271,17 @@ class UiServer:
             return {"analysis": analyse(c), "findings": [
                 dict(f, next=steps_for(f), tactic_label=TACTICS[f["tactic"]]["label"] if f["tactic"] else "",
                      technique_names=["%s %s" % (t, KNOW["techniques"].get(t, [""])[0]) for t in f["techniques"]])
-                for f in rows[:1000]], "more": max(0, len(rows) - 1000), "iocs": c.get("iocs") or {}}
+                for f in rows[:1000]], "more": max(0, len(rows) - 1000), "iocs": c.get("iocs") or {},
+                "notes": load_notes(c), "choices": {"decision": DECISIONS, "conclusion": CONCLUSIONS}}
+        if name == "note":
+            with self.lock:
+                case = self.cases.get(ids[0]) if isinstance(ids, list) and len(ids) == 1 else None
+            if not case:
+                raise HawkError("That case is no longer available. Refresh the list.")
+            pick = {k: str(body[k]) for k in ("finding", "decision", "comment", "conclusion", "scope", "questions", "summary") if body.get(k) is not None}
+            with self.writing:
+                save_note(case, str(body.get("by") or ""), review=body.get("review") is True, **pick)
+            return {"ok": True}
         if name == "ask":
             return {"answer": answer(self.pick(ids), question)}
         if name == "compare":
@@ -1443,12 +2353,13 @@ class _UiHandler(BaseHTTPRequestHandler):
         elif parts.path == "/report":
             try:
                 ids = (query.get("ids") or [""])[0].split(",")
-                page = build_html(self.app.pick(ids), "Hawk report")
+                word = query.get("format") == ["docx"]
+                page = (build_docx if word else build_html)(self.app.pick(ids), "Hawk report")
             except HawkError as exc:
                 self._send(404, str(exc), "text/plain; charset=utf-8")
                 return
-            self._send(200, page, "text/html; charset=utf-8",
-                       (("Content-Disposition", "attachment; filename=hawk-report.html"),))
+            self._send(200, page, "application/vnd.openxmlformats-officedocument.wordprocessingml.document" if word else "text/html; charset=utf-8",
+                       (("Content-Disposition", "attachment; filename=hawk-report." + ("docx" if word else "html")),))
         else:
             self._send(404, "Not found", "text/plain; charset=utf-8")
 
@@ -1507,11 +2418,39 @@ def serve_ui(root, port=8765, scan=None, open_browser=True):
 UI_FOLDER = os.path.join(os.path.expanduser("~"), "HawkCases")
 
 
-def _load_all(paths):
+def _load_all(paths, notes=True):
     cases = []
     for p in paths:
-        cases += load(p)
+        cases += [with_notes(c) if notes else c for c in load(p)]
     return cases
+
+
+def _write_report(target, cases, title, ai=None):
+    """A Word file when the name ends in .docx, otherwise a web page."""
+    word = target.lower().endswith(".docx")
+    data = build_docx(cases, title, ai) if word else build_html(cases, title, ai).encode("utf-8", "replace")
+    with open(target, "wb") as fh:
+        fh.write(data)
+    sys.stderr.write("Report written to %s (%d target(s))\n" % (target, len(cases)))
+
+
+def _note(args):
+    """The `note` command: change the notes, or show them."""
+    cases = load(args.path)
+    if len(cases) != 1:
+        raise HawkError("Notes belong to one machine or file at a time. This holds %d." % len(cases))
+    text = {k: getattr(args, k) for k in _NOTE_TEXT if getattr(args, k) is not None}
+    if args.finding or args.conclusion is not None or args.review or text:
+        if args.finding and not args.decision:
+            raise HawkError("Say what you decided: --decision " + " | ".join(DECISIONS))
+        save_note(cases[0], args.by or "", args.notes, args.finding, args.decision, args.comment, args.conclusion, args.review, **text)
+    notes = load_notes(cases[0], args.notes)
+    case = with_notes(cases[0], notes)
+    a = analyse(case)
+    out = ["%s: %s" % (a["host"], a["headline"])] + ["%s: %s" % r for r in notes_rows(case)]
+    out += ["", "Decisions:"] + ["  %s  %s, by %s on %s UTC%s\n      %s" % (d["id"], DECISIONS[d["decision"]], d["by"], d["at"][:16].replace("T", " "),
+                                 ". " + d["comment"] if d["comment"] else "", d["title"]) for d in notes["decisions"].values()] if notes["decisions"] else []
+    print("\n".join(out) if notes["history"] else "No notes yet for %s. Add one with --by NAME and, for example, --finding ID --decision expected --comment WHY." % a["host"])
 
 
 def build_parser(prog="hawk"):
@@ -1531,6 +2470,8 @@ def build_parser(prog="hawk"):
     s = sub.add_parser("summary", help="explain one or more results in plain language")
     s.add_argument("paths", nargs="+", help="evidence folder or scan report (.json, .jsonl)")
     s.add_argument("--html", metavar="FILE", help="write a web page")
+    s.add_argument("--word", metavar="FILE", help="write a Word report (.docx)")
+    s.add_argument("--no-notes", action="store_true", help="show the result without the decisions of a person")
     s.add_argument("--json", action="store_true")
     ai_opts(s)
     s = sub.add_parser("ask", help="ask a question about a finished case")
@@ -1543,9 +2484,32 @@ def build_parser(prog="hawk"):
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("platform", help="combine every result below the given folders into one page")
     s.add_argument("paths", nargs="+")
-    s.add_argument("-o", "--output", default="hawk-platform.html")
+    s.add_argument("-o", "--output", default="hawk-platform.html", help="a name that ends in .docx makes a Word report")
+    s.add_argument("--no-notes", action="store_true", help="show the result without the decisions of a person")
     s.add_argument("--title", default="Hawk platform")
     ai_opts(s)
+    s = sub.add_parser("note", help="write down scope, decisions and the review of one result, or show them")
+    s.add_argument("path")
+    s.add_argument("--by", metavar="NAME", help="your name (needed to write)")
+    s.add_argument("--finding", metavar="ID")
+    s.add_argument("--decision", choices=sorted(DECISIONS))
+    s.add_argument("--comment", default="", help="the reason, needed to set a finding aside")
+    s.add_argument("--conclusion", choices=[k for k in CONCLUSIONS if k])
+    s.add_argument("--scope")
+    s.add_argument("--questions")
+    s.add_argument("--summary")
+    s.add_argument("--review", action="store_true", help="confirm the notes as a second person")
+    s.add_argument("--notes", metavar="FOLDER", help="where notes are kept (default: Hawk_Notes beside the evidence)")
+    s = sub.add_parser("memory", help="analyse a memory image with Volatility 3, or a folder of its saved JSON results")
+    s.add_argument("source", help="memory image, or folder with Volatility JSON files")
+    s.add_argument("-o", "--output", default="Hawk_Memory", metavar="FOLDER", help="where the result is written (default: %(default)s)")
+    s.add_argument("--host", default="", help="name of the machine (default: read from the image)")
+    s.add_argument("--case", default="")
+    s.add_argument("--os", choices=("windows", "linux"), default="", help="skip finding out the system")
+    s.add_argument("--vol", metavar="FILE", help="where Volatility 3 is (vol.exe or vol.py)")
+    s.add_argument("--symbols", metavar="FOLDER", help="folder with Volatility symbol files")
+    s.add_argument("--get-symbols", action="store_true", help="let Volatility download the symbol file it needs (uses the internet)")
+    s.add_argument("--timeout", type=int, default=60, metavar="MINUTES", help="limit for each step (default: %(default)s)")
     s = sub.add_parser("ui", help="open an easy web page on this computer")
     s.add_argument("root", nargs="?", default=UI_FOLDER, help="folder that holds your results (default: %(default)s)")
     s.add_argument("--port", type=int, default=8765)
@@ -1592,6 +2556,15 @@ def main(argv=None, prog="hawk", server=McpServer, scan=None):
                 raise HawkError("Not a folder: %s" % args.root)
             server(args.root, mask=not args.no_mask).serve()
             return 0
+        if args.cmd == "note":
+            _note(args)
+            return 0
+        if args.cmd == "memory":
+            target = read_memory(args.source, args.output, _clean(args.host, 80), _clean(args.case, 80), args.os, args.vol, args.get_symbols,
+                                 args.symbols, max(1, args.timeout) * 60, lambda s: sys.stderr.write(s + "\n"))
+            print(render(analyse(load(target)[0])))
+            sys.stderr.write("Result saved in %s\n" % target)
+            return 0
         if args.cmd == "compare":
             old, new = load(args.old), load(args.new)
             if len(old) != 1 or len(new) != 1:
@@ -1605,9 +2578,9 @@ def main(argv=None, prog="hawk", server=McpServer, scan=None):
                 paths += discover(p) if os.path.isdir(p) else [p]
             if not paths:
                 raise HawkError("No Hawk results were found there.")
-            cases = _load_all(paths)
+            cases = _load_all(paths, not args.no_notes)
         else:
-            cases = _load_all(args.paths)
+            cases = _load_all(args.paths, not getattr(args, "no_notes", False))
         if args.cmd == "ask":
             ai, stop = _run_ai(args, cases, args.question)
             if not stop:
@@ -1622,14 +2595,18 @@ def main(argv=None, prog="hawk", server=McpServer, scan=None):
             print(json.dumps({"analysis": [analyse(c) for c in cases], "ai_advice": ai}, indent=1))
         elif args.cmd == "summary":
             print("\n\n".join(render(analyse(c)) for c in cases))
+            if len(cases) > 1 and render_links(cases):
+                print("\n" + render_links(cases))
             if ai:
                 print("\n" + render_ai(ai))
-        target = args.output if args.cmd == "platform" else args.html
-        if target:
-            title = args.title if args.cmd == "platform" else "Hawk case report"
-            with open(target, "w", encoding="utf-8") as fh:
-                fh.write(build_html(cases, title, ai))
-            sys.stderr.write("Report written to %s (%d target(s))\n" % (target, len(cases)))
+        if args.cmd == "platform":
+            _write_report(args.output, cases, args.title, ai)
+        else:
+            if args.word and not args.word.lower().endswith(".docx"):
+                raise HawkError("The name of a Word report must end in .docx")
+            for target in (args.html, args.word):
+                if target:
+                    _write_report(target, cases, "Hawk case report", ai)
         return 0
     except (HawkError, OSError) as exc:
         sys.stderr.write("%s: %s\n" % (prog, exc))
