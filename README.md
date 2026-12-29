@@ -288,7 +288,7 @@ capture is kept as a raw `.etl` (pktmon converts it when available; etl2pcapng w
 
 **Step 1  -  Download**
 
-Download `windows-dfir-toolkit-v1.3.zip` from the releases page.
+Download `windows-dfir-toolkit-v1.4.zip` from the releases page.
 
 **Step 2  -  Extract**
 
@@ -330,7 +330,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 Get-FileHash .\HawkWindowsCollector.exe -Algorithm SHA256
 
 # Or verify the source zip
-Get-FileHash .\windows-dfir-toolkit-v1.3.zip -Algorithm SHA256
+Get-FileHash .\windows-dfir-toolkit-v1.4.zip -Algorithm SHA256
 ```
 
 The authoritative SHA256 for each artifact is published in
@@ -1471,7 +1471,7 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
 
 ## Changelog
 
-### Unreleased
+### v1.4 - community attack rules
 
 - New phase `Log_Rules`: more than 2,700 community (Sigma) rules on all collected event logs, in the
   collection, in `Analyze-Evidence.ps1` and as `hawk.ps1 logs`. See [Community log rules](#community-log-rules).
