@@ -227,6 +227,22 @@ foreach ($Dir in $ArchiveDirs) {
     }
 }
 
+# Every other channel that has at least one record. In a folder of its own: the list above is what the rules read.
+$OtherDir = Join-Path $OutDir 'Other_channels'; New-Item -ItemType Directory -Path $OtherDir -Force | Out-Null
+$Wanted = @{}; foreach ($t in $TargetLogs) { $Wanted[$t.Name] = $true }
+foreach ($L in @(Get-WinEvent -ListLog * -ErrorAction SilentlyContinue | Where-Object { $_.RecordCount -gt 0 -and -not $Wanted[$_.LogName] -and "$($_.LogFilePath)" -like '*.evtx' })) {
+    $Result = [PSCustomObject]@{ LogName = $L.LogName; Priority = 'Other'; SourcePath = [Environment]::ExpandEnvironmentVariables($L.LogFilePath); SizeBytes = $L.FileSize; RecordCount = $L.RecordCount; CopiedPath = $null; CopyStatus = $null; SHA256 = $null }
+    $DestPath = Join-Path $OtherDir ((($L.LogName -replace '^Microsoft-Windows-') -replace '[/\\:<>|?*]', '-') + '.evtx')
+    try {
+        [System.Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog($L.LogName, [System.Diagnostics.Eventing.Reader.PathType]::LogName, '*', $DestPath, $false)
+        $Result.CopiedPath = $DestPath; $Result.CopyStatus = 'Success'
+        $Result.SHA256 = (Get-FileHash -LiteralPath $DestPath -Algorithm SHA256).Hash
+        $TotalSize += (Get-Item -LiteralPath $DestPath).Length
+    } catch { $Result.CopyStatus = "Failed: $($_.Exception.GetBaseException().Message)"; Remove-Item -LiteralPath $DestPath -Force -ErrorAction SilentlyContinue }
+    Write-Log "$($L.LogName) [Other]: $($Result.CopyStatus)"
+    $Results.Add($Result)
+}
+
 # Export full list of ALL available logs with sizes
 Write-Host "[*] Cataloging all available event logs..." -ForegroundColor Cyan
 $AllLogs = @(Get-WinEvent -ListLog * -ErrorAction SilentlyContinue |

@@ -57,7 +57,7 @@ $shadowsBefore = @(Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinu
 try {
 
 # --- 1. script path ------------------------------------------------------------------
-foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 'Network', 'Activity_Traces') {
+foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 'Network', 'Activity_Traces', 'Raw_Artifacts') {
     Write-Host "`n=== 1. Run_IR_Collection.ps1 -Phase $phase (elevated, real) ===" -ForegroundColor Cyan
     $out = Join-Path $work "out_$phase"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase $phase *> (Join-Path $work "$phase.log")
@@ -98,6 +98,16 @@ foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 
     if ($phase -eq 'FileSystem_Advanced' -or $phase -eq 'Registry') {
         Assert "$phase removed the shadow copy it created" ((Select-String -Path (Join-Path $work "$phase.log") -Pattern 'Removed \d+ shadow copy' -Quiet) -and
             -not (Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinue | Where-Object { $_.ID -notin $shadowsBefore }))
+    }
+    if ($phase -eq 'Raw_Artifacts') {
+        $j = Get-ChildItem $out -Filter 'Raw_Artifacts_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
+        $a = if ($j) { Get-Content $j.FullName -Raw | ConvertFrom-Json }
+        Assert 'original files are read from a shadow copy' ($a -and $a.ReadFrom -eq 'shadow copy') "($($a.ReadFrom))"
+        $a.Groups | ForEach-Object { Write-Host "    $($_.Group): $($_.Copied) copied, $($_.SizeMB) MB, $($_.NotCopied) not: $($_.Reasons -join '; ')" }
+        foreach ($g in 'WMI repository', 'Scheduled tasks', 'Device install logs', 'Settings files of services and spare registry copies', 'Name lookup files') {
+            Assert "original files: $g" (($a.Groups | Where-Object Group -eq $g).Copied -gt 0)
+        }
+        Assert 'no file was refused to an administrator' (-not ($a.Files | Where-Object { $_.Error -match 'denied|being used' })) "($(@($a.Files | Where-Object { $_.Error -match 'denied|being used' } | Select-Object -First 3 | ForEach-Object { "$($_.Source): $($_.Error)" }) -join '; '))"
     }
     if ($phase -eq 'Execution') {
         $j = Get-ChildItem $out -Filter 'Running_Processes_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
@@ -160,6 +170,39 @@ try {
     & reg.exe unload HKU\HawkVictim 2>&1 | Out-Null
     Remove-Item $pl -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+# --- 1c. files deleted by Windows itself ------------------------------------------------
+Write-Host "`n=== 1c. deleted files on a real NTFS disk ===" -ForegroundColor Cyan
+$vhd = Join-Path $work 'disk.vhd'; $dl = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.ToCharArray() | Where-Object { -not (Test-Path "$($_):\") -and $_ -gt 'G' } | Select-Object -Last 1
+function Invoke-Diskpart([string[]]$Lines) { $s = Join-Path $work 'dp.txt'; $Lines | Out-File $s -Encoding ascii; & diskpart.exe /s $s | Out-String }
+try {
+    $dp = Invoke-Diskpart "create vdisk file=`"$vhd`" maximum=200 type=fixed", "select vdisk file=`"$vhd`"", 'attach vdisk', 'create partition primary', 'format fs=ntfs label=HAWKTEST quick', "assign letter=$dl"
+    Assert 'test disk ready' (Test-Path "$($dl):\") $dp
+    $dir = "$($dl):\Users\eve\Downloads"; New-Item -ItemType Directory -Force $dir | Out-Null
+    $rnd = New-Object Random 5; $want = @{}
+    foreach ($n in @{ N = 'tool.exe'; S = 700000 }, @{ N = 'data.zip'; S = 3000000 }, @{ N = 'note.ps1'; S = 300 }) {
+        $b = New-Object byte[] $n.S; $rnd.NextBytes($b); $m2 = @{ '.exe' = 'MZ'; '.zip' = 'PK'; '.ps1' = '##' }[[IO.Path]::GetExtension($n.N)]; $b[0] = [byte]$m2[0]; $b[1] = [byte]$m2[1]
+        [IO.File]::WriteAllBytes("$dir\$($n.N)", $b); $want[$n.N] = (Get-FileHash "$dir\$($n.N)" -Algorithm SHA256).Hash
+    }
+    'stays' | Out-File "$($dl):\keep.txt"; Write-VolumeCache -DriveLetter $dl
+    & cmd.exe /c rd /s /q "$($dl):\Users"; Write-VolumeCache -DriveLetter $dl
+    $out = Join-Path $work 'out_deleted'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Deleted_Files *> (Join-Path $work 'deleted.log')
+    Assert 'Deleted_Files phase exit 0' ($LASTEXITCODE -eq 0) "(exit $LASTEXITCODE)"
+    $j = Get-ChildItem $out -Filter 'Deleted_Files_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
+    $d = if ($j) { Get-Content $j.FullName -Raw | ConvertFrom-Json }
+    $d.Volumes | ForEach-Object { Write-Host "    $($_.Volume) $($_.Deleted) deleted, $($_.Whole) whole, $($_.Part) part, $($_.Gone) gone, $($_.NotTried) not tried. $($_.Note)" }
+    foreach ($n in $want.Keys) {
+        $f = $d.Files | Where-Object { $_.Path -eq "$dir\$n" } | Select-Object -First 1
+        Assert "deleted by Windows, found with its path: $n" ($null -ne $f)
+        Assert "deleted by Windows, content recovered: $n" ($f.State -eq 'whole' -and $f.SHA256 -eq $want[$n]) "($($f.State): $($f.Note))"
+    }
+    Assert 'a file that is still there is not listed' (-not ($d.Files | Where-Object Path -eq "$($dl):\keep.txt"))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tools\Disk_Image.ps1') -Source "$($dl):" -OutputPath (Join-Path $work 'image') *> (Join-Path $work 'image.log')
+    Assert 'image of a mounted volume made and checked' ($LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $work 'image.log') -Raw) -match 'image matches')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tools\Disk_Image.ps1') -Source "$($dl):" -OutputPath "$($dl):\x" *> (Join-Path $work 'image2.log')
+    Assert 'an image is never written to the disk it is made of' ($LASTEXITCODE -ne 0 -and -not (Get-ChildItem "$($dl):\x" -Filter *.dd -ErrorAction SilentlyContinue))
+} finally { [void](Invoke-Diskpart "select vdisk file=`"$vhd`"", 'detach vdisk') }
 
 # --- 2. exe path -------------------------------------------------------------------
 Write-Host "`n=== 2. HawkWindowsCollector.exe (non-interactive) ===" -ForegroundColor Cyan
