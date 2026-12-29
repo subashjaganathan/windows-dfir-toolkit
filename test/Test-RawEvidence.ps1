@@ -41,6 +41,22 @@ try {
     Assert 'the image was not changed' ((Get-Sha $img) -eq $before)
     Assert 'nothing recovered can be started by a double-click' (-not (Get-ChildItem $j.OutputDirectory -Recurse -File | Where-Object { $_.Extension -notin '.deleted', '.csv' }))
 
+    # A change journal with a deleted folder, a file in it whose entry was given away, and damaged bytes between
+    function New-UsnRecord([uint64]$Id, [uint64]$Parent, [uint32]$Reason, [uint32]$Attr, [string]$Name) {
+        $nb = [Text.Encoding]::Unicode.GetBytes($Name); $len = [int][Math]::Ceiling((60 + $nb.Length) / 8) * 8; $r = New-Object byte[] $len
+        $put = { param($o, $v) $x = [BitConverter]::GetBytes($v); [Array]::Copy($x, 0, $r, $o, $x.Length) }
+        & $put 0 ([uint32]$len); & $put 4 ([uint16]2); & $put 8 $Id; & $put 16 $Parent; & $put 32 ([DateTime]'2026-03-04T05:06:07Z').ToFileTimeUtc()
+        & $put 40 $Reason; & $put 52 $Attr; & $put 56 ([uint16]$nb.Length); & $put 58 ([uint16]60); [Array]::Copy($nb, 0, $r, 60, $nb.Length); , $r
+    }
+    $s7 = [uint64]7 * [uint64]281474976710656; $j2 = New-Object IO.MemoryStream
+    $junk = New-Object byte[] 4096; (New-Object Random 3).NextBytes($junk)
+    foreach ($x in $junk, (New-UsnRecord ($s7 + 9001) ($s7 + 9000) 0x200 0x20 'secret plan.docx'), (New-Object byte[] 64), (New-UsnRecord ($s7 + 9000) ([uint64]5 * [uint64]281474976710656 + 5) 0x200 0x10 'loot'), (New-UsnRecord ($s7 + 9002) 5 0x100 0x20 'only made.txt'), $junk) { $j2.Write($x, 0, $x.Length) }
+    [IO.File]::WriteAllBytes("$work\usn.bin", $j2.ToArray()); [void](New-Item -ItemType Directory "$work\jr")
+    [void][DfirRawNtfs]::ExtractSystemFile($img, 0, "$work\mft.bin")
+    $jd = New-Object HawkRaw.Deleted; $jd.Journal = "$work\usn.bin"; $jd.Run($img, "$work\mft.bin", "$work\jr", 1MB, 0, 0)
+    $nm = @($jd.Files | Where-Object State -eq 'name only')
+    Assert 'a file whose entry is gone is listed from the journal, folder included' ($nm.Count -eq 1 -and $nm[0].Path -eq '\loot\secret plan.docx' -and $nm[0].ChangedUtc -like '2026-03-04T05:06:07*') "($($nm.Count) $($nm.Path) $($nm.ChangedUtc))"
+
     # Damaged disks end in a note, never in a crash or an endless run
     $rnd = New-Object Random 7; $bytes = [IO.File]::ReadAllBytes($img); $bad = 0
     foreach ($k in 1..6) {

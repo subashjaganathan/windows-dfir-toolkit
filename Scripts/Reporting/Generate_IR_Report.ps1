@@ -966,7 +966,7 @@ if ($ActData) {
 $DelData = $Evidence["DeletedFiles"]
 if ($DelData) {
     $saved = @($DelData.Files | Where-Object { $_.SavedAs })
-    $HistHtml += "<p style='padding:12px 18px 0;font-size:12px;color:#475569'>$(HtmlEnc ((@($DelData.Volumes | ForEach-Object { "$($_.Volume) $($_.Deleted) deleted files listed, $($_.Whole) recovered whole, $($_.Part) in part.$(if ($_.Note) { " $($_.Note)." })" }) -join ' ') + ' Recovered means that the space was still free. It can hold later data.'))</p>"
+    $HistHtml += "<p style='padding:12px 18px 0;font-size:12px;color:#475569'>$(HtmlEnc ((@($DelData.Volumes | ForEach-Object { "$($_.Volume) $($_.Deleted) deleted files listed, $($_.Whole) recovered whole, $($_.Part) in part, $($_.NameOnly) known by name only.$(if ($_.Note) { " $($_.Note)." })" }) -join ' ') + ' Recovered means that the space was still free. It can hold later data.'))</p>"
     $HistHtml += Get-HistTable 'Deleted files that were recovered' @('Last change (UTC)','File','Size','State','SHA-256') @($saved | Select-Object -First 40) { param($r) (Get-Utc $r.ChangedUtc); $r.Path; $r.Size; "$($r.State): $($r.Note)"; $r.SHA256 } 'Nothing could be recovered' $saved.Count
 }
 $RawData = $Evidence["RawArtifacts"]
