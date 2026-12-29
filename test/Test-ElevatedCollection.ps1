@@ -57,7 +57,7 @@ $shadowsBefore = @(Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinu
 try {
 
 # --- 1. script path ------------------------------------------------------------------
-foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 'Network', 'Activity_Traces') {
+foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 'Network', 'Activity_Traces', 'Raw_Artifacts') {
     Write-Host "`n=== 1. Run_IR_Collection.ps1 -Phase $phase (elevated, real) ===" -ForegroundColor Cyan
     $out = Join-Path $work "out_$phase"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase $phase *> (Join-Path $work "$phase.log")
@@ -98,6 +98,16 @@ foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 
     if ($phase -eq 'FileSystem_Advanced' -or $phase -eq 'Registry') {
         Assert "$phase removed the shadow copy it created" ((Select-String -Path (Join-Path $work "$phase.log") -Pattern 'Removed \d+ shadow copy' -Quiet) -and
             -not (Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinue | Where-Object { $_.ID -notin $shadowsBefore }))
+    }
+    if ($phase -eq 'Raw_Artifacts') {
+        $j = Get-ChildItem $out -Filter 'Raw_Artifacts_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
+        $a = if ($j) { Get-Content $j.FullName -Raw | ConvertFrom-Json }
+        Assert 'original files are read from a shadow copy' ($a -and $a.ReadFrom -eq 'shadow copy') "($($a.ReadFrom))"
+        $a.Groups | ForEach-Object { Write-Host "    $($_.Group): $($_.Copied) copied, $($_.SizeMB) MB, $($_.NotCopied) not: $($_.Reasons -join '; ')" }
+        foreach ($g in 'WMI repository', 'Scheduled tasks', 'Device install logs', 'Settings files of services and spare registry copies', 'Name lookup files') {
+            Assert "original files: $g" (($a.Groups | Where-Object Group -eq $g).Copied -gt 0)
+        }
+        Assert 'no file was refused to an administrator' (-not ($a.Files | Where-Object { $_.Error -match 'denied|being used' })) "($(@($a.Files | Where-Object { $_.Error -match 'denied|being used' } | Select-Object -First 3 | ForEach-Object { "$($_.Source): $($_.Error)" }) -join '; '))"
     }
     if ($phase -eq 'Execution') {
         $j = Get-ChildItem $out -Filter 'Running_Processes_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
@@ -160,6 +170,72 @@ try {
     & reg.exe unload HKU\HawkVictim 2>&1 | Out-Null
     Remove-Item $pl -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+# --- 1c. files deleted by Windows itself ------------------------------------------------
+Write-Host "`n=== 1c. deleted files on a real NTFS disk ===" -ForegroundColor Cyan
+# Windows tells an SSD or a virtual disk to wipe deleted space (TRIM). Both cases are tested: with the wipe
+# switched off the content must come back, with it on the tool must never call a file whole that is not.
+$trimWas = "$(& fsutil.exe behavior query DisableDeleteNotify NTFS)"
+$trimWas = if ($trimWas -match 'NTFS DisableDeleteNotify = (\d)') { $Matches[1] } else { '0' }
+$dlFree = $dl = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.ToCharArray() | Where-Object { -not (Test-Path "$($_):\") -and $_ -gt 'G' } | Select-Object -Last 1
+foreach ($wipe in $false, $true) {
+$name = if ($wipe) { 'wipe on' } else { 'wipe off' }; $dl = $dlFree; $vhd = Join-Path $work "disk_$wipe.vhd"
+& fsutil.exe behavior set DisableDeleteNotify NTFS $(if ($wipe) { 0 } else { 1 }) | Out-Null
+function Invoke-Diskpart([string[]]$Lines) { $s = Join-Path $work 'dp.txt'; $Lines | Out-File $s -Encoding ascii; & diskpart.exe /s $s | Out-String }
+try {
+    $dp = Invoke-Diskpart "create vdisk file=`"$vhd`" maximum=200 type=fixed", "select vdisk file=`"$vhd`"", 'attach vdisk', 'create partition primary', 'format fs=ntfs label=HAWKTEST quick', "assign letter=$dl"
+    Assert 'test disk ready' (Test-Path "$($dl):\") $dp
+    $dir = "$($dl):\Users\eve\Downloads"; New-Item -ItemType Directory -Force $dir | Out-Null
+    $rnd = New-Object Random 5; $want = @{}
+    foreach ($n in @{ N = 'tool.exe'; S = 700000 }, @{ N = 'data.zip'; S = 3000000 }, @{ N = 'note.ps1'; S = 300 }) {
+        $b = New-Object byte[] $n.S; $rnd.NextBytes($b); $m2 = @{ '.exe' = 'MZ'; '.zip' = 'PK'; '.ps1' = '##' }[[IO.Path]::GetExtension($n.N)]; $b[0] = [byte]$m2[0]; $b[1] = [byte]$m2[1]
+        [IO.File]::WriteAllBytes("$dir\$($n.N)", $b); $want[$n.N] = (Get-FileHash "$dir\$($n.N)" -Algorithm SHA256).Hash
+    }
+    'stays' | Out-File "$($dl):\keep.txt"; Write-VolumeCache -DriveLetter $dl
+    & cmd.exe /c rd /s /q "$($dl):\Users"; Write-VolumeCache -DriveLetter $dl
+    if ($wipe) { Optimize-Volume -DriveLetter $dl -ReTrim -ErrorAction SilentlyContinue; Start-Sleep 3 }
+    $out = Join-Path $work "out_deleted_$wipe"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Deleted_Files *> (Join-Path $work 'deleted.log')
+    Assert 'Deleted_Files phase exit 0' ($LASTEXITCODE -eq 0) "(exit $LASTEXITCODE)"
+    $j = Get-ChildItem $out -Filter 'Deleted_Files_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
+    $d = if ($j) { Get-Content $j.FullName -Raw | ConvertFrom-Json }
+    $d.Volumes | ForEach-Object { Write-Host "    $($_.Volume) $($_.Deleted) deleted, $($_.Whole) whole, $($_.Part) part, $($_.Gone) gone, $($_.NotTried) not tried, $($_.NameOnly) name only. $($_.Note)" }
+    foreach ($n in $want.Keys) {
+        $f = $d.Files | Where-Object { $_.Path -eq "$dir\$n" } | Select-Object -First 1
+        Assert "deleted by Windows, found with its path: $n" ($null -ne $f)
+        if ($wipe) {
+            Write-Host "    ${n}: $($f.State) $($f.Note)"
+            Assert "${name}: nothing false about $n" ($f.State -ne 'whole' -or $f.SHA256 -eq $want[$n])
+        } else { Assert "${name}: content recovered: $n" ($f.State -eq 'whole' -and $f.SHA256 -eq $want[$n]) "($($f.State): $($f.Note))" }
+    }
+    Assert 'a file that is still there is not listed' (-not ($d.Files | Where-Object Path -eq "$($dl):\keep.txt"))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tools\Disk_Image.ps1') -Source "$($dl):" -OutputPath (Join-Path $work "image_$wipe") *> (Join-Path $work 'image.log')
+    Assert 'image of a mounted volume made and checked' ($LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $work 'image.log') -Raw) -match 'image matches')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tools\Disk_Image.ps1') -Source "$($dl):" -OutputPath "$($dl):\x" *> (Join-Path $work 'image2.log')
+    Assert 'an image is never written to the disk it is made of' ($LASTEXITCODE -ne 0 -and -not (Get-ChildItem "$($dl):\x" -Filter *.dd -ErrorAction SilentlyContinue))
+} finally { & fsutil.exe behavior set DisableDeleteNotify NTFS $trimWas | Out-Null; [void](Invoke-Diskpart "select vdisk file=`"$vhd`"", 'detach vdisk') }
+}
+
+# --- 1d. files deleted from the running Windows ------------------------------------------
+# Windows gives the entry of a deleted file to the next new file. A collector that writes temporary files to
+# the system drive destroys the newest evidence, as an earlier version did.
+if (-not $work.StartsWith($env:SystemDrive, [StringComparison]::OrdinalIgnoreCase)) {
+    # Another program can take the entries first. The names must be there every time, the content is measured.
+    foreach ($try in 1..3) {
+        $dir = "$env:SystemDrive\Users\Public\hawkdel$try"; New-Item -ItemType Directory -Force $dir | Out-Null
+        foreach ($k in 1..20) { $b = New-Object byte[] 50000; $rnd.NextBytes($b); [IO.File]::WriteAllBytes("$dir\new$k.bin", $b) }
+        Write-VolumeCache -DriveLetter $env:SystemDrive[0]
+        & cmd.exe /c rd /s /q $dir; Write-VolumeCache -DriveLetter $env:SystemDrive[0]
+        $out = Join-Path $work "out_deleted_c$try"
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Deleted_Files *> (Join-Path $work 'deleted_c.log')
+        $csv = Get-ChildItem $out -Recurse -Filter '*_deleted_files.csv' | Where-Object Name -like "$($env:SystemDrive[0])_*" | Select-Object -First 1
+        $all = @(Import-Csv -LiteralPath $csv.FullName); $mine = @($all | Where-Object Path -like "*\hawkdel$try\new*")
+        $mine | Group-Object State | ForEach-Object { Write-Host "    try ${try}: $($_.Count) $($_.Name)" }
+        Assert "try ${try}: all 20 files deleted just before are listed with their folder" (@($mine.Path | Sort-Object -Unique).Count -eq 20 -and $mine.Count -eq 20) "($($mine.Count) of 20)"
+    }
+    Assert 'no compiler files of the collector on the system drive' (-not ($all | Where-Object { $_.Path -match '\\Temp\\([a-z0-9_]{8})\\\1\.(cmdline|dll|out)$' -and ([DateTime]$(if ($_.CreatedUtc) { $_.CreatedUtc } else { $_.ChangedUtc })).ToUniversalTime() -gt (Get-Item $out).CreationTimeUtc }))
+    Assert 'temporary folder is removed' (-not (Test-Path "$out\_tmp"))
+} else { Write-Host '  [SKIP] deleted files of the running Windows: the test folder is on the system drive' -ForegroundColor Yellow }
 
 # --- 2. exe path -------------------------------------------------------------------
 Write-Host "`n=== 2. HawkWindowsCollector.exe (non-interactive) ===" -ForegroundColor Cyan

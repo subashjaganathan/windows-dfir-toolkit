@@ -272,6 +272,8 @@ $CaptureETL = if ($NetCapt.ETLSizeMB) { "$($NetCapt.ETLSizeMB) MB" } else { $NoD
 # landed in this evidence set, so the report shows what was collected vs missed.
 Write-Host "[*] Computing collection coverage..." -ForegroundColor Cyan
 $ArtifactCatalog = @(
+    @{T=@("DeletedFiles");                  N="Deleted Files";                C="File System"}
+    @{T=@("RawArtifacts");                  N="Original Files";               C="File System"}
     @{T=@("ForensicPaths");                 N="Forensic Paths";               C="File System"}
     @{T=@("SystemInformation");             N="System Info";                  C="System"}
     @{T=@("PatchLevel");                    N="Patch Level";                  C="System"}
@@ -960,6 +962,16 @@ if ($ActData) {
     $HistHtml += Get-HistTable 'Files in the Recycle Bin, newest first' @('Deleted (UTC)','User','File','Still in the bin') @($bin | Select-Object -First 25) { param($r) (Get-Utc $r.DeletedUtc); $r.User; $r.Path; $(if ($r.StillInBin) { 'yes' } else { 'no' }) } 'Empty' $bin.Count
     $HistHtml += Get-HistTable 'Networks this machine joined' @('Name','Kind','First joined (UTC)','Last joined (UTC)') @($ActData.Networks | Sort-Object LastJoinedUtc -Descending | Select-Object -First 15) { param($r) $r.Name; $r.Kind; (Get-Utc $r.FirstJoinedUtc); (Get-Utc $r.LastJoinedUtc) } 'None found or no access' @($ActData.Networks).Count
     $HistHtml += Get-HistTable 'Activity sources' @('Source','Entries','Note') $ActData.Sources { param($r) $r.Source; $(if ($r.Read) { $r.Entries } else { 'not read' }); $r.Note } 'Nothing was read'
+}
+$DelData = $Evidence["DeletedFiles"]
+if ($DelData) {
+    $saved = @($DelData.Files | Where-Object { $_.SavedAs })
+    $HistHtml += "<p style='padding:12px 18px 0;font-size:12px;color:#475569'>$(HtmlEnc ((@($DelData.Volumes | ForEach-Object { "$($_.Volume) $($_.Deleted) deleted files listed, $($_.Whole) recovered whole, $($_.Part) in part, $($_.NameOnly) known by name only.$(if ($_.Note) { " $($_.Note)." })" }) -join ' ') + ' Recovered means that the space was still free. It can hold later data.'))</p>"
+    $HistHtml += Get-HistTable 'Deleted files that were recovered' @('Last change (UTC)','File','Size','State','SHA-256') @($saved | Select-Object -First 40) { param($r) (Get-Utc $r.ChangedUtc); $r.Path; $r.Size; "$($r.State): $($r.Note)"; $r.SHA256 } 'Nothing could be recovered' $saved.Count
+}
+$RawData = $Evidence["RawArtifacts"]
+if ($RawData) {
+    $HistHtml += Get-HistTable "Original files kept as evidence ($($RawData.FilesCopied) files, $($RawData.SizeMB) MB, read from: $($RawData.ReadFrom))" @('Group','Copied','MB','Not copied','Why') $RawData.Groups { param($r) $r.Group; $r.Copied; $r.SizeMB; $r.NotCopied; (@($r.Reasons) -join '; ') } 'Nothing was copied'
 }
 if (-not $USBRows)   { $USBRows   = Get-EmptyRow 5 "USB_Device_Driver_WER" "No USB storage devices found" }
 if (-not $LogonRows) { $LogonRows = Get-EmptyRow 6 "Logon_Sessions_Deep" "No logon events in the evidence" }

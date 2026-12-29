@@ -14,7 +14,7 @@
     removed at the end of the run) and extracts the metafiles with raw cluster
     reads from the shadow device, following each file's own $DATA run list.
 
-    The volume holding the evidence output itself is skipped.
+    The Windows volume is always read. Another volume that holds the evidence output is skipped.
 
 .COMPATIBILITY
     Windows 10/11 / Server 2016+ : Full (NTFS volumes only)
@@ -92,7 +92,7 @@ foreach ($Vol in $Volumes) {
         LogFileCopied = $false; LogFilePath = $null; LogFileSizeBytes = $null; LogFileSHA256 = $null
         Method = $null; Error = $null
     }
-    if ($Drive.ToUpperInvariant() -eq $OutputDrive) {
+    if ($Drive.ToUpperInvariant() -eq $OutputDrive -and $Drive -ne $env:SystemDrive) {
         $VolResult.Error = "skipped: this volume holds the evidence output"
         Write-Log "Skipping $Drive (evidence output volume)"
         $Results.Add($VolResult); continue
@@ -127,6 +127,13 @@ foreach ($Vol in $Volumes) {
         if ($x) { $VolResult.LogFileCopied = $true; $VolResult.LogFilePath = $LogDest; $VolResult.LogFileSizeBytes = $x.Size; $VolResult.LogFileSHA256 = $x.Hash }
         Write-Log "$Drive `$LogFile: $($x.Size) bytes"
     } catch { $errs += "LogFile: $($_.Exception.GetBaseException().Message)"; Write-Log "$Drive `$LogFile failed: $_" "WARN" }
+
+    # $Boot (record 7) and $Bitmap (record 6): layout of the volume and which space was in use
+    foreach ($m in @(@{ R = 7; N = 'Boot' }, @{ R = 6; N = 'Bitmap' })) {
+        $d = "$OutDir\${SafeName}_$($m.N)"
+        try { [void][DfirRawNtfs]::ExtractSystemFile($Device, $m.R, $d); $x = Get-Extracted $d; $VolResult | Add-Member -NotePropertyName "$($m.N)SHA256" -NotePropertyValue $x.Hash }
+        catch { $errs += "$($m.N): $($_.Exception.GetBaseException().Message)" }
+    }
 
     # $UsnJrnl:$J (located through the extracted $MFT; sparse prefix skipped)
     if ($VolResult.MFTCopied) {

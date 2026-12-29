@@ -39,7 +39,7 @@ param(
                  "Credentials","Execution","Persistence","DefenseEvasion","Privilege",
                  "LateralMovement","ThreatHunting","Browser","TPM_SecureBoot",
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
-                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths")]
+                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths","Deleted_Files","Raw_Artifacts")]
     [string]$Phase = "All",
     [ValidateSet("Full","Triage")]
     [string]$Profile = "Full",
@@ -115,6 +115,14 @@ $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\W
 $env:DFIR_OUTPUT = (New-Object System.IO.DirectoryInfo $env:DFIR_OUTPUT).FullName.TrimEnd('\')
 $OutputBase = $env:DFIR_OUTPUT
 $OutputOnSystemDrive = $OutputBase.StartsWith($SysDrive, [StringComparison]::OrdinalIgnoreCase)
+# Compiling the helpers makes temporary files. On the system drive each of them takes over the file table
+# entry of a file that was just deleted, the newest evidence first. Only TMP is changed: the collectors
+# look in TEMP for the files of the user.
+$RunTemp = $null
+if (-not $OutputOnSystemDrive) {
+    $RunTemp = "$OutputBase\_tmp"
+    try { [void][IO.Directory]::CreateDirectory($RunTemp); $env:TMP = $RunTemp } catch { $RunTemp = $null }
+}
 
 # Every file under Root with its Root-relative path. Enumerates through .NET from the Root string
 # itself, so the relative path is always correct - FullName.Substring(Root.Length) silently cuts
@@ -251,6 +259,8 @@ $ExecutionPlan = [ordered]@{
     "Execution" = @("Execution\Running_Processes")
     "Network" = @("Network\Network_Connections","Network\DNS_Cache","Network\ARP_Entries")
     "Network_Advanced" = @("Network_Advanced\Network_Advanced")
+    # First of the disk part, before any shadow copy: everything written later can overwrite deleted files.
+    "Deleted_Files" = @("FileSystem_Advanced\Deleted_Files")
     # On-disk execution artifacts: copied AFTER the live network state (they don't change in
     # seconds; connections and the DNS cache do). Part of "-Phase Execution".
     "Execution_Artifacts" = @("Execution\Collect_Prefetch","Execution\SRUM_PowerShell_History")
@@ -267,6 +277,8 @@ $ExecutionPlan = [ordered]@{
     "Registry" = @("Registry\Registry_Execution_Artifacts","Registry\Registry_Hive_Export")
     "FileSystem" = @("FileSystem\FileSystem_Artifacts")
     "FileSystem_Advanced" = @("FileSystem_Advanced\MFT_USN_Collection")
+    # The original files behind the evidence, from the same shadow copy.
+    "Raw_Artifacts" = @("FileSystem_Advanced\Raw_Artifacts")
     # Reads the copies made above (hives, SRUM, $MFT, journal), so it comes after them.
     "Program_History" = @("Execution\Program_History")
     # Recycle Bin, networks, routes, clipboard and per-user program traces.
@@ -449,6 +461,7 @@ try {
 # browser SQLite copies, RAM .raw, .pcap, JSON, reports), not just the JSON. This makes the
 # master chain-of-custody complete. Excluded: .hash.json sidecars (derivatives), the manifest
 # itself, and the master run log (still being written while we hash).
+if ($RunTemp) { $env:TMP = $OutputBase; Remove-Item -LiteralPath $RunTemp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-MasterLog "--- Building Evidence Manifest (hashing all raw + structured evidence) ---" "HEAD"
 $EvidenceFiles = @(Get-DfirFileTree $BasePath |
     Where-Object { $_.Name -notmatch "\.hash\.json$" -and $_.FullName -ne $ManifestFile -and $_.FullName -ne $MasterLog } |
