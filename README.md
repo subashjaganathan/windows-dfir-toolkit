@@ -244,7 +244,11 @@ is for a court to decide.
 
 - A live collection changes the machine: processes start, files are written and log entries appear. Memory capture
   loads a driver.
-- Deleted file content and unallocated space are not collected. Take a disk image if you need them.
+- Deleted files are recovered only from NTFS disks, and only while their space has not been used again. An SSD usually
+  erases it within minutes. Unallocated space is not searched for files without a file table entry: take a disk image
+  with `Tools\Disk_Image.ps1` for that.
+- On the disk that also holds the evidence, deleted files are listed but not recovered, because writing there would
+  destroy them. Write the evidence to an external drive.
 - Malware running in the kernel can lie to any tool on the same machine. Use a memory or disk image in that case.
 - Passwords, keys and mail content are not extracted.
 - The toolkit works on one machine at a time.
