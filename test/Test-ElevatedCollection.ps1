@@ -220,14 +220,20 @@ try {
 # Windows gives the entry of a deleted file to the next new file. A collector that writes temporary files to
 # the system drive destroys the newest evidence, as an earlier version did.
 if (-not $work.StartsWith($env:SystemDrive, [StringComparison]::OrdinalIgnoreCase)) {
-    $dir = "$env:SystemDrive\Users\Public\hawkdel"; New-Item -ItemType Directory -Force $dir | Out-Null
-    foreach ($k in 1..20) { $b = New-Object byte[] 50000; $rnd.NextBytes($b); [IO.File]::WriteAllBytes("$dir\new$k.bin", $b) }
-    & cmd.exe /c rd /s /q $dir; Write-VolumeCache -DriveLetter $env:SystemDrive[0]
-    $out = Join-Path $work 'out_deleted_c'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Deleted_Files *> (Join-Path $work 'deleted_c.log')
-    $csv = Get-ChildItem $out -Recurse -Filter '*_deleted_files.csv' | Where-Object Name -like "$($env:SystemDrive[0])_*" | Select-Object -First 1
-    $all = @(Import-Csv -LiteralPath $csv.FullName); $mine = @($all | Where-Object Path -like '*\hawkdel\new*')
-    Write-Host "    $($mine.Count) of 20 files deleted just before are listed, $(@($mine | Where-Object State -eq 'whole').Count) whole"
+    # Another program can take the entries first (Firefox does on this runner), so there are three tries. A collector
+    # that takes them itself fails every time: the version before this fix listed 0 of 20.
+    foreach ($try in 1..3) {
+        $dir = "$env:SystemDrive\Users\Public\hawkdel"; New-Item -ItemType Directory -Force $dir | Out-Null
+        foreach ($k in 1..20) { $b = New-Object byte[] 50000; $rnd.NextBytes($b); [IO.File]::WriteAllBytes("$dir\new$k.bin", $b) }
+        Write-VolumeCache -DriveLetter $env:SystemDrive[0]
+        & cmd.exe /c rd /s /q $dir; Write-VolumeCache -DriveLetter $env:SystemDrive[0]
+        $out = Join-Path $work "out_deleted_c$try"
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Deleted_Files *> (Join-Path $work 'deleted_c.log')
+        $csv = Get-ChildItem $out -Recurse -Filter '*_deleted_files.csv' | Where-Object Name -like "$($env:SystemDrive[0])_*" | Select-Object -First 1
+        $all = @(Import-Csv -LiteralPath $csv.FullName); $mine = @($all | Where-Object Path -like '*\hawkdel\new*')
+        Write-Host "    try ${try}: $($mine.Count) of 20 files deleted just before are listed, $(@($mine | Where-Object State -eq 'whole').Count) whole"
+        if ($mine.Count -ge 15) { break }
+    }
     Assert 'files deleted just before the collection are listed' ($mine.Count -ge 15) "($($mine.Count) of 20)"
     Assert 'no compiler files of the collector on the system drive' (-not ($all | Where-Object { $_.Path -match '\\Temp\\([a-z0-9_]{8})\\\1\.(cmdline|dll|out)$' -and ([DateTime]$_.CreatedUtc).ToUniversalTime() -gt (Get-Item $out).CreationTimeUtc }))
     Assert 'temporary folder is removed' (-not (Test-Path "$out\_tmp"))
