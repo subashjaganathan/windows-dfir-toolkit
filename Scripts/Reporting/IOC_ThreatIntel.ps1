@@ -80,7 +80,8 @@ function Is-ValidDomain {
 }
 
 $EvidenceFiles = @(Get-ChildItem $BasePath -Filter "*.json" -Recurse -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notmatch '\.hash\.json$|^(Evidence|IOC|Risk_Findings)_' })
+    # Files copied from the examined computer are not evidence written by this tool.
+    Where-Object { $_.FullName -notmatch '\\(RawFiles|DeletedFiles)_\d{8}_\d{6}\\' -and $_.Name -notmatch '\.hash\.json$|^(Evidence|IOC|Risk_Findings)_' })
 
 Write-Host "[*] Scanning $($EvidenceFiles.Count) evidence files..." -ForegroundColor Cyan
 

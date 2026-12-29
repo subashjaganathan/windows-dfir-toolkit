@@ -291,6 +291,9 @@ foreach ($F in $EvidenceFiles) {
                 }
                 foreach ($R in @($Data.AutostartState | Where-Object { $_.SwitchedOffUtc })) { Add-Event $R.SwitchedOffUtc "Registry" "Persistence" "Autostart entry switched off: $($R.Name)" "$($R.User)" "" "" "INFO" }
             }
+            "DeletedFiles" {
+                foreach ($R in @($Data.Files | Where-Object { $_.SavedAs -and $_.ChangedUtc } | Select-Object -First 500)) { Add-Event $R.ChangedUtc "DeletedFiles" "FileSystem" "Deleted file, last recorded change: $($R.Path)" "" "" "$($R.State), $($R.Size) bytes, SHA-256 $($R.SHA256)" "INFO" }
+            }
             "ProgramHistory" {
                 $Own = '(?i)\\(appdata|temp|downloads|public|programdata|perflogs|desktop|\$recycle\.bin)\\'
                 foreach ($R in $Data.Amcache) {
