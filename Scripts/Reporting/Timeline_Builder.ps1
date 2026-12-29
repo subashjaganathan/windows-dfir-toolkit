@@ -6,7 +6,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.3' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.4' }
 
 $Timestamp    = Get-Date -Format "yyyyMMdd_HHmmss"
 $BasePath  = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" }
@@ -279,6 +279,9 @@ foreach ($F in $EvidenceFiles) {
                 foreach ($U in $Data.UserAssist) {
                     if ($U.LastRun) { Add-Event $U.LastRun "UserAssist" "UserActivity" "UserAssist: $($U.DecodedName)" "$($U.User)" "" "" "INFO" }
                 }
+            }
+            "LogRuleFindings" {
+                foreach ($R in @($Data.Findings | Where-Object { $_.RuleLevel -in 'critical','high','medium' })) { Add-Event $R.FirstSeenUtc "LogRules" "Detection" "Log rule: $($R.Title)$(if ($R.Count -gt 1) { " (first of $($R.Count))" })" "" "" "$(@($R.Evidence)[0].Detail)" $R.Severity }
             }
             "ActivityTraces" {
                 foreach ($R in @($Data.RecycleBin | Sort-Object DeletedUtc -Descending | Select-Object -First 500)) { Add-Event $R.DeletedUtc "RecycleBin" "FileSystem" "File moved to the Recycle Bin: $($R.Path)" "$($R.User)" "" "$($R.Size) bytes" "INFO" }
