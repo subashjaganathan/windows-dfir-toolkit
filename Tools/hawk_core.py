@@ -194,7 +194,7 @@ def _load_linux(path, docs):
     return case
 
 
-_ANALYSIS_KINDS = {"RiskFindings", "CorrelationFindings", "IOC_Matches", "IOC_ThreatIntel", "ForensicTimeline"}
+_ANALYSIS_KINDS = {"RiskFindings", "CorrelationFindings", "LogRuleFindings", "IOC_Matches", "IOC_ThreatIntel", "ForensicTimeline"}
 
 
 def _load_windows(path, docs):
@@ -225,7 +225,7 @@ def _load_windows(path, docs):
             if not isinstance(f, dict) or not f.get("Severity"):
                 continue
             if kind == "RiskFindings" and str(f.get("Category", "")).startswith(
-                    ("Correlated", "Forensic paths", "Activity traces", "Anti-forensics")):
+                    ("Correlated", "Forensic paths", "Activity traces", "Anti-forensics", "Log rule")):
                 continue
             if defender_once and kind == "AntiForensics" and f.get("Category") == "DefenderTamper":
                 continue
@@ -259,7 +259,10 @@ def _load_windows(path, docs):
     for r in (latest.get("SystemInformation") or {}).get("NetworkAdapters") or []:
         if isinstance(r, dict):
             case["addresses"] |= _private_ips(r.get("IPv4"))
-    if "RiskFindings" not in latest:
+    if set(latest) == {"LogRuleFindings"}:
+        case["tool"] = "Log check"
+        case["notes"].append("Only log files were read. Everything else about this computer is unknown.")
+    elif "RiskFindings" not in latest:
         case["notes"].append("This collection was made before v1.2, so its risk findings were "
                              "not saved. Run Analyze-Evidence.ps1 on it to add them.")
     return case
@@ -1876,6 +1879,15 @@ class McpServer:
                  _schema(["old", "new"], old=path, new=path),
                  lambda a: compare(self._load(a, "old")[0], self._load(a, "new")[0]))
 
+        self.add("check_logs", "Check Windows event logs (.evtx) and Linux logs (audit.log, auth.log, syslog) against community Sigma "
+                 "attack rules. Nothing is written. Returns one plain result per computer.",
+                 _schema(["path"], path={"type": "string", "description": "Log file or folder, relative to the server's root folder."}), self._logs)
+
+    def _logs(self, a):
+        cases = [_unique_ids(_load_windows("", [("logs", doc)])) for _, doc in _hunt_logs([self.resolve(a["path"])])[1]]
+        self.masker.study(cases)
+        return [{"analysis": analyse(c), "findings": suspicious(c)[:30]} for c in cases]
+
     def add(self, name, description, schema, func):
         self.tools[name] = (description, schema, func)
 
@@ -2517,6 +2529,11 @@ def build_parser(prog="hawk"):
     s.add_argument("--symbols", metavar="FOLDER", help="folder with Volatility symbol files")
     s.add_argument("--get-symbols", action="store_true", help="let Volatility download the symbol file it needs (uses the internet)")
     s.add_argument("--timeout", type=int, default=60, metavar="MINUTES", help="limit for each step (default: %(default)s)")
+    s = sub.add_parser("logs", help="check Windows event logs and Linux logs from any tool against community (Sigma) attack rules")
+    s.add_argument("paths", nargs="+", help="log files (.evtx, audit.log, auth.log, syslog) or folders with them")
+    s.add_argument("-o", "--output", default="hawk-logs", metavar="DIR", help="folder for the results, one folder per computer (default: hawk-logs)")
+    s.add_argument("--level", choices=("low", "medium", "high", "critical"), default="low", help="lowest rule level to use")
+    s.add_argument("--case", default="", help="case number to write in the results")
     s = sub.add_parser("ui", help="open an easy web page on this computer")
     s.add_argument("root", nargs="?", default=UI_FOLDER, help="folder that holds your results (default: %(default)s)")
     s.add_argument("--port", type=int, default=8765)
@@ -2545,6 +2562,40 @@ def _run_ai(args, cases, question=""):
         return None, False
 
 
+def _hunt_logs(paths, least="low", case="", say=lambda s: None):
+    """Run the community log rules: (module, [(computer, evidence document)])."""
+    spec = importlib.util.spec_from_file_location("hawk_logs", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hawk_logs.py"))
+    try:
+        logs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(logs)
+    except (OSError, SyntaxError) as exc:
+        raise HawkError("Tools/hawk_logs.py is missing or damaged. Copy the whole tool again. (%s)" % exc)
+    try:
+        hunt = logs.Hunt(logs.Rules(least=least)).run(paths, lambda p: say("Reading %s" % _clean(p, 300)))
+    except logs.LogError as exc:
+        raise HawkError(str(exc))
+    return logs, list(logs.documents(hunt, case, CORE_VERSION))
+
+
+def check_logs(paths, out, least="low", case="", say=lambda s: None):
+    """Run the community log rules and save one result folder per computer."""
+    logs, docs = _hunt_logs(paths, least, case, say)
+    done = []
+    for host, doc in docs:
+        name = re.sub(r"[^\w.-]", "_", host).strip(".") or "unknown-computer"
+        while os.path.join(out, name) in done:
+            name += "_"
+        folder = os.path.join(out, name)
+        os.makedirs(folder, exist_ok=True)
+        target = os.path.join(folder, "Log_Rules_%s.json" % name)
+        with open(target, "w", encoding="utf-8") as fh:
+            fh.write(logs.quiet_json(doc))
+        if not os.path.isfile(target):
+            raise HawkError("%s is gone right after saving. The antivirus of this computer probably removed it." % target)
+        done.append(folder)
+    return done
+
+
 def main(argv=None, prog="hawk", server=McpServer, scan=None):
     args = build_parser(prog).parse_args(argv)
     for stream in (sys.stdout, sys.stderr):              # old Windows consoles
@@ -2571,6 +2622,11 @@ def main(argv=None, prog="hawk", server=McpServer, scan=None):
                                  args.symbols, max(1, args.timeout) * 60, lambda s: sys.stderr.write(s + "\n"))
             print(render(analyse(load(target)[0])))
             sys.stderr.write("Result saved in %s\n" % target)
+            return 0
+        if args.cmd == "logs":
+            for target in check_logs(args.paths, args.output, args.level, _clean(args.case, 80), lambda s: sys.stderr.write(s + "\n")):
+                print(render(analyse(load(target)[0])) + "\n")
+                sys.stderr.write("Result saved in %s\n" % target)
             return 0
         if args.cmd == "compare":
             old, new = load(args.old), load(args.new)

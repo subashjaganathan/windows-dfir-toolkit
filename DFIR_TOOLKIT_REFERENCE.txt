@@ -1,5 +1,5 @@
 ================================================================================
-         WINDOWS DFIR TOOLKIT v1.3 - COMPLETE REFERENCE GUIDE
+         WINDOWS DFIR TOOLKIT v1.4 - COMPLETE REFERENCE GUIDE
          Digital Forensics & Incident Response Evidence Collector
 ================================================================================
   Author      : Subash J
@@ -77,14 +77,14 @@ NO ADDITIONAL SOFTWARE REQUIRED for all other 59 scripts.
 ================================================================================
 
 STEP 1 - Download
-  Download windows-dfir-toolkit-v1.3.zip from your source
+  Download windows-dfir-toolkit-v1.4.zip from your source
 
 STEP 2 - Extract
   Extract to a local folder (avoid network drives for performance)
   Recommended: C:\DFIR\ or Desktop
 
   The extracted structure should be:
-    windows-dfir-toolkit-v1.3\
+    windows-dfir-toolkit-v1.4\
       Run_IR_Collection.ps1     <- Master runner
       Scripts\                  <- All 44 collection scripts
       Tools\                    <- Place winpmem here
@@ -93,10 +93,10 @@ STEP 2 - Extract
 STEP 3 - Add AV Exclusion (Recommended)
   Open PowerShell as Administrator and run:
 
-    Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.3"
+    Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.4"
 
   Remove after collection:
-    Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.3"
+    Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.4"
 
 STEP 4 - Set Execution Policy
   Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -111,7 +111,7 @@ FULL COLLECTION (Recommended):
           Right-click PowerShell -> Run as Administrator
 
   Step 2: Navigate to toolkit
-          cd "C:\path\to\windows-dfir-toolkit-v1.3"
+          cd "C:\path\to\windows-dfir-toolkit-v1.4"
 
   Step 3: Add AV exclusion
           Add-MpPreference -ExclusionPath (Get-Location).Path
@@ -737,6 +737,13 @@ THREAT HUNTING (2 scripts)
    MITRE    : T1059.001, T1110.003, T1568.002, T1588, T1566, T1685
    Command  : .\Scripts\ThreatHunting\AI_Attack_Detection.ps1
 
+44b. Log_Rules [BUILT]
+   Data     : All collected .evtx files, checked against 2,700+ community (Sigma) rules
+   Use      : Known attack steps with time, computer, log and record number
+   Note     : Rules by the SigmaHQ authors, Detection Rule License 1.1. A match is a lead.
+   Command  : .\Scripts\ThreatHunting\Log_Rules.ps1 -LogPath <folder with .evtx>
+              .\hawk.ps1 logs <folder with .evtx>
+
 --------------------------------------------------------------------------------
 BROWSER (1 script)
 --------------------------------------------------------------------------------
@@ -1077,8 +1084,8 @@ KNOWN ISSUES AND WORKAROUNDS:
 
 ISSUE: Script blocked by Antivirus
 SOLUTION:
-  Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.3"
-  Remove after: Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.3"
+  Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.4"
+  Remove after: Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.4"
 
 ISSUE: "Execution Policy" error
 SOLUTION:
@@ -1089,7 +1096,7 @@ SOLUTION: Run PowerShell as Administrator (right-click -> Run as Administrator)
 
 ISSUE: PSScriptRoot empty / scripts not found
 SOLUTION: Run as a FILE not by pasting into console
-  CORRECT : cd "C:\path\to\windows-dfir-toolkit-v1.3" then .\Run_IR_Collection.ps1
+  CORRECT : cd "C:\path\to\windows-dfir-toolkit-v1.4" then .\Run_IR_Collection.ps1
   WRONG   : Paste script content into PS console
 
 ISSUE: WinPmem not found for RAM dump
@@ -1098,7 +1105,7 @@ SOLUTION (Option A - Auto download):
 SOLUTION (Option B - Manual):
   1. Go to: https://github.com/Velocidex/WinPmem/releases/latest
   2. Download winpmem_mini_x64.exe
-  3. Place in windows-dfir-toolkit-v1.3\Tools\ folder
+  3. Place in windows-dfir-toolkit-v1.4\Tools\ folder
 
 ISSUE: Loaded_DLLs takes too long (200+ seconds)
 SOLUTION: Skip it for quick triage
@@ -1167,7 +1174,10 @@ VIRUSTOTAL FREE API:
 14. CHANGELOG
 ================================================================================
 
-v1.3 (Current Release)
+v1.4 (Current Release)
+  - Log_Rules script: 2,700+ community (Sigma) rules on event logs. One threat level in every report.
+
+v1.3
   - Program_History and Activity_Traces scripts, rules C8-C12, analyst notes and review, Word report,
     Volatility 3 results, links between machines. Details: README, Changelog.
 
@@ -1212,7 +1222,7 @@ v1.0 (Initial Public Release)
 
 ================================================================================
   END OF REFERENCE GUIDE
-  Windows DFIR Toolkit v1.3
+  Windows DFIR Toolkit v1.4
   Tool Created by Subash J
   LinkedIn: https://www.linkedin.com/in/subash-j/
   GitHub  : https://github.com/DFIR-Hawk/windows-dfir-toolkit

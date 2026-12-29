@@ -19,10 +19,10 @@ $Weak = @(1..9 | ForEach-Object { , @('C3', 'MEDIUM') })
 $Cases = @(
     , @('quiet', @(), 'LOW', 0, 0)
     , @('weak', @(Corr $Weak), 'MEDIUM', 20, 0)
-    , @('defender off', @($Off, (DefHist $false)), 'MEDIUM', 20, 1)
+    , @('defender off', @($Off, (DefHist $false)), 'HIGH', 30, 1)
     , @('defender on again', @((DefHist $true)), 'MEDIUM', 10, 1)
     , @('off, one odd program, weak signs', @($Off, (DefHist $false), (Corr (@(, @('C2', 'HIGH')) + $Weak))), 'HIGH', 59, 1)
-    , @('three strong signs', @(Corr @(@('C1', 'HIGH'), @('C2', 'HIGH'), @('C10', 'HIGH'))), 'CRITICAL', 60, 0)
+    , @('three strong signs', @(Corr @(@('C1', 'HIGH'), @('C2', 'HIGH'), @('C10', 'HIGH'))), 'HIGH', 59, 0)
     , @('attack', @($Off, (DefHist $false), (Corr @(@('C5', 'CRITICAL'), @('C12', 'CRITICAL')))), 'CRITICAL', 90, 1))
 try {
     $Jobs = foreach ($C in $Cases) {
@@ -38,6 +38,8 @@ try {
         Is "$($J.C[0]): level" $J.C[2] $(if ($Line) { $Line[0].Groups[1].Value })
         $S = $(if ($Line) { [int]$Line[0].Groups[2].Value } else { -1 })
         Is "$($J.C[0]): score" $J.C[3] $S
+        $Said = @(Select-String -InputObject ((& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\hawk.ps1" summary $J.D 2>$null) -join "`n") -Pattern 'Overall\s*: (\w+)').Matches
+        Is "$($J.C[0]): the summary says the same level" ($J.C[2] -replace '^LOW$', 'INFO') $(if ($Said) { $Said[0].Groups[1].Value })
         $R = [IO.File]::ReadAllText((Get-ChildItem $J.D -Filter 'Risk_Findings_*.json')[0].FullName) | ConvertFrom-Json
         Is "$($J.C[0]): Defender counted once" $J.C[4] @($R.Findings | Where-Object { $_ -and "$($_.Finding)" -match 'Defender|switched off' }).Count
     }
