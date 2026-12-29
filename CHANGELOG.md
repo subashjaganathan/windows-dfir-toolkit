@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- New phase `Deleted_Files`: reads the NTFS file table from the disk, lists deleted files and recovers those whose space
+  is still free. Every file says whether it is whole, in part or overwritten. Works on a disk image with `-ImagePath`.
+- New phase `Raw_Artifacts`: keeps the original files behind the findings (scheduled tasks, WMI repository, jump lists,
+  browser history, service settings, install logs and more), read from a shadow copy, with SHA-256.
+- New tool `Tools\Disk_Image.ps1`: copies a whole disk or volume to a file and reads the copy again to check it.
+- `EventLogs_Raw_Export` now exports every event log channel that has records, not only the 29 main ones.
+- The file table of the Windows volume is now read even when the evidence is written to that volume.
+
 ## v1.4 - community attack rules
 
 - New phase `Log_Rules`: more than 2,700 community (Sigma) rules on all collected event logs, in the
