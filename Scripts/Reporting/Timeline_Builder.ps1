@@ -280,6 +280,9 @@ foreach ($F in $EvidenceFiles) {
                     if ($U.LastRun) { Add-Event $U.LastRun "UserAssist" "UserActivity" "UserAssist: $($U.DecodedName)" "$($U.User)" "" "" "INFO" }
                 }
             }
+            "LogRuleFindings" {
+                foreach ($R in @($Data.Findings | Where-Object { $_.RuleLevel -in 'critical','high','medium' })) { Add-Event $R.FirstSeenUtc "LogRules" "Detection" "Log rule: $($R.Title)$(if ($R.Count -gt 1) { " (first of $($R.Count))" })" "" "" "$(@($R.Evidence)[0].Detail)" $R.Severity }
+            }
             "ActivityTraces" {
                 foreach ($R in @($Data.RecycleBin | Sort-Object DeletedUtc -Descending | Select-Object -First 500)) { Add-Event $R.DeletedUtc "RecycleBin" "FileSystem" "File moved to the Recycle Bin: $($R.Path)" "$($R.User)" "" "$($R.Size) bytes" "INFO" }
                 foreach ($R in $Data.Networks) {

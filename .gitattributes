@@ -3,3 +3,4 @@ Tools/hawk_* text eol=lf
 *.psm1 text
 *.sh text eol=lf
 *.cmd text eol=crlf
+*.gz binary

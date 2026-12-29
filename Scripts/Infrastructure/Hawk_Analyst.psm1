@@ -73,7 +73,7 @@ function Read-HawkCase {
         if (-not $case.host) { $case.host = Get-Clean $(if ($coc.Hostname) { $coc.Hostname } else { $doc.Hostname }) 120 }
         if (-not $case.case) { $case.case = Get-Clean $coc.CaseNumber 80 }
         # Reports carry the time of the analysis, which can be days after the collection.
-        $made = 'RiskFindings', 'CorrelationFindings', 'IOC_Matches', 'IOC_ThreatIntel', 'ForensicTimeline'
+        $made = 'RiskFindings', 'CorrelationFindings', 'IOC_Matches', 'IOC_ThreatIntel', 'ForensicTimeline', 'LogRuleFindings'
         $at = if ($kind -notin $made -or -not @($latest.Keys | Where-Object { $_ -notin $made }).Count) { "$($coc.CollectedAt)" } else { '' }
         if ([string]::CompareOrdinal($at, $case.at) -gt 0) { $case.at = $at }
         $case.sources += Get-Clean $kind 60
@@ -82,7 +82,7 @@ function Read-HawkCase {
             $i++
             if ($f -isnot [Management.Automation.PSCustomObject] -or -not $f.Severity) { continue }
             # These also appear in RiskFindings; keep the detailed copy once.
-            if ($kind -eq 'RiskFindings' -and "$($f.Category)" -match '^(Correlated|Forensic paths|Activity traces|Anti-forensics)') { continue }
+            if ($kind -eq 'RiskFindings' -and "$($f.Category)" -match '^(Correlated|Forensic paths|Activity traces|Anti-forensics|Log rule)') { continue }
             if ($defenderOnce -and $kind -eq 'AntiForensics' -and "$($f.Category)" -eq 'DefenderTamper') { continue }
             $title = @($f.Title, $f.Finding, $f.Description | Where-Object { $_ })[0]
             if (-not $title) { continue }
@@ -109,7 +109,10 @@ function Read-HawkCase {
     }
     $seen = @{}
     foreach ($f in $case.findings) { $base = $f.id; $seen[$base]++; if ($seen[$base] -gt 1) { $f.id = "$base-$($seen[$base])" } }
-    if (-not $latest.Contains('RiskFindings')) {
+    if ($latest.Count -eq 1 -and $latest.Contains('LogRuleFindings')) {
+        $case.tool = 'Log check'
+        $case.notes += 'Only log files were read. Everything else about this computer is unknown.'
+    } elseif (-not $latest.Contains('RiskFindings')) {
         $case.notes += 'This collection was made before v1.2, so its risk findings were not saved. Run Analyze-Evidence.ps1 on it to add them.'
     }
     $case
@@ -199,7 +202,7 @@ function Get-Analysis($Case) {
     $plan = @(for ($i = 0; $i -lt $todo.Count; $i++) { if ($i -lt $today) { 'Today' } else { 'This week' } })
     if ($posture.Count) { $plan += 'Later'; $todo += "Later, fix the $($posture.Count) security setting(s) that were weak: they are not proof of an attack." }
     $events = @(Get-CaseEvents $Case)
-    @{ plan = $plan; events = $events; unknown = @(Get-Unknown $Sev[$worst] @($groups | ForEach-Object { $_.tactic }) $events); host = $Case.host; level = $Sev[$worst]; headline = $head; confidence = $sure; groups = $groups; next_steps = $todo
+    @{ plan = $plan; events = $events; unknown = @(Get-Unknown $Sev[$worst] @($groups | ForEach-Object { $_.tactic }) $events); host = $Case.host; tool = $Case.tool; level = $Sev[$worst]; headline = $head; confidence = $sure; groups = $groups; next_steps = $todo
        counts = @(foreach ($r in 4..0) { $c = @($sus | Where-Object { (Get-Rank $_) -eq $r }).Count; if ($c) { "$c $($Sev[$r])" } }) -join ', '
        total = $Case.findings.Count; sources = $Case.sources.Count; limits = @($Case.notes | Select-Object -First 10); nist = @(Get-Nist $Case) }
 }
@@ -208,7 +211,7 @@ function Get-HawkSummary {
     <# Plain-language result and next steps for one evidence folder, as text. #>
     param([Parameter(Mandatory)][string]$Path)
     $a = Get-Analysis (Read-HawkCase $Path); $line = '=' * 70
-    $out = @($line, "  Windows DFIR Toolkit: $(if ($a.host) { $a.host } else { 'unknown' })", $line,
+    $out = @($line, "  $(if ($a.tool) { $a.tool } else { 'Windows DFIR Toolkit' }): $(if ($a.host) { $a.host } else { 'unknown' })", $line,
         "  Overall   : $($a.level.ToUpperInvariant())", "  Summary   : $($a.headline)", "  How sure  : $($a.confidence)",
         "  Findings  : $(if ($a.counts) { $a.counts } else { 'none suspicious' }) (from $($a.sources) checks, $($a.total) records)", '')
     if ($a.groups.Count) {

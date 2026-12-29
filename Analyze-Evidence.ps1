@@ -86,6 +86,7 @@ if (-not $SkipVerify) {
 
 # 1. Reporting / enrichment pipeline (same scripts the collector runs, but off-host).
 $Pipeline = @(
+    @{ Name = "Community log rules";     Path = "Scripts\ThreatHunting\Log_Rules.ps1"; Args = @{ EvidencePath = $env:DFIR_OUTPUT } }
     @{ Name = "User IOC matching";       Path = "Scripts\Reporting\IOC_Match.ps1" }
     @{ Name = "Correlation (chains)";    Path = "Scripts\Reporting\Correlation_Engine.ps1" }
     @{ Name = "IR report";               Path = "Scripts\Reporting\Generate_IR_Report.ps1" }

@@ -37,6 +37,7 @@ Lightweight, dependency-free, and built for the field: drop it on a target, run 
 - [Run Commands](#run-commands)
 - [Explain, Ask, Compare](#explain-ask-compare)
 - [USB Kit](#usb-kit)
+- [Community log rules](#community-log-rules)
 - [Complete Script Reference](#complete-script-reference)
 - [Volatile Data Coverage](#volatile-data-coverage)
 - [Non-Volatile Data Coverage](#non-volatile-data-coverage)
@@ -72,7 +73,7 @@ The Windows DFIR Toolkit is a PowerShell-based forensic evidence collection suit
 > substitute for it.
 
 ```
-One command. 66 scripts. Complete forensic evidence collection including AI attack detection.
+One command. 67 scripts. Complete forensic evidence collection including AI attack detection.
 ```
 
 **What it produces:**
@@ -125,30 +126,26 @@ Without toolkit: Still collecting evidence manually through Wednesday.
 
 ### Comparison With Existing Tools
 
-| Tool | Problem | This Toolkit |
+Good tools exist, and some do a part of this job better. Read in December 2026 on the makers' public pages.
+We compared results side by side only with Hayabusa.
+
+| Tool | Better than this toolkit at | This toolkit adds |
 |------|---------|-------------|
-| **CrowdStrike Falcon** | $150/endpoint/year, vendor lock-in | Free, MIT license, no vendor |
-| **Microsoft Sentinel** | $2.46/GB/day, requires Azure | Free, runs on the machine itself |
-| **Magnet AXIOM** | $3,500/seat, forensic workstation needed | No extra hardware required |
-| **EnCase** | $3,500/seat, training required | Zero training, one command |
-| **Velociraptor** | Requires server, agent deployment, training | Single PowerShell file, nothing to install |
-| **KAPE** | Separate download, GUI, steep learning curve | Built on PowerShell already on every Windows machine |
-| **Manual investigation** | 2-3 days, expert knowledge required | 18 minutes, junior analyst can run it |
-| **Scattered open source scripts** | No chain of custody, no reporting, no IOC enrichment | 66 scripts + report + timeline + IOC in one command |
+| [KAPE](https://www.kroll.com/en/publications/cyber/kroll-artifact-parser-extractor-kape) (commercial use has its own licence) | Many ready-made collection targets and parser modules, kept up to date by a community | Joined attack chains, a plain-language report with levels and next steps, MIT licence |
+| [Velociraptor](https://docs.velociraptor.app/) | Hunting on many managed machines from one server. It also has an [offline collector](https://docs.velociraptor.app/docs/deployment/offline_collections/) that needs no server | A plain-language report with levels, other explanations and next steps, made on the spot |
+| [Hayabusa](https://github.com/Yamato-Security/hayabusa) (free) | Event logs: its own rules as well as Sigma, and Sigma correlation rules | Everything that is not an event log. Measured side by side: see [Community log rules](#community-log-rules) |
+| [Magnet AXIOM Cyber](https://magnetforensics.com/products/magnet-axiom-cyber/) (paid) | Remote collection from Windows, Mac and Linux, also off the company network, with a vendor behind it | Free, open code, runs from a USB drive in one command |
+| EDR products (paid) | They were recording before the attack and can isolate the machine | Works where no EDR was installed |
 
-### The Three Things No Other Free Tool Does Together
+Use something else when you must collect from many machines at once, recover deleted files from a disk image,
+or need a vendor to stand behind the result.
 
-**1. Zero Dependency**
+### What You Get Without Installing Anything
+
+**1. No Installation**
 ```
-Every other tool requires:
-  - Separate agent or binary download
-  - Network connectivity to a collection server
-  - Installation or configuration
-  - Training
-
-This toolkit requires:
-  - Nothing. PowerShell 5.1 is already on every Windows machine since 2016.
-  - Extract zip. Run one command. Done.
+PowerShell 5.1 is part of Windows 10, 11 and Server 2016 and later.
+Extract the zip. Run one command. No server, agent or internet connection.
 ```
 
 **2. Integrity + Provenance Metadata Out of the Box**
@@ -164,18 +161,16 @@ Every JSON output file contains:
 This is the metadata that SUPPORTS chain of custody and lets a recipient prove
 integrity (re-verify with Verify-Evidence.ps1). Chain of custody itself is the
 documented human handling of the evidence - this metadata strengthens it, it
-does not replace it. Commercial tools charge thousands for equivalent tooling.
+does not replace it.
 ```
 
 **3. End to End in One Command**
 ```
-Collection   66 scripts in RFC 3227 order of volatility
+Collection   67 scripts in RFC 3227 order of volatility
 Analysis     IOC extraction and VirusTotal enrichment
 Reporting    Professional HTML report with risk score and MITRE mapping
 Timeline     Unified MACB forensic timeline across all artifact types
 Integrity    SHA256 manifest of all evidence files
-
-No other free tool does all five in one command.
 ```
 
 ### Who Uses This Type of Tool
@@ -188,30 +183,6 @@ Penetration Testers          Post-exploitation evidence
 IT Security Teams            Proactive threat hunting
 Law Enforcement              Digital crime investigation
 MSSP / Managed Security      Client incident response
-```
-
-### Market Context
-
-```
-Enterprise IR Tools (annual cost):
-  CrowdStrike Falcon       $150/endpoint/year
-  Microsoft Sentinel       $2.46/GB/day
-  Axonius                  $50,000+/year
-  Magnet AXIOM             $3,500/seat
-  EnCase                   $3,500/seat
-
-Free Alternatives (limitations):
-  KAPE                     Complex, no chain of custody, no reporting
-  Velociraptor             Needs server, training required, complex setup
-  Eric Zimmerman tools     Individual tools only, no integrated workflow
-  Various PS scripts       Scattered, no reporting, no IOC enrichment
-
-Windows DFIR Toolkit:
-  Free. MIT License.
-  Zero dependencies.
-  Verifiable evidence (hash and manifest).
-  Professional HTML report.
-  End to end in one command.
 ```
 
 **Core advantages:**
@@ -638,6 +609,38 @@ pattern, so check the preview when a case is sensitive. The answer is advice, no
 
 ---
 
+## Community Log Rules
+
+The collection checks every event log it copied against more than 2,700 [Sigma](https://github.com/SigmaHQ/sigma)
+rules, the open rule format that security teams share. It is written in C# that Windows compiles by itself,
+so it needs no download, no Python and no internet. 122,000 events took 19 seconds on a laptop.
+
+```powershell
+.\hawk.ps1 logs D:\Cases\pc1\EventLogs              # any folder with .evtx files, also from other tools
+.\hawk.ps1 logs D:\Cases\dc01.evtx -o D:\Cases\dc01
+```
+
+Each match names the rule, its author, the log, the record number and the time, and gives the other
+explanations that the rule's author wrote down. A match is a lead, not proof. Several different high rules
+within one hour are reported together.
+
+**Measured on 29 December 2026** with public recordings of attacks, against Hayabusa 4.6.1 with the same Sigma rules:
+
+| Recordings | Matches here | Matches in Hayabusa | Found by Hayabusa only |
+|---|---|---|---|
+| Set 1: 278 files, used while developing | 688 | 627 | 0 |
+| Set 2: 321 files, kept aside until the end | 506 | 422 | 0 |
+
+- The first run on set 2 missed 2 of the 422. Both had a general cause, which was fixed.
+- Part of the extra matches come from Windows' own process log (event 4688), which is translated for more
+  rules here, and from 17 rules of our own. Those were written after seeing what set 1 missed.
+- **With all its own rules, Hayabusa still flags more of set 2:** 139 files against 130 at level high, 223
+  against 202 at any level. For a case that rests on event logs, run it as well.
+- Logs only show what Windows was told to record. Without process logging or Sysmon most rules have nothing to read.
+
+The rules are by the SigmaHQ authors under the [Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License).
+Rules that need data Windows logs do not hold are left out.
+
 ## Complete Script Reference
 
 ### System (2 scripts)
@@ -785,12 +788,13 @@ removed at the end of the run; the IDs are recorded in the manifest (`ShadowCopi
 |--------|---------------|-------------------|-----------------|
 | Lateral_Movement | SMB sessions, shares, RDP config, WinRM, PSExec traces, hosts file | Reconstruct attacker movement between systems | SMB lateral movement, RDP hijacking, PsExec, Impacket |
 
-### Threat Hunting (3 scripts)
+### Threat Hunting (4 scripts)
 
 | Script | Data Collected | Investigation Use | Attacks Detected |
 |--------|---------------|-------------------|-----------------|
 | ThreatHunting | COM hijacks, LOLBAS hits, Defender exclusions, UAC, PATH hijacking | Proactive hunting across multiple attack surfaces | Living-off-the-land, COM hijacking, UAC bypass |
 | IIS_WebShell_Detection | Recently modified web files in IIS wwwroot with signature matching | Identify web shells for persistent server access | Web shell installation, ProxyShell, ProxyLogon |
+| Log_Rules | 2,700+ community (Sigma) attack rules on every collected event log | Find known attack steps in Security, Sysmon, PowerShell, Defender, System and other logs | Named attack tools and techniques, each with time, computer, record number and rule author |
 | AI_Attack_Detection | Local LLM tools, AI model files, high-entropy PS scripts, prompt injection, AI-assisted credential attacks, AI API DNS entries | Detect AI-assisted attacks and unauthorized AI tool usage | AI-generated malware, LLM-assisted attacks, prompt injection, AI credential stuffing |
 
 ### Browser (1 script)
@@ -1466,6 +1470,14 @@ Disk space required equals RAM size multiplied by 1.1. Free space on the target 
 ---
 
 ## Changelog
+
+### Unreleased
+
+- New phase `Log_Rules`: more than 2,700 community (Sigma) rules on all collected event logs, in the
+  collection, in `Analyze-Evidence.ps1` and as `hawk.ps1 logs`. See [Community log rules](#community-log-rules).
+- **Fixed: the HTML report and the plain summary could show different threat levels** for the same machine.
+  The worst finding now sets the level in both. Critical needs a critical finding.
+- The comparison with other tools is rewritten: what they do better, without prices or claims that nobody can check.
 
 ### v1.3 - results you can trust
 
