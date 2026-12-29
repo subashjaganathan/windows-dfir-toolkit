@@ -39,7 +39,7 @@ param(
                  "Credentials","Execution","Persistence","DefenseEvasion","Privilege",
                  "LateralMovement","ThreatHunting","Browser","TPM_SecureBoot",
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
-                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Program_History","Activity_Traces","Forensic_Paths")]
+                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths")]
     [string]$Phase = "All",
     [ValidateSet("Full","Triage")]
     [string]$Profile = "Full",
@@ -301,6 +301,8 @@ $ExecutionPlan = [ordered]@{
     "Kerberoasting" = @("ActiveDirectory\Kerberoasting_Evidence")
     "DCSync"        = @("ActiveDirectory\DCSync_Detection")
     "Anti_Forensics"= @("DefenseEvasion\Anti_Forensics")
+    # Community attack rules on the event logs copied at the start.
+    "Log_Rules"     = @("ThreatHunting\Log_Rules")
     # -- Forward-in-time live capture: runs last --
     "NetCapture"    = @("Network\Network_Packet_Capture")
 }
@@ -317,7 +319,7 @@ if ($Phase -ne "All") {
 # phases (RAM image, pagefile, loaded DLLs, $MFT, hives, browsers, packet capture). Same order as a full run.
 $TriagePhases = @("EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
                   "System","EventLogs","Persistence","DefenseEvasion","Privilege","AV_EDR","Defender_History",
-                  "Logon_Deep","LateralMovement","Anti_Forensics","Program_History","Activity_Traces","Forensic_Paths")
+                  "Logon_Deep","LateralMovement","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths")
 if ($Profile -eq "Triage" -and $Phase -eq "All") {
     foreach ($Name in @($ExecutionPlan.Keys)) {
         if ($TriagePhases -notcontains $Name) { $ExecutionPlan.Remove($Name) }

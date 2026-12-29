@@ -737,6 +737,13 @@ THREAT HUNTING (2 scripts)
    MITRE    : T1059.001, T1110.003, T1568.002, T1588, T1566, T1685
    Command  : .\Scripts\ThreatHunting\AI_Attack_Detection.ps1
 
+44b. Log_Rules [BUILT]
+   Data     : All collected .evtx files, checked against 2,700+ community (Sigma) rules
+   Use      : Known attack steps with time, computer, log and record number
+   Note     : Rules by the SigmaHQ authors, Detection Rule License 1.1. A match is a lead.
+   Command  : .\Scripts\ThreatHunting\Log_Rules.ps1 -LogPath <folder with .evtx>
+              .\hawk.ps1 logs <folder with .evtx>
+
 --------------------------------------------------------------------------------
 BROWSER (1 script)
 --------------------------------------------------------------------------------

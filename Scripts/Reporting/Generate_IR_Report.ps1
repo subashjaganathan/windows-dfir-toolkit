@@ -313,6 +313,7 @@ $ArtifactCatalog = @(
     @{T=@("LateralMovement");               N="Lateral Movement";             C="Lateral Movement"}
     @{T=@("ThreatHunting");                 N="Threat Hunting";               C="Threat Hunting"}
     @{T=@("IIS_WebShell_Detection");        N="IIS Web Shells";               C="Threat Hunting"}
+    @{T=@("LogRuleFindings");               N="Community Log Rules";          C="Threat Hunting"}
     @{T=@("AI_Attack_Detection");           N="AI Attack Detection";          C="Threat Hunting"}
     @{T=@("BrowserArtifacts","WebServerLogs"); N="Browser / Web Server";      C="Browser"}
     @{T=@("NamedPipes");                    N="Named Pipes";                  C="Memory"}
@@ -491,6 +492,11 @@ foreach ($pf in @($Evidence["ActivityTraces"].Findings | Where-Object { $_.Sever
     Add-Risk "Activity traces" $pf.Title $pf.Severity $(if ($pf.Severity -eq 'HIGH') { 15 } else { 3 }) $pf.Recommendation ((@($pf.MITRE) | Where-Object { $_ }) -join ', ') -When $pf.FirstSeenUtc -Detail $pf.Detail
 }
 
+# Community log rules: a match is a lead. The worst ten count here; the history section of the page lists the rest.
+foreach ($pf in @($Evidence["LogRuleFindings"].Findings | Where-Object { $_.Severity -in 'HIGH','MEDIUM' } | Select-Object -First 10)) {
+    Add-Risk "Log rule" $pf.Title $pf.Severity $(if ($pf.Severity -eq 'HIGH') { 15 } else { 3 }) "Open the log record named in the evidence and check who did it and why." ((@($pf.MITRE) | Where-Object { $_ }) -join ', ') -When $pf.FirstSeenUtc -Detail "$($pf.Summary) $(@($pf.Evidence)[0].Detail)"
+}
+
 # Saved for hawk.ps1, which explains, compares and answers questions about them.
 $RiskJson = "$BasePath\Risk_Findings_${Hostname}_${Timestamp}.json"
 [PSCustomObject]@{
@@ -503,13 +509,11 @@ $RiskJson = "$BasePath\Risk_Findings_${Hostname}_${Timestamp}.json"
 $Threats   = @($RiskFindings | Where-Object { $_.Class -ne 'Posture' })
 $Strong    = @($Threats | Where-Object { $_.Severity -in 'HIGH','CRITICAL' })
 $RiskScore = [int]($Strong | Measure-Object Score -Sum).Sum + [Math]::Min(20, [int]($Threats | Where-Object { $_.Severity -notin 'HIGH','CRITICAL' } | Measure-Object Score -Sum).Sum)
-# "Critical" needs one critical finding, or high findings of three different kinds.
+# The worst finding sets the level, the same way hawk.ps1 does. The points only place it inside that level.
 $ScoreWhy = ''
-if ($RiskScore -ge 60 -and -not @($Strong | Where-Object Severity -eq 'CRITICAL').Count -and @($Strong.Category | Sort-Object -Unique).Count -lt 3) {
-    $RiskScore = 59
-}
-if ($RiskScore -ge 30 -and $RiskScore -lt 60) { $ScoreWhy = ' Not critical: no single finding proves an attack. Check the high findings first.' }
-if ($RiskScore -gt 100)    { $RiskScore = 100 }
+$Band = if (@($Strong | Where-Object Severity -eq 'CRITICAL').Count) { 60, 100 } elseif ($Strong.Count) { 30, 59 } elseif (@($Threats | Where-Object Severity -eq 'MEDIUM').Count) { 10, 29 } else { 0, 9 }
+$RiskScore = [Math]::Max($Band[0], [Math]::Min($Band[1], $RiskScore))
+if ($Band[0] -eq 30) { $ScoreWhy = ' Not critical: no single finding proves an attack. Check the high findings first.' }
 if ($PostureScore -gt 100) { $PostureScore = 100 }
 # Headline risk level is driven ONLY by active-threat indicators, so a well-collected but
 # merely-unhardened machine reads LOW/MEDIUM rather than falsely CRITICAL.
@@ -925,7 +929,7 @@ if (-not $DefRows)   { $DefRows   = Get-EmptyRow 5 "Defender_Scan_History" "No D
 # Program and file history: what each source can and cannot say comes first.
 $HistData = $Evidence["ProgramHistory"]
 function Get-HistTable([string]$Title, [string[]]$Heads, $Rows, [scriptblock]$Cells, [string]$None, [int]$Total = 0) {
-    $body = (@($Rows | Where-Object { $_ }) | ForEach-Object { "<tr>" + ((@(& $Cells $_) | ForEach-Object { "<td style='padding:7px 12px;font-size:12px;overflow-wrap:anywhere'>$(HtmlEnc $_)</td>" }) -join '') + "</tr>" }) -join ''
+    $body = (@($Rows | Where-Object { $_ }) | ForEach-Object { "<tr>" + ((@(& $Cells $_) | ForEach-Object { "<td style='padding:7px 12px;font-size:12px;overflow-wrap:anywhere;min-width:76px'>$(HtmlEnc $_)</td>" }) -join '') + "</tr>" }) -join ''
     if (-not $body) { $body = Get-EmptyRow $Heads.Count 'ProgramHistory' $None }
     "<div style='padding:16px 18px 8px;font-size:12px;font-weight:600;color:#0f2744;border-top:1px solid #e2e8f0'>$(HtmlEnc $Title)</div><table><tr>$(($Heads | ForEach-Object { "<th>$_</th>" }) -join '')</tr>$body</table>" +
         $(if ($Total -gt @($Rows).Count) { "<div class='table-note'>Showing $(@($Rows).Count) of $Total. The rest is in Program_History_*.json.</div>" })
@@ -943,6 +947,12 @@ if ($HistData) {
     $HistHtml += Get-HistTable 'Programs that sent the most' @('Program','User','Sent','Received','Most in one day','Signature') @($net | Select-Object -First 15) { param($r) $r.Program; $r.User; (Get-Mb $r.BytesSent); (Get-Mb $r.BytesReceived); "$(Get-Mb $r.BytesSentBusiestDay) on $($r.BusiestDay)"; $(if ($r.Signature) { "$($r.Signature) $($r.Signer)" } else { '-' }) } 'SRUM was not read (see above)' $net.Count
     $jl = @($HistData.JumpLists | Sort-Object LastOpenedUtc -Descending)
     $HistHtml += Get-HistTable 'Files opened by users, newest first' @('Last opened (UTC)','User','File','Times') @($jl | Select-Object -First 15) { param($r) (Get-Utc $r.LastOpenedUtc); $r.User; $r.Path; $r.Count } 'None found' $jl.Count
+}
+$LogData = $Evidence["LogRuleFindings"]
+if ($LogData) {
+    $lr = @($LogData.Findings | Where-Object { $_ })
+    $HistHtml += "<p style='padding:12px 18px 0;font-size:12px;color:#475569'>$(HtmlEnc "$($LogData.Rules.Count) community (Sigma) rules were checked on $($LogData.EventsRead) events from $("$($LogData.FirstEventUtc)" -replace 'T.*') to $("$($LogData.LastEventUtc)" -replace 'T.*'). A match is a lead to check, not proof. Rules by the SigmaHQ authors, Detection Rule License 1.1.")</p>"
+    $HistHtml += Get-HistTable 'Community log rules that matched, highest level first' @('Level','Rule','Times','First seen (UTC)','Last seen (UTC)','First record') @($lr | Select-Object -First 40) { param($r) $r.RuleLevel; "$($r.Title) (rule by $($r.RuleAuthor))"; $r.Count; (Get-Utc $r.FirstSeenUtc); (Get-Utc $r.LastSeenUtc); $e = "$(@($r.Evidence)[0].Detail)"; $(if ($e.Length -gt 260) { $e.Substring(0, 260) + '...' } else { $e }) } 'No rule matched' $lr.Count
 }
 $ActData = $Evidence["ActivityTraces"]
 if ($ActData) {
