@@ -39,7 +39,7 @@ param(
                  "Credentials","Execution","Persistence","DefenseEvasion","Privilege",
                  "LateralMovement","ThreatHunting","Browser","TPM_SecureBoot",
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
-                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths")]
+                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths","Deleted_Files","Raw_Artifacts")]
     [string]$Phase = "All",
     [ValidateSet("Full","Triage")]
     [string]$Profile = "Full",
@@ -267,6 +267,10 @@ $ExecutionPlan = [ordered]@{
     "Registry" = @("Registry\Registry_Execution_Artifacts","Registry\Registry_Hive_Export")
     "FileSystem" = @("FileSystem\FileSystem_Artifacts")
     "FileSystem_Advanced" = @("FileSystem_Advanced\MFT_USN_Collection")
+    # Early in the disk part: everything written later can overwrite deleted content.
+    "Deleted_Files" = @("FileSystem_Advanced\Deleted_Files")
+    # The original files behind the evidence, from the same shadow copy.
+    "Raw_Artifacts" = @("FileSystem_Advanced\Raw_Artifacts")
     # Reads the copies made above (hives, SRUM, $MFT, journal), so it comes after them.
     "Program_History" = @("Execution\Program_History")
     # Recycle Bin, networks, routes, clipboard and per-user program traces.
