@@ -80,7 +80,7 @@ Two optional programs extend a collection. Put them in the `Tools` folder before
 
 4. Open `SUMMARY_IR-2026-001.txt` in the output folder first, then the HTML report.
 
-A full run usually takes 15 to 20 minutes, longer with a memory image.
+A full run usually takes 15 to 20 minutes, longer on a slow machine or with a memory image.
 
 If you prefer a single file, the release also contains `HawkWindowsCollector.exe`, which runs the same collection.
 It is not code-signed, so SmartScreen may warn. Check its hash before use.
@@ -247,8 +247,8 @@ is for a court to decide.
 - Deleted files are recovered only from NTFS disks, and only while their space has not been used again. An SSD usually
   erases it within minutes. Unallocated space is not searched for files without a file table entry: take a disk image
   with `Tools\Disk_Image.ps1` for that.
-- Windows gives the entry of a deleted file to the next new file, so the newest deletions disappear first. Start the
-  collection early and use the computer as little as possible before it.
+- Windows gives the entry of a deleted file to the next new file, so content can be lost within
+  seconds. Then only the name, folder and time are left, from the change journal. Start the collection early and use the computer as little as possible before it.
 - On the disk that also holds the evidence, deleted files are listed but not recovered, because writing there would
   destroy them. Write the evidence to an external drive.
 - Malware running in the kernel can lie to any tool on the same machine. Use a memory or disk image in that case.
