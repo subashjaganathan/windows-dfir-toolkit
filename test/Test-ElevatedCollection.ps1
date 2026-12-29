@@ -222,18 +222,18 @@ try {
 if (-not $work.StartsWith($env:SystemDrive, [StringComparison]::OrdinalIgnoreCase)) {
     # Another program can take the entries first. The names must be there every time, the content is measured.
     foreach ($try in 1..3) {
-        $dir = "$env:SystemDrive\Users\Public\hawkdel"; New-Item -ItemType Directory -Force $dir | Out-Null
+        $dir = "$env:SystemDrive\Users\Public\hawkdel$try"; New-Item -ItemType Directory -Force $dir | Out-Null
         foreach ($k in 1..20) { $b = New-Object byte[] 50000; $rnd.NextBytes($b); [IO.File]::WriteAllBytes("$dir\new$k.bin", $b) }
         Write-VolumeCache -DriveLetter $env:SystemDrive[0]
         & cmd.exe /c rd /s /q $dir; Write-VolumeCache -DriveLetter $env:SystemDrive[0]
         $out = Join-Path $work "out_deleted_c$try"
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Deleted_Files *> (Join-Path $work 'deleted_c.log')
         $csv = Get-ChildItem $out -Recurse -Filter '*_deleted_files.csv' | Where-Object Name -like "$($env:SystemDrive[0])_*" | Select-Object -First 1
-        $all = @(Import-Csv -LiteralPath $csv.FullName); $mine = @($all | Where-Object Path -like '*\hawkdel\new*')
+        $all = @(Import-Csv -LiteralPath $csv.FullName); $mine = @($all | Where-Object Path -like "*\hawkdel$try\new*")
         $mine | Group-Object State | ForEach-Object { Write-Host "    try ${try}: $($_.Count) $($_.Name)" }
         Assert "try ${try}: all 20 files deleted just before are listed with their folder" (@($mine.Path | Sort-Object -Unique).Count -eq 20 -and $mine.Count -eq 20) "($($mine.Count) of 20)"
     }
-    Assert 'no compiler files of the collector on the system drive' (-not ($all | Where-Object { $_.Path -match '\\Temp\\([a-z0-9_]{8})\\\1\.(cmdline|dll|out)$' -and ([DateTime]$_.CreatedUtc).ToUniversalTime() -gt (Get-Item $out).CreationTimeUtc }))
+    Assert 'no compiler files of the collector on the system drive' (-not ($all | Where-Object { $_.Path -match '\\Temp\\([a-z0-9_]{8})\\\1\.(cmdline|dll|out)$' -and ([DateTime]$(if ($_.CreatedUtc) { $_.CreatedUtc } else { $_.ChangedUtc })).ToUniversalTime() -gt (Get-Item $out).CreationTimeUtc }))
     Assert 'temporary folder is removed' (-not (Test-Path "$out\_tmp"))
 } else { Write-Host '  [SKIP] deleted files of the running Windows: the test folder is on the system drive' -ForegroundColor Yellow }
 
