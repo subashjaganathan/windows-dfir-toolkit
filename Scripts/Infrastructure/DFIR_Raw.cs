@@ -74,14 +74,16 @@ static class Win {
 
 public class DeletedFile {
     public long Record; public string Path, CreatedUtc, ModifiedUtc, ChangedUtc, State, SavedAs, Sha256, Note; public long Size;
-    internal ulong Parent; internal string Name; internal long Changed; internal int Tier;
+    internal ulong Parent; internal string Name; internal long Changed; internal int Tier, Seq;
 }
 
 // Files whose entry is still in the file table but marked as free. Their content is still on the disk until
 // Windows gives the space to another file, or an SSD erases it.
 public class Deleted {
     public List<DeletedFile> Files = new List<DeletedFile>();
-    public int Whole, Part, Gone, NotTried; public long BytesSaved;
+    public int Whole, Part, Gone, NotTried, NameOnly; public long BytesSaved;
+    // The copied change journal. It still has the name, the folder and the time of a deletion after the entry was given away.
+    public string Journal; public int MaxNames = 100000;
 
     class Dir { public string Name; public ulong Parent; public int Seq; public bool Live; }
     readonly Dictionary<long, Dir> dirs = new Dictionary<long, Dir>();
@@ -137,12 +139,40 @@ public class Deleted {
         }
         return l;
     }
+    readonly Dictionary<ulong, Dir> oldDirs = new Dictionary<ulong, Dir>();
+    readonly Dictionary<ulong, DeletedFile> gone = new Dictionary<ulong, DeletedFile>();
+    void ReadJournal() {
+        if (Journal == null || !File.Exists(Journal)) return;
+        var known = new HashSet<ulong>(); foreach (var f in Files) known.Add((ulong)f.Record | (ulong)(ushort)(f.Seq - 1) << 48);
+        using (var fs = new FileStream(Journal, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan)) {
+            var b = new byte[4 << 20]; int have = 0;
+            while (true) {
+                int n = fs.Read(b, have, b.Length - have); have += Math.Max(0, n); int p = 0;
+                while (p + 60 <= have) {
+                    uint len = BitConverter.ToUInt32(b, p); int nl = BitConverter.ToUInt16(b, p + 56), no = BitConverter.ToUInt16(b, p + 58);
+                    if (len < 60 || len > 4096 || (len & 7) != 0 || BitConverter.ToUInt16(b, p + 4) != 2 || nl == 0 || no < 60 || no + nl > len) { p += 8; continue; }
+                    if (p + len > have) break;
+                    ulong id = BitConverter.ToUInt64(b, p + 8), parent = BitConverter.ToUInt64(b, p + 16); string name = Encoding.Unicode.GetString(b, p + no, nl);
+                    if ((BitConverter.ToUInt32(b, p + 52) & 0x10) != 0) oldDirs[id] = new Dir { Name = name, Parent = parent };
+                    else if ((BitConverter.ToUInt32(b, p + 40) & 0x200) != 0 && !known.Contains(id)) {
+                        long t = BitConverter.ToInt64(b, p + 32);
+                        gone[id] = new DeletedFile { Record = (long)(id & 0xFFFFFFFFFFFF), Name = name, Parent = parent, Changed = t, ChangedUtc = Win.Time(t), CreatedUtc = "", ModifiedUtc = "",
+                                                     State = "name only", Note = "Windows has given its entry to another file. Name and time of deletion are from the change journal" };
+                    }
+                    p += (int)len;
+                }
+                if (n <= 0) break;
+                Array.Copy(b, p, b, 0, have - p); have -= p;
+            }
+        }
+    }
     string FullPath(DeletedFile f) {
         var parts = new List<string> { f.Name }; ulong p = f.Parent; int guard = 0;
         while ((long)(p & 0xFFFFFFFFFFFF) != 5 && guard++ < 128) {
             Dir d; int seq = (int)(p >> 48);
             // A deleted folder's number goes up by one. Any other number: the entry now belongs to something else.
-            if (!dirs.TryGetValue((long)(p & 0xFFFFFFFFFFFF), out d) || (d.Live ? d.Seq != seq : d.Seq != seq + 1 && d.Seq != seq)) { parts.Add("[folder unknown]"); break; }
+            if (!dirs.TryGetValue((long)(p & 0xFFFFFFFFFFFF), out d) || (d.Live ? d.Seq != seq : d.Seq != seq + 1 && d.Seq != seq))
+                if (!oldDirs.TryGetValue(p, out d)) { parts.Add("[folder unknown]"); break; }
             parts.Add(d.Name); p = d.Parent;
         }
         parts.Reverse(); return "\\" + string.Join("\\", parts.ToArray());
@@ -159,8 +189,13 @@ public class Deleted {
             sbyte c = (sbyte)boot[0x40]; recSize = c > 0 ? c * cluster : 1 << -c;
             using (var fs = new FileStream(mft, FileMode.Open, FileAccess.Read, FileShare.Read, 4 << 20, FileOptions.SequentialScan)) {
                 ReadBitmap(fs); ReadTable(fs);
+                try { ReadJournal(); } catch (IOException) { }
+                var names = new List<DeletedFile>(gone.Values); gone.Clear();
+                names.Sort(delegate(DeletedFile a, DeletedFile b) { return b.Changed.CompareTo(a.Changed); });
+                if (names.Count > MaxNames) names.RemoveRange(MaxNames, names.Count - MaxNames);
+                foreach (var f in names) f.Path = FullPath(f);
                 foreach (var f in Files) { f.Path = FullPath(f); f.Tier = Tier(f); }
-                dirs.Clear();
+                dirs.Clear(); oldDirs.Clear();
                 Files.Sort(delegate(DeletedFile a, DeletedFile b) { int x = a.Tier.CompareTo(b.Tier); return x != 0 ? x : b.Changed.CompareTo(a.Changed); });
                 int tried = 0;
                 foreach (var f in Files) {
@@ -170,6 +205,7 @@ public class Deleted {
                     catch (Exception e) { f.State = "not recovered"; f.Note = e.Message; }
                     if (f.State == "whole") Whole++; else if (f.State == "part") Part++; else if (f.State == "not tried") NotTried++; else Gone++;
                 }
+                NameOnly = names.Count; Files.AddRange(names);
             }
         }
     }
@@ -208,7 +244,7 @@ public class Deleted {
             }
             if (name == null) continue;
             if (dir) { dirs[i] = new Dir { Name = name, Parent = parent, Seq = BitConverter.ToUInt16(r, 0x10), Live = live }; continue; }
-            Files.Add(new DeletedFile { Record = i, Name = name, Parent = parent, Size = size, Changed = ch, CreatedUtc = Win.Time(cr), ModifiedUtc = Win.Time(mo), ChangedUtc = Win.Time(ch), Note = "" });
+            Files.Add(new DeletedFile { Record = i, Seq = BitConverter.ToUInt16(r, 0x10), Name = name, Parent = parent, Size = size, Changed = ch, CreatedUtc = Win.Time(cr), ModifiedUtc = Win.Time(mo), ChangedUtc = Win.Time(ch), Note = "" });
         }
     }
     static int Tier(DeletedFile f) {

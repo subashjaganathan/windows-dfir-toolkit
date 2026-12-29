@@ -581,7 +581,7 @@ No tool collects everything. Know these gaps before you say "nothing was found":
 |----------|-------|-------------|
 | `$LogFile` | Copied, not read | LogFileParser, or a full disk image |
 | Search index (`Windows.edb` / `Windows.db`) | Place and size only: it can hold private text of every user | Copy it when the case needs it |
-| Content of deleted files | Recovered on NTFS while the space is free. Not on the disk that holds the evidence. An SSD usually erases it soon | Write to an external drive, collect early |
+| Content of deleted files | The name, folder and time stay in the change journal for a while. Content is recovered on NTFS while the space is free. Not on the disk that holds the evidence. An SSD usually erases it soon | Write to an external drive, collect early |
 | Unallocated space without a file table entry, file slack | Not collected | `Tools\Disk_Image.ps1`, then PhotoRec or Autopsy |
 | Mail content, Teams and OneDrive content | Files are listed, content is not read | Microsoft 365 audit log and eDiscovery |
 | Passwords and keys (LSA secrets, DPAPI, browser logins) | Only noted as present, never extracted | On purpose |

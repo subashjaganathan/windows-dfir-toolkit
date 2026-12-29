@@ -73,8 +73,8 @@ $Targets = if ($ImagePath) { @([PSCustomObject]@{ Name = $ImagePath; Device = $I
 $Volumes = [System.Collections.Generic.List[object]]::new(); $Listed = [System.Collections.Generic.List[object]]::new(); $Limits = @()
 foreach ($t in $Targets) {
     Write-Host "[*] $($t.Name) looking for deleted files..." -ForegroundColor Cyan
-    $v = [PSCustomObject]@{ Volume = $t.Name; Deleted = 0; Whole = 0; Part = 0; Gone = 0; NotTried = 0; SavedMB = 0; List = $null; Note = '' }
-    $mft = "$OutDir\$($t.Tag)_mft.tmp"
+    $v = [PSCustomObject]@{ Volume = $t.Name; Deleted = 0; Whole = 0; Part = 0; Gone = 0; NotTried = 0; NameOnly = 0; SavedMB = 0; List = $null; Note = '' }
+    $mft = "$OutDir\$($t.Tag)_mft.tmp"; $usn = "$OutDir\$($t.Tag)_usn.tmp"
     try {
         $keep = if ($env:DFIR_RECOVER -eq '0') { $v.Note = 'listed only (DFIR_RECOVER=0)'; 0 }
             elseif (-not $ImagePath -and $t.Name.ToUpperInvariant() -eq $OutputDrive -and $env:DFIR_RECOVER_SAME_VOLUME -ne '1') { $v.Note = 'listed only: the evidence is saved on this volume, and saving more would overwrite deleted files. Collect to another drive to recover them'; 0 }
@@ -83,22 +83,23 @@ foreach ($t in $Targets) {
         [void][DfirRawNtfs]::ExtractSystemFile($t.Device, 0, $mft)
         $dir = "$OutDir\$($t.Tag)"; New-Item -ItemType Directory -Path $dir -Force | Out-Null
         $d = New-Object HawkRaw.Deleted
+        try { if ([DfirRawNtfs]::ExtractUsnJournal($t.Device, $mft, $usn) -gt 0) { $d.Journal = $usn } } catch { Write-Log "$($t.Name): change journal not read: $($_.Exception.GetBaseException().Message)" 'WARN' }
         $d.Run($t.Device, $mft, $dir, $FileMax, $Left, $keep)
         $v.List = "$OutDir\$($t.Tag)_deleted_files.csv"; $d.WriteCsv($v.List)
         $Left -= $d.BytesSaved
-        $v.Deleted = $d.Files.Count; $v.Whole = $d.Whole; $v.Part = $d.Part; $v.Gone = $d.Gone; $v.NotTried = $d.NotTried; $v.SavedMB = [Math]::Round($d.BytesSaved / 1MB, 1)
-        $n = 0
+        $v.Deleted = $d.Files.Count; $v.NameOnly = $d.NameOnly; $v.Whole = $d.Whole; $v.Part = $d.Part; $v.Gone = $d.Gone; $v.NotTried = $d.NotTried; $v.SavedMB = [Math]::Round($d.BytesSaved / 1MB, 1)
+        $n = $names = 0
         foreach ($f in $d.Files) {
             # The CSV has every file. Here: what was saved, and the first of the others.
-            if (-not $f.SavedAs -and $n -ge 5000) { continue }
-            if (-not $f.SavedAs) { $n++ }
+            if ($f.State -eq 'name only') { if ($names++ -ge 2000) { continue } }
+            elseif (-not $f.SavedAs -and $n++ -ge 5000) { continue }
             $Listed.Add([PSCustomObject]@{ Path = $(if ($ImagePath) { $f.Path } else { $t.Name + $f.Path }); Size = $f.Size; State = $f.State; Note = $f.Note; CreatedUtc = $f.CreatedUtc; ModifiedUtc = $f.ModifiedUtc; ChangedUtc = $f.ChangedUtc; SavedAs = [string]$(if ($f.SavedAs) { "$($t.Tag)\$($f.SavedAs)" }); SHA256 = $f.Sha256 })
         }
         $d = $null; [GC]::Collect()
         if ($v.Note) { $Limits += "Deleted files on $($t.Name): $($v.Note)." }
     } catch { $v.Note = "failed: $($_.Exception.GetBaseException().Message)"; $Limits += "Deleted files on $($t.Name) could not be read: $($_.Exception.GetBaseException().Message)" }
-    finally { Remove-Item -LiteralPath $mft -Force -ErrorAction SilentlyContinue }
-    Write-Log "$($t.Name): $($v.Deleted) deleted, $($v.Whole) whole, $($v.Part) part, $($v.Gone) gone, $($v.NotTried) not tried, $($v.SavedMB) MB $($v.Note)"
+    finally { Remove-Item -LiteralPath $mft, $usn -Force -ErrorAction SilentlyContinue }
+    Write-Log "$($t.Name): $($v.Deleted) deleted, $($v.Whole) whole, $($v.Part) part, $($v.Gone) gone, $($v.NotTried) not tried, $($v.NameOnly) name only, $($v.SavedMB) MB $($v.Note)"
     Write-Host "  [+] $($v.Deleted) deleted files listed, $($v.Whole) recovered whole, $($v.Part) in part $($v.Note)" -ForegroundColor Green
     $Volumes.Add($v)
 }
