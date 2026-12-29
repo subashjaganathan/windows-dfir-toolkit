@@ -1,0 +1,288 @@
+# Changelog
+
+## v1.4 - community attack rules
+
+- New phase `Log_Rules`: more than 2,700 community (Sigma) rules on all collected event logs, in the
+  collection, in `Analyze-Evidence.ps1` and as `hawk.ps1 logs`. See [Community log rules](README.md#community-log-rules).
+- **Fixed: the HTML report and the plain summary could show different threat levels** for the same machine.
+  The worst finding now sets the level in both. Critical needs a critical finding.
+- The comparison with other tools is rewritten: what they do better, without prices or claims that nobody can check.
+
+## v1.3 - results you can trust
+
+**Collection**
+- Autostart entries, user activity, Office and browser-related settings are read for **every user**,
+  signed in or not. A signed-out user's settings file is copied and the copy is read, so the original
+  is not changed. This needs administrator rights. Users that could not be read are named in the report.
+- Protected processes keep their program path, hash and signature, `lsass` with LSA protection included.
+- When a user's settings cannot be read, the report gives the reason Windows gave.
+- Each Run key records its owner and when the key last changed.
+
+**Report**
+- Opens with what happened, in order of time, other explanations, what to do and when, and what is not known.
+- Evidence that was not collected says "Not collected", never 0 or a good setting. No posture grade
+  without the settings behind it. Coverage stands beside the verdict.
+- The indicator list holds only values named in a finding, with reason, first seen and confidence.
+  Everything else goes to a separate list marked "not assessed".
+- The custody section claims only what the tool can know, lists what a collection changes on the
+  machine, and has signature lines for people.
+- Findings show their time, the account and the exact command or log record.
+
+**More evidence**
+- `Program_History` reads Amcache, ShimCache, SRUM network use, jump lists, the file table and the change journal.
+- **Fixed: short event texts with line breaks could stop a script part-way**, so a whole list of events was missing
+  (PowerShell, system, Defender, Office, SQL Server, cloud, backup, domain controller events).
+- **Fixed: near the end, a run in an open window waited for a VirusTotal key** and stood still until somebody pressed
+  Enter. The key is now only read from `VT_API_KEY`.
+- **Fairer threat score.** The same problem counts once (Defender being off counted three times). Medium and low
+  findings add at most 20 points together. "Critical" needs one critical finding, or high findings of three kinds.
+  Fewer false alarms: Defender's own folder, .NET `DependencyInjection` libraries, apps registered for user and machine.
+- **USB kit** (`USB_Kit`): one stick for Windows and Linux that checks itself before and after each run.
+- `Activity_Traces` reads the Recycle Bin, networks joined, routes, clipboard, MuiCache, the compatibility list,
+  switched-off autostarts, `.rdp` files, addresses fetched by Windows, the Defender text log and the time zone.
+- The coverage tables no longer say 100%. They say what is read, what is only copied and what is not collected.
+
+**Working on a case**
+- `hawk.ps1 note`: scope, questions, conclusion and a decision for each finding, with name and time. A finding is
+  only set aside with a reason and stays visible. A review needs a second person and ends when anything changes.
+- Word report (`--word`, or `platform -o x.docx`).
+- `hawk.ps1 memory`: runs Volatility 3 on a memory image, or reads its saved JSON results, and explains them.
+- Machines are linked by name, internal address, account, public address and file. The report also names
+  internal addresses that nobody collected from yet.
+
+**Analysis**
+- New rules C9-C12: password theft, movement to and from other machines, data theft, mass encryption.
+- An upload known only by its day is no longer shown as if it happened at 00:00.
+- New rule C8: Defender switched off, backups deleted and logs cleared close together, with the account
+  and the remote sign-in before it.
+- Timeline rows say what their time means: event, file, key last changed, or seen at collection.
+- Fewer false alarms: the toolkit no longer reports its own scripts, `-Encoding` is not taken for an
+  encoded command, and an empty PsExec check is not an event.
+
+## v1.2 - plain-language results, deeper coverage, security review
+
+**New**
+- `Forensic_Paths`: user traces, hidden autostarts, remote-control tools, tunnels and newer
+  Windows databases that no other script read.
+- A plain-language summary after every collection, and `hawk.ps1` to ask questions, compare two
+  collections, combine machines, open a local web page or serve an AI assistant over MCP.
+- `--ai`: optional written advice from an online service. Sends a masked summary only, with a preview.
+- Links to NIST CSF 2.0 and SP 800-53 Rev. 5. Retired ATT&CK IDs replaced (v20.1).
+
+**Security**
+- A new evidence folder is readable by administrators and the investigator only. Before, every
+  user of the machine could read it when it was on `C:`.
+- Service names, findings and other evidence are escaped in the HTML report. A crafted service
+  name could run a script in the reader's browser.
+- `Verify-Evidence` checks the copy beside the manifest. It used to check the **original** files
+  when those still existed, so a changed copy could pass.
+- The exe unpacks to a folder that other programs of the same user cannot change before it runs
+  as administrator.
+- Named_Pipes no longer starts a `handle.exe` found in `PATH`; Windows folders come first in `PATH`;
+  a downloaded etl2pcapng must be signed by Microsoft.
+
+**Corrected**
+- Reports made with `Analyze-Evidence.ps1` showed the analyst's computer name and case instead of
+  those of the investigated machine.
+- A computer whose name contains `IOC`, `Report` or `Manifest` lost most of its evidence in the
+  report.
+- Commands that delete backup copies were collected but never scored. They are now CRITICAL.
+- The timeline and report looked for 30 field names that no collector writes, so programs run
+  (BAM, UserAssist), startup items, run keys, loaded DLLs, named pipes, PowerShell transcripts,
+  connections and several system details were blank or missing. A test now compares the names.
+- `Analyze-Evidence.ps1` could say "verification FAILED" for evidence that was intact.
+- One "Defender switched off" event is now rated HIGH, not CRITICAL: people do that too.
+
+
+## v1.1 - acquisition and data-quality upgrade
+
+Collection that previously failed silently, or produced empty / wrong fields, now works.
+If you analysed collections made with earlier builds, note which fields were affected:
+
+- **Running_Processes: command line, parent PID and parent name were empty for every
+  process.** `Win32_Process.ProcessId` is UInt32 and `Get-Process .Id` is Int32; a hashtable
+  treats `[uint32]4` and `[int]4` as different keys, so the WMI join never matched. Fixed, plus:
+  image path falls back to WMI for protected processes (lsass, MsMpEng), signer recorded,
+  owner recorded, per-binary hash cache, `ParentIsStale` flags PID reuse.
+- **Network_Connections: every connection was attributed to process "Unknown"** (same
+  UInt32/Int32 key mismatch on `OwningProcess`). Fixed; paths fall back to WMI.
+- **Registry_Hive_Export** now takes raw copies from a fresh shadow copy **with `.LOG1/.LOG2`**
+  (deleted keys and slack preserved). Before: `reg save` (re-serialized) was primary, the VSS
+  fallback read the *oldest* existing shadow (stale hive labelled as current), Amcache was saved
+  from a key it is not mounted at, and profiles were found only under `C:\Users`.
+- **MFT_USN_Collection** now extracts `$MFT`, `$LogFile` and `$UsnJrnl:$J` by raw NTFS reads
+  from a fresh shadow copy. Before: every method used (Copy-Item from a shadow path,
+  robocopy /B, esentutl) cannot open NTFS metafiles, so it fell back to "metadata only".
+- **Security_EventLog** extracts every structured field (`EventData`: account, logon type,
+  source IP, SIDs, process, service, ticket encryption) plus a one-line `Summary`. Before: only
+  the rendered message, cut at 500 characters - account, logon type and source IP of a 4624
+  are past the cut - and `UserSID` was empty. Well-founded indicators are flagged
+  (`IsSuspicious` / `SuspiciousReason`: failed logons, RC4 service tickets, privileged-group
+  adds, audit-policy changes), which also re-activates the threat-intel step that read them.
+  The timeline now shows the `Summary` instead of message boilerplate.
+- **FileSystem_Artifacts: Zone.Identifier (Mark of the Web) ZoneId / ReferrerUrl / HostUrl**
+  came from a stale `$Matches` (`-match` on a line array does not set it) - empty, or the
+  *previous* file's values. Fixed.
+- `\/Date(...)\/` timestamps (Windows PowerShell 5.1 serialization of raw DateTime) replaced
+  with ISO-8601 in Network_Advanced, TPM_SecureBoot and Patch_Level; WER crash reports get an
+  app name from `NsAppName` / `AppPath` / `Sig[0]` when `AppName=` is absent; adapters list
+  IPv6 link-local addresses.
+- Collect_Prefetch / MFT_USN_Collection / Registry_Hive_Export `throw` when not elevated, so the
+  orchestrator records them as **Failed**; with `exit 1` they were recorded as "Success".
+- Correction to the entry below: `exit` in a sub-script invoked with `&` ends only that script,
+  not the whole run - the real effect was the misleading "Success" status fixed above.
+
+## Forensic hardening (v1.0 maintenance)
+
+Reliability, soundness, and data-handling fixes:
+
+- **Fixed a run-aborting bug:** several sub-scripts (RAM_Dump, Network_Packet_Capture, the shared
+  `Assert-AdminPrivilege`) called `exit` on a failure path. Because the orchestrator invokes
+  scripts in-process, `exit` terminated the *entire* collection session — a failed RAM capture
+  (the first phase) could abort everything else. Replaced with `return`/`throw` so the run
+  continues, as intended.
+- **New: `Verify-Evidence.ps1`** — an independent, offline re-verification tool that re-hashes
+  every file in a manifest, checks the manifest's own hash sidecar, and emits a MATCH/MISMATCH/
+  MISSING verdict. Closes the other half of the integrity loop (proving integrity at handoff).
+- **New: `Memory\Pagefile_Hiberfil.ps1`** — documents pagefile/hiberfil/swapfile configuration and
+  metadata, with opt-in VSS raw capture (`DFIR_COPY_PAGEFILE=1`). Provides a memory-forensics
+  fallback when live RAM acquisition fails, and access to a full hibernation memory image.
+- **New: collector footprint artifact** — the orchestrator now writes `Collector_Footprint_*.json`
+  (its own PID, parent, command line, user, output paths) so an analyst can subtract tool noise
+  from attacker activity.
+- **WinPmem hash pinning** — set `DFIR_WINPMEM_SHA256` to a known-good value and RAM_Dump refuses
+  to run on mismatch. Without a pin it now clearly logs that the acquisition tool is *unverified*
+  (records what ran; does not claim it is trusted).
+- **Data-handling / OPSEC:** IOC_ThreatIntel no longer submits internal or non-public names
+  (`.local/.internal/.corp/.lan/.home/.arpa`, single-label hostnames) to VirusTotal, preventing
+  leakage of internal AD/host naming to a third party. Added HTTP 429 exponential backoff so a
+  rate-limited IOC is retried rather than silently dropped.
+- **Documentation honesty:** corrected "court-admissible" / "chain of custody" / compliance-
+  percentage / "UTC-normalized" claims to what the tool actually provides, and added a
+  **Forensic Limitations** section (collector footprint, on-disk output, RAM-hash reproducibility,
+  EVTX export vs byte-image, timestomping, collect-vs-analyze separation).
+- **Internal refactor:** all collection scripts now import the shared `DFIR_Common.psm1` module
+  and take the toolkit version from its single `$Global:DFIR_ToolVersion` constant (was a
+  hardcoded string in each script). Evidence timestamps normalized to UTC. The shared module now
+  honors `DFIR_OUTPUT` so shared paths match per-script output paths.
+
+## New: Hawk Windows Collector single-file executable (current)
+
+The toolkit can now be packaged into one self-extracting, signed `.exe` - **Hawk Windows
+Collector** - for drop-and-run field use, via `Build\Build-Exe.ps1` (compiles with the built-in
+.NET Framework `csc.exe`; no external toolchain). The exe self-elevates (UAC), extracts the full
+toolkit to a temp working folder preserving the `Scripts\` structure, then runs the orchestrator
+with `-ExecutionPolicy Bypass` so collection never fails on machine execution policy. It only
+unpacks and invokes, so collection stays deterministic and reviewable. The build
+self-signs by default (use `-SignThumbprint` for a CA-issued cert). The compiled binary is a
+build artifact published on the **Releases** page, not committed to the tree. See
+`Build\README.md`.
+
+## Sealed evidence package + user-supplied IOC matching
+
+- **Sealed evidence package** - the orchestrator now bundles the whole collection into a single
+  hashed `Evidence_Package_<host>_<time>.zip` for clean chain-of-custody handoff (SHA256 sidecar).
+  Very large raw captures (RAM images, big pcaps) are referenced but not embedded - they are
+  already hashed individually in the manifest. Opt out with `DFIR_PACKAGE=0`; tune the per-file
+  size ceiling with `DFIR_PACKAGE_MAXMB`.
+- **User-supplied IOC matching** (`Scripts/Reporting/IOC_Match.ps1`) - drop your own hash / IP /
+  domain / filename indicators (via `DFIR_IOC_FILE`, the `IOCs\` folder, or `<output>\IOCs\`) and
+  the toolkit sweeps every collected artifact for them, surfacing hits as a CRITICAL "Indicator
+  Match" finding and a summary stat in the HTML report. Boundary-aware matching keeps false
+  positives low. See `IOCs\README.md` for the file format.
+
+## Prefetch parsing into the execution timeline
+
+Collect_Prefetch now decompresses (XPRESS-Huffman) and parses `.pf` files into executable name,
+run count and last-run timestamps, which flow onto the forensic timeline as execution events
+(the raw `.pf` is still copied for offline verification).
+
+## New: Anti-Forensics / tamper-detection module
+
+Added `DefenseEvasion\Anti_Forensics.ps1`, integrated into the orchestrator, HTML report
+(risk findings + summary stat) and forensic timeline. It consolidates the indicators an
+attacker leaves when destroying evidence and blinding defenders:
+- Event-log clearing (Security 1102, System 104) with who/when
+- Log channels disabled that are enabled by default (Security, System, PowerShell, Defender, Sysmon)
+- PowerShell ScriptBlock/Module/Transcription logging explicitly disabled by policy
+- Defender / AMSI tampering (real-time / tamper-protection off, disabled scan toggles, missing AMSI provider)
+- USN change-journal deletion, prefetch disablement, audit-policy changes (4719)
+
+Tuned for low false positives: does not flag Defender real-time-off when a third-party AV is
+registered, does not treat default-off PowerShell logging or default-off Operational log
+channels as tampering, and only flags prefetch-disabled on client SKUs.
+
+## Detection accuracy, false-positive resistance, and performance
+
+Detection tuning (verified on a clean host: overall risk dropped from CRITICAL to MEDIUM
+with only accurate, true-positive findings remaining):
+- Certificate_Store: "rogue root" now checks membership in the Microsoft AuthRoot CTL and
+  enterprise/GPO trusted-root sets that Windows records, instead of a small hardcoded name
+  allowlist. Legitimate public CAs (SSL.com, Starfield, Go Daddy, emSign, ...) are no longer
+  flagged; results are de-duplicated across the LocalMachine and CurrentUser stores.
+- Registry_Deep_Persistence: signed-System32 DLL trust filter added to the time-provider,
+  netsh, KnownDLLs and port-monitor checks; SSP/notification baselines expanded and the
+  notification-package comparison wired up; x86-on-ARM64 emulation KnownDLLs (xtajit*,
+  wowarmhw) added to the baseline; RecycleBin metadata filter fixed.
+- ThreatHunting: COM-hijack detection requires an HKLM override outside system paths (was
+  flagging all per-user COM); LOLBAS detection parses the real process path and command line
+  from 4688/Sysmon and requires an abuse-argument pattern (was matching the bare binary name).
+- AI_Attack_Detection: PowerShell and prompt-injection heuristics split into strong-malice vs
+  weak-context; CRITICAL requires an actual obfuscated (high-entropy) payload; the scanner no
+  longer self-detects security/detection tooling or log-hunting scripts; AI API endpoints in
+  DNS are informational context, not an attack.
+- IIS_WebShell_Detection: signatures split into strong/weak so legitimate framework code no
+  longer flags; IIS logs parsed via the #Fields header instead of fixed column indices.
+- Scheduled_Task_XML: requires a strong indicator (encoded/download/IEX or interpreter from
+  temp/public); built-in Windows tasks are not flagged on bare LOLBAS names or AppData paths.
+- Lateral_Movement: hidden shares and custom hosts entries no longer flagged as suspicious;
+  the SMB client field is labelled correctly (user, not IP).
+- Generate_IR_Report: unsigned-process count excludes unreadable protected-process paths;
+  timestamps labelled UTC are UTC; collection-start is the earliest artifact, not last boot;
+  attacker-controlled values are HTML-encoded.
+- Timeline_Builder: handler field names aligned to producer schemas (deep-persistence, WMI,
+  lateral-movement and threat-hunting events were being dropped); times normalised to UTC.
+
+Reliability and performance:
+- Email_Office_Artifacts: full-profile macro scan replaced with a depth-limited pass over
+  document folders (~1038s to ~5s).
+- FileSystem_Artifacts: unbounded ADS/Mark-of-the-Web recursion bounded and scoped (~1229s to ~12s).
+- AI_Attack_Detection: model-file, prompt-injection and site-packages scans depth-limited (no
+  longer times out); multi-part PowerShell 4104 script blocks are reassembled and the raw
+  ScriptBlockText is analysed.
+- WSL_HyperV_Artifacts: Windows Sandbox/Docker queries wrapped so the module degrades
+  gracefully instead of aborting on non-admin hosts.
+- IOC_ThreatIntel: VirusTotal key prompt is skipped when run non-interactively (was hanging
+  the orchestrator); priority hashing and truncation reporting corrected.
+
+## v1.0
+
+Initial public release.
+
+**Core Features**
+- 64 scripts across 24 categories (60 collection scripts plus AI attack detection and anti-forensics; 3 reporting)
+- Full volatile and non-volatile artifact coverage in RFC 3227 order of volatility
+- Live RAM capture via WinPmem (pre-staged; opt-in auto-download) with SHA256 pinning
+- Live network packet capture via netsh with automatic ETL-to-PCAP conversion
+- Professional HTML incident response report: 15 sections, risk scoring, MITRE ATT&CK mapping
+- Unified MACB forensic timeline with severity levels and search/filter
+- VirusTotal IOC enrichment scanning all evidence files with priority submission
+- AI attack detection with context-aware malicious/benign classification
+- SHA256 integrity per artifact and a master evidence manifest
+- Chain of custody embedded in every JSON output
+- OS-aware collection (Workstation vs Server) and air-gapped support
+- Auto Defender exclusion at startup
+
+**Reliability Fixes**
+- System_Info: full-path query.exe with CIM fallback for all Windows editions
+- Registry_Deep_Persistence: StartsWith replaces fragile regex for Recycle Bin parsing
+- AppX_UWP_Apps and Backup_VSS_Deep: Environment.NewLine handling replaces broken patterns
+- SQL_Server_Artifacts: string .Replace() replaces invalid -replace regex
+- Patch_Level: locale-safe DateTime sorting
+- MFT_USN_Collection: raw NTFS reads from a fresh shadow copy (replaces VSS-path copy / robocopy /B / esentutl, which cannot open NTFS metafiles)
+- RAM_Dump: corrected WinPmem positional argument
+- Network_Packet_Capture: corrected to netsh capture=yes without ETW providers (the cause of empty captures), with trace-status verification and graceful skip when unsupported
+- PowerShell_EventLog: streamed event reading to prevent OutOfMemory on heavily-logged hosts
+- Timeline_Builder: resolved reserved-variable collision and added timezone-aware parsing; produces full timeline
+- IOC_ThreatIntel: scans all evidence files directly with priority VirusTotal submission
+- Report risk score capped at 100
