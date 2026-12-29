@@ -553,7 +553,8 @@ def discover(root, limit=200):
     found = []
     for base, dirs, files in os.walk(root):
         depth = os.path.relpath(base, root).count(os.sep)
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))[:500] if depth < 4 else []
+        # Files copied from the examined machine could pose as evidence of another case.
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "RawFiles_", "DeletedFiles_", "LiveFiles_", "RawLogs_")))[:500] if depth < 4 else []
         if any(f.endswith(".json") for f in files):
             try:
                 load(base)
