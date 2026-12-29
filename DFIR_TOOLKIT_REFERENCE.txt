@@ -1183,7 +1183,7 @@ v1.3
 
 v1.2
   - Forensic_Paths script, plain-language summary, hawk.ps1 (ask, compare, all machines,
-    web page, MCP, optional Claude advice), security review. Details: README, Changelog.
+    web page, MCP, optional online advice), security review. Details: README, Changelog.
 
 v1.1
   - Acquisition and data-quality upgrade. Details: README, Changelog.
