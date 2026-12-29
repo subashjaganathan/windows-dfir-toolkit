@@ -173,7 +173,14 @@ try {
 
 # --- 1c. files deleted by Windows itself ------------------------------------------------
 Write-Host "`n=== 1c. deleted files on a real NTFS disk ===" -ForegroundColor Cyan
-$vhd = Join-Path $work 'disk.vhd'; $dl = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.ToCharArray() | Where-Object { -not (Test-Path "$($_):\") -and $_ -gt 'G' } | Select-Object -Last 1
+# Windows tells an SSD or a virtual disk to wipe deleted space (TRIM). Both cases are tested: with the wipe
+# switched off the content must come back, with it on the tool must never call a file whole that is not.
+$trimWas = "$(& fsutil.exe behavior query DisableDeleteNotify NTFS)"
+$trimWas = if ($trimWas -match 'NTFS DisableDeleteNotify = (\d)') { $Matches[1] } else { '0' }
+$dlFree = $dl = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.ToCharArray() | Where-Object { -not (Test-Path "$($_):\") -and $_ -gt 'G' } | Select-Object -Last 1
+foreach ($wipe in $false, $true) {
+$name = if ($wipe) { 'wipe on' } else { 'wipe off' }; $dl = $dlFree; $vhd = Join-Path $work "disk_$wipe.vhd"
+& fsutil.exe behavior set DisableDeleteNotify NTFS $(if ($wipe) { 0 } else { 1 }) | Out-Null
 function Invoke-Diskpart([string[]]$Lines) { $s = Join-Path $work 'dp.txt'; $Lines | Out-File $s -Encoding ascii; & diskpart.exe /s $s | Out-String }
 try {
     $dp = Invoke-Diskpart "create vdisk file=`"$vhd`" maximum=200 type=fixed", "select vdisk file=`"$vhd`"", 'attach vdisk', 'create partition primary', 'format fs=ntfs label=HAWKTEST quick', "assign letter=$dl"
@@ -186,7 +193,7 @@ try {
     }
     'stays' | Out-File "$($dl):\keep.txt"; Write-VolumeCache -DriveLetter $dl
     & cmd.exe /c rd /s /q "$($dl):\Users"; Write-VolumeCache -DriveLetter $dl
-    $out = Join-Path $work 'out_deleted'
+    $out = Join-Path $work "out_deleted_$wipe"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Deleted_Files *> (Join-Path $work 'deleted.log')
     Assert 'Deleted_Files phase exit 0' ($LASTEXITCODE -eq 0) "(exit $LASTEXITCODE)"
     $j = Get-ChildItem $out -Filter 'Deleted_Files_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1
@@ -195,14 +202,18 @@ try {
     foreach ($n in $want.Keys) {
         $f = $d.Files | Where-Object { $_.Path -eq "$dir\$n" } | Select-Object -First 1
         Assert "deleted by Windows, found with its path: $n" ($null -ne $f)
-        Assert "deleted by Windows, content recovered: $n" ($f.State -eq 'whole' -and $f.SHA256 -eq $want[$n]) "($($f.State): $($f.Note))"
+        if ($wipe) {
+            Write-Host "    ${n}: $($f.State) $($f.Note)"
+            Assert "${name}: nothing false about $n" ($f.State -ne 'whole' -or $f.SHA256 -eq $want[$n])
+        } else { Assert "${name}: content recovered: $n" ($f.State -eq 'whole' -and $f.SHA256 -eq $want[$n]) "($($f.State): $($f.Note))" }
     }
     Assert 'a file that is still there is not listed' (-not ($d.Files | Where-Object Path -eq "$($dl):\keep.txt"))
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tools\Disk_Image.ps1') -Source "$($dl):" -OutputPath (Join-Path $work 'image') *> (Join-Path $work 'image.log')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tools\Disk_Image.ps1') -Source "$($dl):" -OutputPath (Join-Path $work "image_$wipe") *> (Join-Path $work 'image.log')
     Assert 'image of a mounted volume made and checked' ($LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $work 'image.log') -Raw) -match 'image matches')
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tools\Disk_Image.ps1') -Source "$($dl):" -OutputPath "$($dl):\x" *> (Join-Path $work 'image2.log')
     Assert 'an image is never written to the disk it is made of' ($LASTEXITCODE -ne 0 -and -not (Get-ChildItem "$($dl):\x" -Filter *.dd -ErrorAction SilentlyContinue))
-} finally { [void](Invoke-Diskpart "select vdisk file=`"$vhd`"", 'detach vdisk') }
+} finally { & fsutil.exe behavior set DisableDeleteNotify NTFS $trimWas | Out-Null; [void](Invoke-Diskpart "select vdisk file=`"$vhd`"", 'detach vdisk') }
+}
 
 # --- 2. exe path -------------------------------------------------------------------
 Write-Host "`n=== 2. HawkWindowsCollector.exe (non-interactive) ===" -ForegroundColor Cyan
