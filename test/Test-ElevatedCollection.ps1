@@ -193,6 +193,7 @@ try {
     }
     'stays' | Out-File "$($dl):\keep.txt"; Write-VolumeCache -DriveLetter $dl
     & cmd.exe /c rd /s /q "$($dl):\Users"; Write-VolumeCache -DriveLetter $dl
+    if ($wipe) { Optimize-Volume -DriveLetter $dl -ReTrim -ErrorAction SilentlyContinue; Start-Sleep 3 }
     $out = Join-Path $work "out_deleted_$wipe"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Deleted_Files *> (Join-Path $work 'deleted.log')
     Assert 'Deleted_Files phase exit 0' ($LASTEXITCODE -eq 0) "(exit $LASTEXITCODE)"
@@ -214,6 +215,23 @@ try {
     Assert 'an image is never written to the disk it is made of' ($LASTEXITCODE -ne 0 -and -not (Get-ChildItem "$($dl):\x" -Filter *.dd -ErrorAction SilentlyContinue))
 } finally { & fsutil.exe behavior set DisableDeleteNotify NTFS $trimWas | Out-Null; [void](Invoke-Diskpart "select vdisk file=`"$vhd`"", 'detach vdisk') }
 }
+
+# --- 1d. files deleted from the running Windows ------------------------------------------
+# Windows gives the entry of a deleted file to the next new file. A collector that writes temporary files to
+# the system drive destroys the newest evidence, as an earlier version did.
+if (-not $work.StartsWith($env:SystemDrive, [StringComparison]::OrdinalIgnoreCase)) {
+    $dir = "$env:SystemDrive\Users\Public\hawkdel"; New-Item -ItemType Directory -Force $dir | Out-Null
+    foreach ($k in 1..20) { $b = New-Object byte[] 50000; $rnd.NextBytes($b); [IO.File]::WriteAllBytes("$dir\new$k.bin", $b) }
+    & cmd.exe /c rd /s /q $dir; Write-VolumeCache -DriveLetter $env:SystemDrive[0]
+    $out = Join-Path $work 'out_deleted_c'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -OutputPath $out -Phase Deleted_Files *> (Join-Path $work 'deleted_c.log')
+    $csv = Get-ChildItem $out -Recurse -Filter '*_deleted_files.csv' | Where-Object Name -like "$($env:SystemDrive[0])_*" | Select-Object -First 1
+    $all = @(Import-Csv -LiteralPath $csv.FullName); $mine = @($all | Where-Object Path -like '*\hawkdel\new*')
+    Write-Host "    $($mine.Count) of 20 files deleted just before are listed, $(@($mine | Where-Object State -eq 'whole').Count) whole"
+    Assert 'files deleted just before the collection are listed' ($mine.Count -ge 15) "($($mine.Count) of 20)"
+    Assert 'no compiler files of the collector on the system drive' (-not ($all | Where-Object { $_.Path -match '\\Temp\\([a-z0-9_]{8})\\\1\.(cmdline|dll|out)$' -and ([DateTime]$_.CreatedUtc).ToUniversalTime() -gt (Get-Item $out).CreationTimeUtc }))
+    Assert 'temporary folder is removed' (-not (Test-Path "$out\_tmp"))
+} else { Write-Host '  [SKIP] deleted files of the running Windows: the test folder is on the system drive' -ForegroundColor Yellow }
 
 # --- 2. exe path -------------------------------------------------------------------
 Write-Host "`n=== 2. HawkWindowsCollector.exe (non-interactive) ===" -ForegroundColor Cyan

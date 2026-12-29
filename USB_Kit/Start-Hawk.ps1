@@ -92,6 +92,7 @@ if ($FreeGB -lt 2) { Stop-Kit 11 "Only $FreeGB GB is free." }
 $Safe = ($Case -replace '[^A-Za-z0-9_-]', '_'); if ($Safe.Length -gt 40) { $Safe = $Safe.Substring(0, 40) }
 $Out = "$Base\$($Safe)_$($env:COMPUTERNAME)_$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ'))"
 Write-Host "[3/4] Collecting ($Mode). Leave this window open..."
+$env:TMP = $Base     # PowerShell writes small test files when it starts: not on the examined disk
 $env:DFIR_CASE = $Case; $env:DFIR_INV = $Investigator; $env:DFIR_ALLOW_DOWNLOAD = '0'
 $env:VT_API_KEY = $null     # nothing is looked up online from a machine that may be hacked
 $env:PYTHONDONTWRITEBYTECODE = '1'

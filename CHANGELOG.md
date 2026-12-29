@@ -8,6 +8,8 @@
   browser history, service settings, install logs and more), read from a shadow copy, with SHA-256.
 - New tool `Tools\Disk_Image.ps1`: copies a whole disk or volume to a file and reads the copy again to check it.
 - `EventLogs_Raw_Export` now exports every event log channel that has records, not only the 29 main ones.
+- Fixed: the collector's own temporary files were written to the system drive, where they replaced the entries of the
+  files deleted last. They now go to the evidence drive, and deleted files are read before any shadow copy is made.
 - The file table of the Windows volume is now read even when the evidence is written to that volume.
 
 ## v1.4 - community attack rules
