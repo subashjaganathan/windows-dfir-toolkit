@@ -657,6 +657,17 @@ FILE SYSTEM (4 scripts)
     Note     : Use MFTECmd.exe (Eric Zimmerman) for full parsing
     Command  : .\Scripts\FileSystem_Advanced\MFT_USN_Collection.ps1
 
+37a. Deleted_Files [BUILT]
+    Data     : Deleted files of every NTFS volume; content while its space
+               is still free
+    Limits   : Only listed on the volume that holds the evidence
+    Command  : .\Scripts\FileSystem_Advanced\Deleted_Files.ps1
+               ... -ImagePath E:\disk.dd   (a disk image, no admin needed)
+
+37b. Raw_Artifacts [BUILT]
+    Data     : Original files behind the findings, from a shadow copy
+    Command  : .\Scripts\FileSystem_Advanced\Raw_Artifacts.ps1
+
 38. Backup_VSS_Deep [BUILT]
     Data     : Shadow copy inventory and contents, Windows Backup history,
                VSS deletion event log entries, robocopy logs

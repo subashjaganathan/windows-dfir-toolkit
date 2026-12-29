@@ -173,6 +173,11 @@ $env:VT_API_KEY = "your-virustotal-api-key"
 | DFIR_DAYS | Event log lookback days | 30 |
 | VT_API_KEY | VirusTotal API key | None (lookup is skipped) |
 | DFIR_WINPMEM_SHA256 | Known-good WinPmem hash to pin/verify before RAM capture | None (unverified, warns) |
+| DFIR_RECOVER | Set to `0` to list deleted files without recovering them | 1 |
+| DFIR_RECOVER_MAXGB / _FILEMB / _FILES | Limits for recovered files: total GB, MB per file, number of files | 2 / 100 / 5000 |
+| DFIR_RECOVER_SAME_VOLUME | Set to `1` to recover also from the volume the evidence is written to. This can overwrite other deleted files | 0 |
+| DFIR_RAW_MAXGB / DFIR_RAW_FILEMB | Limits for original files: total GB, MB per file | 4 / 512 |
+| DFIR_COPY_SEARCH | Set to `1` to copy the Windows Search database (private text of every user) | 0 |
 | DFIR_COPY_PAGEFILE | Set to `1` to raw-capture pagefile/hiberfil/swapfile via VSS (large) | 0 (metadata only) |
 | DFIR_ADD_AV_EXCLUSION | Set to `1` to auto-add a Defender exclusion (modifies state) | 0 (guidance only) |
 | DFIR_PACKAGE | Set to `0` to skip sealing the evidence ZIP | 1 (package) |
@@ -312,6 +317,8 @@ Uses `netsh trace start capture=yes` with no explicit ETW providers. Specifying 
 |--------|---------------|-------------------|-----------------|
 | FileSystem_Artifacts | LNK files, malware drops, ADS, Zone.Identifier | Reconstruct user activity, detect hidden payloads | Phishing file execution, hidden payload delivery |
 | MFT_USN_Collection | MFT, USN Journal, LogFile from all NTFS volumes | Prove file existence after deletion | Anti-forensics, file deletion cover-up, ransomware |
+| Raw_Artifacts | Original files behind the findings, read from a shadow copy: scheduled tasks, WMI repository, jump lists and LNK files, browser history, service settings, install logs, name lookup files. Files that could be started get the ending `.evidence` | Examine the originals with any other tool | All |
+| Deleted_Files | Deleted files of every NTFS volume with path, size and time. Content is recovered while its space is free, and gets the ending `.deleted` | Get back removed tools and data | Anti-forensics, deleted malware, removed archives |
 | Forensic_Paths | Typed addresses, drives and shares used, RDP targets, camera / microphone use, trusted Office documents, PCA launch list, jump lists, Notepad tabs, Recall and Search databases (located, not opened), PowerShell profiles, SSH keys, hosts file, port forwards, crash dumps, remote-control tools and tunnels | See what a user did, find autostarts and remote access that other lists miss | Remote-tool abuse, macro documents, hidden logon scripts, traffic forwarding |
 
 | Activity_Traces | Recycle Bin, networks joined, routes, clipboard, MuiCache, compatibility list, switched-off autostarts, `.rdp` files, addresses fetched by Windows, Defender text log, time zone | What a user did and deleted, and how to read every other time | Deleted tools, certutil downloads, pasted commands, hostile RDP files |
@@ -501,6 +508,8 @@ Non-volatile data persists across reboots and is stored on disk or in the regist
 | 21 | Web shell files | IIS_WebShell_Detection |
 | 22 | PowerShell transcript files | PS_Transcript_Collection |
 | 23 | AppX / UWP packages | AppX_UWP_Apps |
+| 56 | Deleted files: list, and content where the space is still free | Deleted_Files |
+| 57 | Original files behind the findings | Raw_Artifacts |
 
 ### Event Log Artifacts
 
@@ -509,7 +518,7 @@ Non-volatile data persists across reboots and is stored on disk or in the regist
 | 24 | Security event log | Security_EventLog |
 | 25 | System event log | System_EventLog |
 | 26 | PowerShell event log | PowerShell_EventLog |
-| 27 | Raw EVTX files (29 channels) | EventLogs_Raw_Export |
+| 27 | Raw EVTX files (every channel that has records) | EventLogs_Raw_Export |
 | 28 | Defender detection history | Defender_Scan_History |
 
 ### User Activity Artifacts
@@ -572,7 +581,8 @@ No tool collects everything. Know these gaps before you say "nothing was found":
 |----------|-------|-------------|
 | `$LogFile` | Copied, not read | LogFileParser, or a full disk image |
 | Search index (`Windows.edb` / `Windows.db`) | Place and size only: it can hold private text of every user | Copy it when the case needs it |
-| Content of deleted files, unallocated space, file slack | Not collected | Disk image with FTK Imager, then PhotoRec or Autopsy |
+| Content of deleted files | Recovered on NTFS while the space is free. Not on the disk that holds the evidence. An SSD usually erases it soon | Write to an external drive, collect early |
+| Unallocated space without a file table entry, file slack | Not collected | `Tools\Disk_Image.ps1`, then PhotoRec or Autopsy |
 | Mail content, Teams and OneDrive content | Files are listed, content is not read | Microsoft 365 audit log and eDiscovery |
 | Passwords and keys (LSA secrets, DPAPI, browser logins) | Only noted as present, never extracted | On purpose |
 | Firmware | Secure Boot and TPM state only | CHIPSEC |
