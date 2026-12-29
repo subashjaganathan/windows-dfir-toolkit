@@ -40,7 +40,7 @@
     Subash J
 
 .VERSION
-    1.3
+    1.4
 #>
 param(
     [Parameter(Mandatory=$true)][string]$EvidencePath,
@@ -59,7 +59,7 @@ $env:DFIR_OUTPUT = (Resolve-Path $EvidencePath).Path
 # Shared module: single source of truth for the tool version.
 $__DFIRMod = Join-Path $ToolkitRoot "Scripts\Infrastructure\DFIR_Common.psm1"
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.3" }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.4" }
 
 Write-Host "+==============================================================+" -ForegroundColor Magenta
 Write-Host "|         WINDOWS DFIR TOOLKIT - OFFLINE ANALYZER             |" -ForegroundColor Magenta
@@ -86,6 +86,7 @@ if (-not $SkipVerify) {
 
 # 1. Reporting / enrichment pipeline (same scripts the collector runs, but off-host).
 $Pipeline = @(
+    @{ Name = "Community log rules";     Path = "Scripts\ThreatHunting\Log_Rules.ps1"; Args = @{ EvidencePath = $env:DFIR_OUTPUT } }
     @{ Name = "User IOC matching";       Path = "Scripts\Reporting\IOC_Match.ps1" }
     @{ Name = "Correlation (chains)";    Path = "Scripts\Reporting\Correlation_Engine.ps1" }
     @{ Name = "IR report";               Path = "Scripts\Reporting\Generate_IR_Report.ps1" }

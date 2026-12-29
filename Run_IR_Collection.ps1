@@ -29,7 +29,7 @@
     DFIR Toolkit
 
 .VERSION
-    1.3
+    1.4
 #>
 
 param(
@@ -39,7 +39,7 @@ param(
                  "Credentials","Execution","Persistence","DefenseEvasion","Privilege",
                  "LateralMovement","ThreatHunting","Browser","TPM_SecureBoot",
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
-                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Program_History","Activity_Traces","Forensic_Paths")]
+                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths")]
     [string]$Phase = "All",
     [ValidateSet("Full","Triage")]
     [string]$Profile = "Full",
@@ -136,7 +136,7 @@ if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction Silentl
 # (each creation writes copy-on-write data to the evidence volume); removed before the manifest.
 $env:DFIR_ORCHESTRATED = "1"
 $__DFIRRaw = Join-Path $ToolkitRoot "Scripts\Infrastructure\DFIR_RawAcquisition.psm1"
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.3" }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.4" }
 
 $CaseNumber   = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd-HHmmss)" }
 $Investigator = if ($env:DFIR_INV)  { $env:DFIR_INV  } else { $env:USERNAME }
@@ -159,7 +159,7 @@ function Write-MasterLog {
 # Banner
 Clear-Host
 Write-Host "+==============================================================+" -ForegroundColor Magenta
-Write-Host "|       WINDOWS DFIR TOOLKIT v1.3 -- IR COLLECTION            |" -ForegroundColor Magenta
+Write-Host "|       WINDOWS DFIR TOOLKIT v1.4 -- IR COLLECTION            |" -ForegroundColor Magenta
 Write-Host "|          Advanced Forensic Evidence Collector                |" -ForegroundColor Magenta
 Write-Host "+==============================================================+" -ForegroundColor Magenta
 
@@ -301,6 +301,8 @@ $ExecutionPlan = [ordered]@{
     "Kerberoasting" = @("ActiveDirectory\Kerberoasting_Evidence")
     "DCSync"        = @("ActiveDirectory\DCSync_Detection")
     "Anti_Forensics"= @("DefenseEvasion\Anti_Forensics")
+    # Community attack rules on the event logs copied at the start.
+    "Log_Rules"     = @("ThreatHunting\Log_Rules")
     # -- Forward-in-time live capture: runs last --
     "NetCapture"    = @("Network\Network_Packet_Capture")
 }
@@ -317,7 +319,7 @@ if ($Phase -ne "All") {
 # phases (RAM image, pagefile, loaded DLLs, $MFT, hives, browsers, packet capture). Same order as a full run.
 $TriagePhases = @("EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
                   "System","EventLogs","Persistence","DefenseEvasion","Privilege","AV_EDR","Defender_History",
-                  "Logon_Deep","LateralMovement","Anti_Forensics","Program_History","Activity_Traces","Forensic_Paths")
+                  "Logon_Deep","LateralMovement","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths")
 if ($Profile -eq "Triage" -and $Phase -eq "All") {
     foreach ($Name in @($ExecutionPlan.Keys)) {
         if ($TriagePhases -notcontains $Name) { $ExecutionPlan.Remove($Name) }
