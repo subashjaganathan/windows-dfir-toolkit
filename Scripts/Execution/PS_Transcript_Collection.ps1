@@ -86,7 +86,9 @@ foreach ($SearchPath in ($SearchPaths | Sort-Object -Unique)) {
         $Content = $null
         $Preview = $null
         try {
-            $Content = Get-Content $TF.FullName -ErrorAction SilentlyContinue
+            # Plain strings: Get-Content lines carry the whole drive and provider with them, and
+            # ConvertTo-Json writes all of it out. 292 small transcripts ran for 22 minutes and saved nothing.
+            $Content = @(Get-Content -LiteralPath $TF.FullName -ErrorAction SilentlyContinue | ForEach-Object { $_.ToString() })
             $Preview = @($Content | Select-Object -First 20)
         } catch {}
 

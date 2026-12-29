@@ -78,11 +78,11 @@ try {
             foreach ($HP in $HistPaths) {
                 $HistFiles = @(Get-Item $HP -ErrorAction SilentlyContinue)
                 foreach ($HF in $HistFiles) {
-                    if (Test-Path $HF) {
-                        $Commands = @(Get-Content $HF -ErrorAction SilentlyContinue)
+                    if (Test-Path -LiteralPath $HF.FullName) {
+                        $Commands = @(Get-Content -LiteralPath $HF.FullName -ErrorAction SilentlyContinue | ForEach-Object { $_.ToString() })   # plain strings, or the JSON grows without limit
                         $WSLHistory.Add([PSCustomObject]@{
                             Distro    = $WSLPkg.Package
-                            HistFile  = $HF
+                            HistFile  = $HF.FullName
                             Commands  = $Commands
                             Count     = $Commands.Count
                         })
