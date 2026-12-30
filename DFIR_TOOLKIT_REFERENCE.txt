@@ -1,5 +1,5 @@
 ================================================================================
-         WINDOWS DFIR TOOLKIT v1.5 - COMPLETE REFERENCE GUIDE
+         WINDOWS DFIR TOOLKIT v1.0 - COMPLETE REFERENCE GUIDE
          Digital Forensics & Incident Response Evidence Collector
 ================================================================================
   Author      : Subash J
@@ -77,14 +77,14 @@ NO ADDITIONAL SOFTWARE REQUIRED for all other 59 scripts.
 ================================================================================
 
 STEP 1 - Download
-  Download windows-dfir-toolkit-v1.5.zip from your source
+  Download windows-dfir-toolkit-v1.0.zip from your source
 
 STEP 2 - Extract
   Extract to a local folder (avoid network drives for performance)
   Recommended: C:\DFIR\ or Desktop
 
   The extracted structure should be:
-    windows-dfir-toolkit-v1.5\
+    windows-dfir-toolkit-v1.0\
       Run_IR_Collection.ps1     <- Master runner
       Scripts\                  <- All 44 collection scripts
       Tools\                    <- Place winpmem here
@@ -93,10 +93,10 @@ STEP 2 - Extract
 STEP 3 - Add AV Exclusion (Recommended)
   Open PowerShell as Administrator and run:
 
-    Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.5"
+    Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.0"
 
   Remove after collection:
-    Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.5"
+    Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.0"
 
 STEP 4 - Set Execution Policy
   Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -111,7 +111,7 @@ FULL COLLECTION (Recommended):
           Right-click PowerShell -> Run as Administrator
 
   Step 2: Navigate to toolkit
-          cd "C:\path\to\windows-dfir-toolkit-v1.5"
+          cd "C:\path\to\windows-dfir-toolkit-v1.0"
 
   Step 3: Add AV exclusion
           Add-MpPreference -ExclusionPath (Get-Location).Path
@@ -1095,8 +1095,8 @@ KNOWN ISSUES AND WORKAROUNDS:
 
 ISSUE: Script blocked by Antivirus
 SOLUTION:
-  Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.5"
-  Remove after: Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.5"
+  Add-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.0"
+  Remove after: Remove-MpPreference -ExclusionPath "C:\path\to\windows-dfir-toolkit-v1.0"
 
 ISSUE: "Execution Policy" error
 SOLUTION:
@@ -1107,7 +1107,7 @@ SOLUTION: Run PowerShell as Administrator (right-click -> Run as Administrator)
 
 ISSUE: PSScriptRoot empty / scripts not found
 SOLUTION: Run as a FILE not by pasting into console
-  CORRECT : cd "C:\path\to\windows-dfir-toolkit-v1.5" then .\Run_IR_Collection.ps1
+  CORRECT : cd "C:\path\to\windows-dfir-toolkit-v1.0" then .\Run_IR_Collection.ps1
   WRONG   : Paste script content into PS console
 
 ISSUE: WinPmem not found for RAM dump
@@ -1116,7 +1116,7 @@ SOLUTION (Option A - Auto download):
 SOLUTION (Option B - Manual):
   1. Go to: https://github.com/Velocidex/WinPmem/releases/latest
   2. Download winpmem_mini_x64.exe
-  3. Place in windows-dfir-toolkit-v1.5\Tools\ folder
+  3. Place in windows-dfir-toolkit-v1.0\Tools\ folder
 
 ISSUE: Loaded_DLLs takes too long (200+ seconds)
 SOLUTION: Skip it for quick triage
@@ -1185,8 +1185,10 @@ VIRUSTOTAL FREE API:
 14. CHANGELOG
 ================================================================================
 
-v1.5 (Current Release)
+v1.0 (current, numbering started again on 30 December 2026)
   - Deleted_Files and Raw_Artifacts scripts, a disk image tool, all event log channels, hidden user accounts.
+
+Old numbering, no longer offered:
 
 v1.4
   - Log_Rules script: 2,700+ community (Sigma) rules on event logs. One threat level in every report.
@@ -1236,7 +1238,7 @@ v1.0 (Initial Public Release)
 
 ================================================================================
   END OF REFERENCE GUIDE
-  Windows DFIR Toolkit v1.5
+  Windows DFIR Toolkit v1.0
   Tool Created by Subash J
   LinkedIn: https://www.linkedin.com/in/subash-j/
   GitHub  : https://github.com/DFIR-Hawk/windows-dfir-toolkit

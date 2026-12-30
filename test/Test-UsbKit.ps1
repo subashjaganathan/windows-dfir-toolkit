@@ -25,6 +25,11 @@ try {
         Is "$($P.To): files are listed" True ($Want.Count -gt 20)
         Is "$($P.To): no file was left behind" '' (@($Want | Where-Object { -not (Test-Path -LiteralPath "$S\Kit\$($P.To)\$_") }) -join ', ')
     }
+    # Without the Linux toolkit: a kit for Windows only.
+    Is 'a kit for Windows only is made' 0 (Run "$Kit\Make-UsbKit.ps1" @('-Target', "$T\win", '-RecordFolder', $R))
+    Is '... and is fine' '0 0' "$(Run "$T\win\Kit\Start-Hawk.ps1" @('-CheckOnly', '-Unattended')) $(Run $Check @('-Target', "$T\win", '-RecordFolder', $R))"
+    Is '... with nothing for Linux' 'False False False' "$(Test-Path "$T\win\start-linux.sh") $(Test-Path "$T\win\Kit\Linux") $([IO.File]::ReadAllText("$T\win\READ-ME-FIRST.txt") -match 'linux')"
+    Is '... and the instructions are whole' True ([IO.File]::ReadAllText("$T\win\READ-ME-FIRST.txt") -match '(?s)WINDOWS.*click Yes\.\s+CHOOSE.*THE KIT ID')
     Is 'a used stick is refused' 1 (Run "$Kit\Make-UsbKit.ps1" @('-Target', $S, '-LinuxToolkit', $LinuxToolkit, '-RecordFolder', $R))
     [void](New-Item -ItemType Directory "$T\bad"); 'x' | Out-File "$T\bad\avml"
     Is 'an unknown memory tool is refused' 1 (Run "$Kit\Make-UsbKit.ps1" @('-Target', "$T\s2", '-LinuxToolkit', $LinuxToolkit, '-RecordFolder', $R, '-MemoryTools', "$T\bad"))

@@ -1062,7 +1062,7 @@ Use a new or freshly formatted kit for each client. FAT32 cannot hold a memory c
 Get-FileHash .\HawkWindowsCollector.exe -Algorithm SHA256
 
 # Or verify the source zip
-Get-FileHash .\windows-dfir-toolkit-v1.5.zip -Algorithm SHA256
+Get-FileHash .\windows-dfir-toolkit-v1.0.zip -Algorithm SHA256
 ```
 
 The authoritative SHA256 for each artifact is published in

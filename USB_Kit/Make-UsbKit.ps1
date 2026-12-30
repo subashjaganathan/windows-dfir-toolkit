@@ -1,17 +1,20 @@
 <#
 .SYNOPSIS
-    Makes a USB kit with both toolkits and the memory tools. Run it on your own clean PC.
+    Makes a USB kit with this toolkit and the memory tools. Run it on your own clean PC.
 .DESCRIPTION
     Never formats or deletes. Format the stick yourself first (exFAT or NTFS), so nothing old stays on it.
     A record of the kit stays on this PC. Check-UsbKit.ps1 compares the stick with it after every job.
 .EXAMPLE
+    .\Make-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\ -GetMemoryTools
+.EXAMPLE
     .\Make-UsbKit.ps1 -Target E:\ -LinuxToolkit D:\linux-dfir-toolkit -GetMemoryTools
+    One stick for Windows and Linux.
 .EXAMPLE
     .\Make-UsbKit.ps1 -EvidenceDrive F:\
 #>
 param(
     [string]$Target = '',
-    [string]$LinuxToolkit = '',
+    [string]$LinuxToolkit = '',     # only for a stick that also works on Linux
     [string]$EvidenceDrive = '',
     [switch]$GetMemoryTools,        # download WinPmem and AVML from their makers (checked against known hashes)
     [string]$MemoryTools = '',      # or a folder that already holds them
@@ -50,8 +53,10 @@ if ($EvidenceDrive) {
 if (-not $Target) { exit 0 }
 
 $Target = [IO.Path]::GetFullPath($Target).TrimEnd('\')
-if (-not $LinuxToolkit -or -not (Test-Path -LiteralPath "$LinuxToolkit\collect.sh")) { throw 'Give -LinuxToolkit, the folder with collect.sh.' }
-$LinuxToolkit = (Resolve-Path -LiteralPath $LinuxToolkit).Path.TrimEnd('\')
+if ($LinuxToolkit) {
+    if (-not (Test-Path -LiteralPath "$LinuxToolkit\collect.sh")) { throw '-LinuxToolkit must be the folder with collect.sh.' }
+    $LinuxToolkit = (Resolve-Path -LiteralPath $LinuxToolkit).Path.TrimEnd('\')
+} else { $Tools = @($Tools | Where-Object { $_.To -notlike 'Linux\*' }) }
 Assert-Empty $Target
 
 # Get and check the memory tools before writing anything to the stick.
@@ -93,10 +98,15 @@ function Copy-Part([string]$From, [string[]]$Names, [string]$To) {
 Write-Host '[*] Copying...'
 $Kit = "$Target\Kit"
 Copy-Part $WinToolkit @('Scripts', 'Tools', 'IOCs', 'Paths', 'Run_IR_Collection.ps1', 'Analyze-Evidence.ps1', 'hawk.ps1', 'README.md', 'LICENSE') "$Kit\Windows"
-Copy-Part $LinuxToolkit @('Scripts', 'Tools', 'Reports', 'Paths', 'collect.sh', 'hawk.sh', 'SHA256SUMS.toolkit', 'README.md', 'LICENSE') "$Kit\Linux"
+if ($LinuxToolkit) { Copy-Part $LinuxToolkit @('Scripts', 'Tools', 'Reports', 'Paths', 'collect.sh', 'hawk.sh', 'SHA256SUMS.toolkit', 'README.md', 'LICENSE') "$Kit\Linux" }
 foreach ($To in $Have.Keys) { [IO.File]::Copy($Have[$To], "$Kit\$To") }
 foreach ($N in 'Start-Hawk.ps1', 'Kit_Check.ps1') { [IO.File]::Copy("$PSScriptRoot\$N", "$Kit\$N") }
-foreach ($N in 'START-WINDOWS.cmd', 'start-linux.sh', 'READ-ME-FIRST.txt') { [IO.File]::Copy("$PSScriptRoot\$N", "$Target\$N") }
+[IO.File]::Copy("$PSScriptRoot\START-WINDOWS.cmd", "$Target\START-WINDOWS.cmd")
+$Read = [IO.File]::ReadAllText("$PSScriptRoot\READ-ME-FIRST.txt")
+if ($LinuxToolkit) { [IO.File]::Copy("$PSScriptRoot\start-linux.sh", "$Target\start-linux.sh") }
+else { $Read = $Read -replace '(?s)\r?\nLINUX\r?\n.*?(?=\r?\nCHOOSE)', '' }
+[IO.File]::WriteAllText("$Target\READ-ME-FIRST.txt", $Read)
+if ($LinuxToolkit) {
 # Shell scripts with Windows line ends do not run on Linux.
 foreach ($F in @(Get-ChildItem -LiteralPath "$Kit\Linux" -Recurse -File | Where-Object { $_.Extension -in '.sh', '.conf', '.toolkit', '.py', '.tsv', '.awk', '.yml' }) + (Get-Item "$Target\start-linux.sh")) {
     $B = [IO.File]::ReadAllText($F.FullName); if ($B.Contains("`r`n")) { [IO.File]::WriteAllText($F.FullName, $B.Replace("`r`n", "`n")) }
@@ -104,6 +114,7 @@ foreach ($F in @(Get-ChildItem -LiteralPath "$Kit\Linux" -Recurse -File | Where-
 # The Linux tests stay at home, so its own list must not name them: every collection would report a changed toolkit.
 $Sums = "$Kit\Linux\SHA256SUMS.toolkit"
 [IO.File]::WriteAllText($Sums, ((@([IO.File]::ReadAllLines($Sums) | Where-Object { $_ -and $_ -notmatch '^\S+  test/' }) -join "`n") + "`n"))
+}
 $Lines = foreach ($F in Get-KitFile $Target | Where-Object Rel -ne 'HAWK-EVIDENCE.txt' | Sort-Object Rel) { "$(Get-Sha256 $F.Full)  $($F.Rel)" }
 [IO.File]::WriteAllText("$Target\KIT-MANIFEST.sha256", (($Lines -join "`n") + "`n"))
 Get-ChildItem -LiteralPath $Target -Recurse -File | ForEach-Object { $_.IsReadOnly = $true }
@@ -117,4 +128,4 @@ $Id = $K.KitId.Substring(0, 16).ToUpperInvariant() -replace '(.{4})(?=.)', '$1-'
 Write-Host "[+] Kit is ready: $($K.Checked) files, all read back and checked." -ForegroundColor Green
 Write-Host "    KIT ID: $Id" -ForegroundColor Cyan
 Write-Host '    Write this ID on a label on the stick, then switch on write protection if the stick has it.'
-if (-not $Have.Count) { Write-Host '[!] Without memory tools (-GetMemoryTools): Windows memory cannot be copied, Linux only in part.' -ForegroundColor Yellow }
+if (-not $Have.Count) { Write-Host '[!] Without memory tools (-GetMemoryTools): the memory cannot be copied.' -ForegroundColor Yellow }

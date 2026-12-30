@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.5 - deleted files, original evidence and a collection report
+## v1.0 - deleted files, original evidence and a collection report
 
 - **New: collection report.** `COLLECTION_REPORT_<case>.html` lists every item, whether it was collected, partly
   collected or not, the reason, and what to do. A failed step is tried a second time by itself. It has numbered
@@ -13,7 +13,7 @@
   and logs that are on no list are named. See [Paths/README.md](Paths/README.md).
 - **Changed: the SAM and SECURITY registry files are no longer copied in the open.** Earlier versions did copy them, and
   they hold password hashes. Files with passwords and keys are now only listed. With `-SealSensitive` they go into one
-  encrypted file, which `Tools\Open-SensitiveFiles.ps1` or OpenSSL opens. **Treat evidence made with v1.4 or older as
+  encrypted file, which `Tools\Open-SensitiveFiles.ps1` or OpenSSL opens. **Treat evidence from releases before 30 December 2026 as
   containing password hashes.**
 - Collecting again does not copy a second time what the first collection saved and what has not changed since.
 - Copies keep the original times, and each has its SHA-256 and all times in `Raw_Artifacts_Files_*.tsv`.
@@ -29,6 +29,7 @@
 - The coverage section of the IR report no longer shows a failed memory copy as collected.
 - **Fixed: a click into the window could pause a collection** until a key was pressed. A Windows query that never answers
   is now given up after 3 minutes, and the report names the step.
+- The USB kit can be made for Windows alone. The Linux toolkit is an option.
 - Tests that stop in the middle now count as failed.
 - The AI assistant sees a fair choice of the evidence: many repeated alerts, or many from one source, no longer push the
   other findings out. What was left out is counted and named, and answers that cite an unknown finding get a warning.
@@ -51,6 +52,11 @@
 - Fixed: the collector's own temporary files were written to the system drive, where they replaced the entries of the
   files deleted last. They now go to the evidence drive, and deleted files are read before any shadow copy is made.
 - The file table of the Windows volume is now read even when the evidence is written to that volume.
+
+## Old numbering
+
+The numbering started again at 1.0 on 30 December 2026 and stays there until the toolkit is complete. The entries below
+use the old numbers. Those releases are no longer offered.
 
 ## v1.4 - community attack rules
 

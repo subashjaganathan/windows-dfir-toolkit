@@ -52,11 +52,11 @@ Two optional programs extend a collection. Put them in the `Tools` folder before
 
 ## Quick start
 
-1. Download `windows-dfir-toolkit-v1.5.zip` and `SHA256SUMS.txt` from the
+1. Download `windows-dfir-toolkit-v1.0.zip` and `SHA256SUMS.txt` from the
    [releases page](https://github.com/subashjaganathan/windows-dfir-toolkit/releases) and compare the hash:
 
    ```powershell
-   Get-FileHash .\windows-dfir-toolkit-v1.5.zip -Algorithm SHA256
+   Get-FileHash .\windows-dfir-toolkit-v1.0.zip -Algorithm SHA256
    ```
 
 2. Extract it, preferably to an external drive so that nothing is written to the disk under investigation.
@@ -218,16 +218,20 @@ Rules can only match what Windows recorded. Without process auditing or Sysmon, 
 
 ## USB kit
 
-The kit puts this toolkit, the Linux toolkit and the memory tools on one stick for use on site. Prepare it on a clean
+The kit puts this toolkit and the memory tools on one stick for use on site. Prepare it on a clean
 computer with two freshly formatted drives, one for the tools and one for the evidence:
 
 ```powershell
-.\USB_Kit\Make-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\ -LinuxToolkit D:\linux-dfir-toolkit -GetMemoryTools
+.\USB_Kit\Make-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\ -GetMemoryTools
 ```
 
-On the machine, run `START-WINDOWS.cmd`, or `sudo bash start-linux.sh` on Linux. The kit verifies its own files before
+On the machine, run `START-WINDOWS.cmd`. The kit verifies its own files before
 and after the collection and does not run if any were changed, added or removed. Option 4 of its menu collects again
 what is missing from the last collection of that computer.
+
+To have Linux on the same stick, add `-LinuxToolkit` and the folder of the
+[Linux DFIR Toolkit](https://github.com/subashjaganathan/linux-dfir-toolkit). On Linux, start it with
+`sudo bash start-linux.sh`.
 
 After each job, check both drives from your own computer before opening anything:
 

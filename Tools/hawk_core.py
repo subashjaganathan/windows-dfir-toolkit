@@ -273,7 +273,7 @@ def _load_windows(path, docs):
         case["tool"] = "Log check"
         case["notes"].append("Only log files were read. Everything else about this computer is unknown.")
     elif "RiskFindings" not in latest:
-        case["notes"].append("This collection was made before v1.2, so its risk findings were "
+        case["notes"].append("This collection was made with an early version, so its risk findings were "
                              "not saved. Run Analyze-Evidence.ps1 on it to add them.")
     return case
 
