@@ -181,7 +181,8 @@ function Get-ArtifactReason($Doc) {
         New-Reason $(if ($cloud) { 'info' } else { 'part' }) "$($g.Group): $($g.NotCopied) not copied, $($g.Copied) copied. $r" $(if ($cloud) { '' } elseif ($size) { 'Raise the limits (DFIR_RAW_MAXGB, DFIR_RAW_FILEMB) and collect this item again.' } else { $FixAgain })
     }
     foreach ($s in @($Doc.Sources | Where-Object { $_ -and $_.PSObject.Properties['Read'] -and -not $_.Read })) { New-Reason 'part' "$($s.Source): not read. $($s.Note)" $FixAgain }
-    foreach ($v in @($Doc.Volumes | Where-Object { $_.Note })) { New-Reason 'info' "$($v.Volume) $($v.Note)" '' }
+    # The same note may stand in the general limits too, in a full sentence: once is enough.
+    foreach ($v in @($Doc.Volumes | Where-Object { $_.Note })) { if (-not ("$($Doc.Limits)".Contains("$($v.Note)"))) { New-Reason 'info' "$($v.Volume) $($v.Note)" '' } }
     foreach ($v in @($Doc.VolumeResults | Where-Object { $_.Error })) {
         if ($v.Error -match 'holds the evidence') { New-Reason 'info' "$($v.Drive) was not read, because the evidence is written to it." '' }
         else { New-Reason 'part' "$($v.Drive) $($v.Error)" $FixAgain }
@@ -474,7 +475,7 @@ code{background:#eef2f6;border-radius:3px;padding:2px 6px;font:13px Consolas,mon
         foreach ($k in $same.Keys) { [void]$h.Append("<tr><td style='width:50%'>$($same[$k] -join ', ')</td><td>$k</td></tr>") }
         [void]$h.Append('</table>')
     }
-    [void]$h.Append('<h2>All items</h2><table><tr><th>Item</th><th>State</th><th class="r">Files</th><th class="r">Size</th><th class="r">Time</th><th>Good to know</th></tr>')
+    [void]$h.Append('<h2>All items</h2><table><colgroup><col style="width:32%"><col style="width:16%"><col style="width:7%"><col style="width:9%"><col style="width:8%"><col></colgroup><tr><th>Item</th><th>State</th><th class="r">Files</th><th class="r">Size</th><th class="r">Time</th><th>Good to know</th></tr>')
     foreach ($g in ($items | Group-Object Group)) {
         [void]$h.Append("<tr class='g'><td colspan='6'>$(ConvertTo-Html $g.Name)</td></tr>")
         foreach ($x in $g.Group) {

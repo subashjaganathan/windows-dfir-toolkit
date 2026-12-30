@@ -58,6 +58,10 @@ try {
     $page = @(Get-ChildItem "$work\one" -Filter 'COLLECTION_REPORT_*.html'); $html = [IO.File]::ReadAllText($page[0].FullName)
     Assert 'the page gives the reason, as text and never as code' ($html -match 'broken &lt;b&gt;on purpose' -and $html -notmatch 'broken <b>')
     Assert 'the page tells how to collect it again' ($html -match '-Recollect')
+    Assert 'long notes do not squeeze the names of the items' ($html -match '<h2>All items</h2><table><colgroup>')
+    $twice = [PSCustomObject]@{ ArtifactType = 'DeletedFiles'; Volumes = @([PSCustomObject]@{ Volume = 'E:'; Note = 'listed only: same disk' }, [PSCustomObject]@{ Volume = 'F:'; Note = 'another note' }); Limits = @('Deleted files on E: were listed only: same disk.') }
+    $said = @(& (Get-Module Collection_Report) { param($d) Get-ArtifactReason $d } $twice)
+    Assert 'a note is given once, and no other note is lost' ($said.Count -eq 2 -and @($said.Text -match 'same disk').Count -eq 1 -and @($said.Text -match 'F: another note').Count -eq 1) "($($said.Text -join ' | '))"
     $man = @(Get-ChildItem "$work\one" -Filter 'Evidence_Manifest_*.json' | Where-Object Name -notlike '*.hash.json')
     Assert 'the report is sealed with the evidence' ([IO.File]::ReadAllText($man[0].FullName) -match 'COLLECTION_REPORT_')
     $ir = @(Get-ChildItem "$work\one" -Filter '*.json' | Where-Object Name -like 'Collection_Report_*.json')

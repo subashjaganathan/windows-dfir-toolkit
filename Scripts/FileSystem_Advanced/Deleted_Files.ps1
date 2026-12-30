@@ -96,7 +96,7 @@ foreach ($t in $Targets) {
             $Listed.Add([PSCustomObject]@{ Path = $(if ($ImagePath) { $f.Path } else { $t.Name + $f.Path }); Size = $f.Size; State = $f.State; Note = $f.Note; CreatedUtc = $f.CreatedUtc; ModifiedUtc = $f.ModifiedUtc; ChangedUtc = $f.ChangedUtc; SavedAs = [string]$(if ($f.SavedAs) { "$($t.Tag)\$($f.SavedAs)" }); SHA256 = $f.Sha256 })
         }
         $d = $null; [GC]::Collect()
-        if ($v.Note) { $Limits += "Deleted files on $($t.Name): $($v.Note)." }
+        if ($v.Note) { $Limits += "Deleted files on $($t.Name) were $($v.Note)." }
     } catch { $v.Note = "failed: $($_.Exception.GetBaseException().Message)"; $Limits += "Deleted files on $($t.Name) could not be read: $($_.Exception.GetBaseException().Message)" }
     finally { Remove-Item -LiteralPath $mft, $usn -Force -ErrorAction SilentlyContinue }
     Write-Log "$($t.Name): $($v.Deleted) deleted, $($v.Whole) whole, $($v.Part) part, $($v.Gone) gone, $($v.NotTried) not tried, $($v.NameOnly) name only, $($v.SavedMB) MB $($v.Note)"
