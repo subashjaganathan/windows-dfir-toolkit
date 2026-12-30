@@ -60,11 +60,11 @@ Two optional programs extend a collection. Put them in the `Tools` folder before
 
 ## Quick start
 
-1. Download `windows-dfir-toolkit-v1.4.zip` and `SHA256SUMS.txt` from the
+1. Download `windows-dfir-toolkit-v1.5.zip` and `SHA256SUMS.txt` from the
    [releases page](https://github.com/subashjaganathan/windows-dfir-toolkit/releases) and compare the hash:
 
    ```powershell
-   Get-FileHash .\windows-dfir-toolkit-v1.4.zip -Algorithm SHA256
+   Get-FileHash .\windows-dfir-toolkit-v1.5.zip -Algorithm SHA256
    ```
 
 2. Extract it, preferably to an external drive so that nothing is written to the disk under investigation.

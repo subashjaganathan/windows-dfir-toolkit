@@ -19,6 +19,12 @@ try {
     Is 'kit is made' 0 (Run "$Kit\Make-UsbKit.ps1" @('-Target', $S, '-EvidenceDrive', $E, '-LinuxToolkit', $LinuxToolkit, '-RecordFolder', $R))
     Is 'own PC: fresh kit is fine' 0 (Run $Check @('-Target', $S, '-EvidenceDrive', $E, '-RecordFolder', $R))
     Is 'stick: fresh kit is fine' 0 (Run $Start @('-CheckOnly', '-Unattended'))
+    # Every file that belongs to the toolkits must be on the stick (the log rules once were not).
+    foreach ($P in @(@{ From = (Split-Path $Kit -Parent); To = 'Windows'; Parts = @('Scripts', 'Tools', 'IOCs') }, @{ From = (Resolve-Path -LiteralPath $LinuxToolkit).Path; To = 'Linux'; Parts = @('Scripts', 'Tools', 'Reports') })) {
+        $Want = @(& git -C $P.From ls-files -- $P.Parts)
+        Is "$($P.To): files are listed" True ($Want.Count -gt 20)
+        Is "$($P.To): no file was left behind" '' (@($Want | Where-Object { -not (Test-Path -LiteralPath "$S\Kit\$($P.To)\$_") }) -join ', ')
+    }
     Is 'a used stick is refused' 1 (Run "$Kit\Make-UsbKit.ps1" @('-Target', $S, '-LinuxToolkit', $LinuxToolkit, '-RecordFolder', $R))
     [void](New-Item -ItemType Directory "$T\bad"); 'x' | Out-File "$T\bad\avml"
     Is 'an unknown memory tool is refused' 1 (Run "$Kit\Make-UsbKit.ps1" @('-Target', "$T\s2", '-LinuxToolkit', $LinuxToolkit, '-RecordFolder', $R, '-MemoryTools', "$T\bad"))

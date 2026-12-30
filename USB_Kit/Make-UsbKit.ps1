@@ -81,7 +81,7 @@ function Copy-Part([string]$From, [string[]]$Names, [string]$To) {
         $Files = if (Test-Path -LiteralPath $Src -PathType Container) { @(Get-ChildItem -LiteralPath $Src -Recurse -File -Force) } else { @(Get-Item -LiteralPath $Src) }
         foreach ($F in $Files) {
             # Only what the toolkit consists of: no captures, caches or tools somebody left there.
-            if ($F.FullName -match '\\__pycache__\\' -or $F.Extension -notin '.ps1', '.psm1', '.cs', '.json', '.html', '.py', '.sh', '.conf', '.txt', '.md', '.toolkit', '') { continue }
+            if ($F.FullName -match '\\__pycache__\\' -or $F.Extension -notin '.ps1', '.psm1', '.cs', '.json', '.html', '.py', '.sh', '.conf', '.txt', '.md', '.toolkit', '.gz', '.tsv', '.awk', '.yml', '') { continue }
             if ($F.Name -like 'avml*') { continue }
             $Dst = Join-Path $To $F.FullName.Substring($From.Length + 1)
             [void][IO.Directory]::CreateDirectory((Split-Path $Dst -Parent))
@@ -97,9 +97,12 @@ foreach ($To in $Have.Keys) { [IO.File]::Copy($Have[$To], "$Kit\$To") }
 foreach ($N in 'Start-Hawk.ps1', 'Kit_Check.ps1') { [IO.File]::Copy("$PSScriptRoot\$N", "$Kit\$N") }
 foreach ($N in 'START-WINDOWS.cmd', 'start-linux.sh', 'READ-ME-FIRST.txt') { [IO.File]::Copy("$PSScriptRoot\$N", "$Target\$N") }
 # Shell scripts with Windows line ends do not run on Linux.
-foreach ($F in @(Get-ChildItem -LiteralPath "$Kit\Linux" -Recurse -File | Where-Object { $_.Extension -in '.sh', '.conf', '.toolkit', '.py' }) + (Get-Item "$Target\start-linux.sh")) {
+foreach ($F in @(Get-ChildItem -LiteralPath "$Kit\Linux" -Recurse -File | Where-Object { $_.Extension -in '.sh', '.conf', '.toolkit', '.py', '.tsv', '.awk', '.yml' }) + (Get-Item "$Target\start-linux.sh")) {
     $B = [IO.File]::ReadAllText($F.FullName); if ($B.Contains("`r`n")) { [IO.File]::WriteAllText($F.FullName, $B.Replace("`r`n", "`n")) }
 }
+# The Linux tests stay at home, so its own list must not name them: every collection would report a changed toolkit.
+$Sums = "$Kit\Linux\SHA256SUMS.toolkit"
+[IO.File]::WriteAllText($Sums, ((@([IO.File]::ReadAllLines($Sums) | Where-Object { $_ -and $_ -notmatch '^\S+  test/' }) -join "`n") + "`n"))
 $Lines = foreach ($F in Get-KitFile $Target | Where-Object Rel -ne 'HAWK-EVIDENCE.txt' | Sort-Object Rel) { "$(Get-Sha256 $F.Full)  $($F.Rel)" }
 [IO.File]::WriteAllText("$Target\KIT-MANIFEST.sha256", (($Lines -join "`n") + "`n"))
 Get-ChildItem -LiteralPath $Target -Recurse -File | ForEach-Object { $_.IsReadOnly = $true }

@@ -38,7 +38,7 @@ Set-StrictMode -Off
 $ErrorActionPreference = 'Continue'
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.4' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.5' }
 Import-Module (Join-Path $PSScriptRoot '..\Infrastructure\DFIR_RawAcquisition.psm1') -Force -ErrorAction Stop
 if (-not ('HawkRaw.Copier' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Raw.cs') -ErrorAction Stop }
 
