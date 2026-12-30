@@ -20,12 +20,13 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Kit_Check.ps1"
 $WinToolkit = Split-Path $PSScriptRoot -Parent
-# From the makers' release pages: github.com/Velocidex/WinPmem (v4.0.rc1), github.com/microsoft/avml (v0.21.0)
+# From the makers' release pages: github.com/Velocidex/WinPmem (v4.0.rc1), github.com/microsoft/avml (v0.21.0), busybox.net (1.35.0)
 $Tools = @(
     @{ File = 'winpmem_mini_x64_rc2.exe'; To = 'Windows\Tools\winpmem_mini_x64.exe'; Url = 'https://github.com/Velocidex/WinPmem/releases/download/v4.0.rc1/'; Sha = 'a4d516b6fcaf3b5b1d4ee709ce86f8eabf1d8028b3a83101479b7568b933d21b' }
     @{ File = 'winpmem_mini_x86.exe';     To = 'Windows\Tools\winpmem_mini_x86.exe'; Url = 'https://github.com/Velocidex/WinPmem/releases/download/v4.0.rc1/'; Sha = 'dc6a82fc6cfda792d3182e07de10adbfba42bf336ef269dbc40732c4b2ae052c' }
     @{ File = 'avml';                     To = 'Linux\Tools\avml';                   Url = 'https://github.com/microsoft/avml/releases/download/v0.21.0/';      Sha = 'e75597dcdcaaa8475fdc61643effb050f72aaa9cff677c7271386a9781bf4460' }
     @{ File = 'avml-aarch64';             To = 'Linux\Tools\avml-aarch64';           Url = 'https://github.com/microsoft/avml/releases/download/v0.21.0/';      Sha = 'd97fd8bf043c8a14ad2bfe18ef6352ac9d3277a962f252d11fa34f4d40bacbfe' }
+    @{ File = 'busybox';                  To = 'Linux\Tools\busybox';                Url = 'https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/'; Sha = '6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348' }
 )
 
 function Assert-Empty([string]$Path) {
@@ -82,7 +83,7 @@ function Copy-Part([string]$From, [string[]]$Names, [string]$To) {
         foreach ($F in $Files) {
             # Only what the toolkit consists of: no captures, caches or tools somebody left there.
             if ($F.FullName -match '\\__pycache__\\' -or $F.Extension -notin '.ps1', '.psm1', '.cs', '.json', '.html', '.py', '.sh', '.conf', '.txt', '.md', '.toolkit', '.gz', '.tsv', '.awk', '.yml', '') { continue }
-            if ($F.Name -like 'avml*') { continue }
+            if ($F.Name -like 'avml*' -or $F.Name -like 'busybox*') { continue }
             $Dst = Join-Path $To $F.FullName.Substring($From.Length + 1)
             [void][IO.Directory]::CreateDirectory((Split-Path $Dst -Parent))
             [IO.File]::Copy($F.FullName, $Dst)
@@ -91,8 +92,8 @@ function Copy-Part([string]$From, [string[]]$Names, [string]$To) {
 }
 Write-Host '[*] Copying...'
 $Kit = "$Target\Kit"
-Copy-Part $WinToolkit @('Scripts', 'Tools', 'IOCs', 'Run_IR_Collection.ps1', 'Analyze-Evidence.ps1', 'hawk.ps1', 'README.md', 'LICENSE') "$Kit\Windows"
-Copy-Part $LinuxToolkit @('Scripts', 'Tools', 'Reports', 'collect.sh', 'hawk.sh', 'SHA256SUMS.toolkit', 'README.md', 'LICENSE') "$Kit\Linux"
+Copy-Part $WinToolkit @('Scripts', 'Tools', 'IOCs', 'Paths', 'Run_IR_Collection.ps1', 'Analyze-Evidence.ps1', 'hawk.ps1', 'README.md', 'LICENSE') "$Kit\Windows"
+Copy-Part $LinuxToolkit @('Scripts', 'Tools', 'Reports', 'Paths', 'collect.sh', 'hawk.sh', 'SHA256SUMS.toolkit', 'README.md', 'LICENSE') "$Kit\Linux"
 foreach ($To in $Have.Keys) { [IO.File]::Copy($Have[$To], "$Kit\$To") }
 foreach ($N in 'Start-Hawk.ps1', 'Kit_Check.ps1') { [IO.File]::Copy("$PSScriptRoot\$N", "$Kit\$N") }
 foreach ($N in 'START-WINDOWS.cmd', 'start-linux.sh', 'READ-ME-FIRST.txt') { [IO.File]::Copy("$PSScriptRoot\$N", "$Target\$N") }

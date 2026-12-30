@@ -13,13 +13,15 @@ mkfs.vfat -F 32 "$W/k.img" >/dev/null; mkfs.vfat -F 32 "$W/e.img" >/dev/null
 mount -o loop,noexec "$W/k.img" "$W/kit"; cp -r "$K/." "$W/kit/"; umount "$W/kit"
 mount -o loop,ro,noexec "$W/k.img" "$W/kit"; mount -o loop,noexec "$W/e.img" "$W/ev"; : > "$W/ev/HAWK-EVIDENCE.txt"
 S="$W/kit/start-linux.sh"
+# A small path list: with a large one the result depends on what this computer has.
+printf 'T1\t1\tcopy\t-\t-\t/etc/hostname\tname\t-\n' > "$W/list.tsv"; export DFIR_PATH_LIST="$W/list.tsv"
 bash "$S" --check-only > "$W/log" 2>&1; is "kit on the stick is fine" 0 $?
 bash "$S" --unattended --case C --investigator t --mode quick --evidence "$W/disk/x" > "$W/log" 2>&1; is "evidence on the machine's disk is refused" 11 $?
 is "... and nothing is made there" no "$([ -e "$W/disk" ] && echo yes || echo no)"
 bash "$S" --unattended --case C --investigator t --mode memory > "$W/log" 2>&1; c=$?
 [ "$(awk '/^MemTotal/ { print int($2 / 1048576) }' /proc/meminfo)" -lt 4 ] || is "memory copy on FAT32 is refused" 11 $c
 bash "$S" --unattended --case '2026/01 x' --investigator t --mode quick > "$W/log" 2>&1; is "quick collection from the stick" 0 $?
-is "evidence drive found by itself" 11 "$(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c '^COLLECTOR .*: OK')"
+is "evidence drive found by itself" 13 "$(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c '^COLLECTOR .*: OK')"
 is "the Linux toolkit accepts its own files" 1 "$(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c 'TOOLKIT VERIFY: PASS')"
 is "kit unchanged afterwards, on record" 1 "$(grep -c '"UnchangedAfter":true' "$W"/ev/Evidence/*.kit.json)"
 bash "$S" --unattended --mode again > "$W/log" 2>&1; is "option 4, nothing missing: nothing is done" "0 1" "$? $(grep -c 'Nothing is missing' "$W/log")"

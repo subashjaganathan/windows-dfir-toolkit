@@ -137,6 +137,11 @@ foreach ($Vol in $Volumes) {
 
     # $UsnJrnl:$J (located through the extracted $MFT; sparse prefix skipped)
     if ($VolResult.MFTCopied) {
+        # $Secure:$SDS: the permissions of all files, one entry for each different set
+        try {
+            $d = "$OutDir\${SafeName}_Secure_SDS"
+            if ([DfirRawNtfs]::ExtractStream($Device, $MFTDest, 9, '$SDS', $d) -gt 0) { $x = Get-Extracted $d; $VolResult | Add-Member -NotePropertyName SecureSHA256 -NotePropertyValue $x.Hash }
+        } catch { $errs += "Secure: $($_.Exception.GetBaseException().Message)" }
         $USNDest = "$OutDir\${SafeName}_UsnJrnl_J"
         try {
             $w = [DfirRawNtfs]::ExtractUsnJournal($Device, $MFTDest, $USNDest)

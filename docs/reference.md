@@ -104,8 +104,8 @@ $env:DFIR_DAYS = "30"
 ```
 
 A fast first look: running processes, network state, event logs, persistence, accounts,
-lateral movement and defence status, plus the reports. It leaves out the RAM image,
-pagefile, loaded DLLs, `$MFT`, registry hives, browsers and packet capture, so follow up with a full
+lateral movement and defence status, the registry files, `$MFT` and priority 1 of the path list, plus
+the reports. It leaves out the RAM image, pagefile, loaded DLLs, browsers and packet capture, so follow up with a full
 run if the host turns out to matter. `-Phase` takes priority over `-Profile`.
 
 ### Single Phase
@@ -261,7 +261,7 @@ Uses `netsh trace start capture=yes` with no explicit ETW providers. Specifying 
 | Registry_Execution_Artifacts | BAM, UserAssist, ShimCache, MRU lists | Prove execution of deleted files | Anti-forensics, deleted tool execution |
 | Registry_Deep_Persistence | IFEO, SSP, AppCert DLLs, Port Monitors, Time Providers, Shellbags | Find advanced persistence missed by standard tools | Accessibility backdoors, DLL hijacking, credential capture |
 | GPO_Cache_Scripts | Applied GPO logon scripts from SYSVOL cache | Detect attacker-modified group policy scripts | GPO abuse, domain-wide persistence |
-| Registry_Hive_Export | Raw SYSTEM, SOFTWARE, SAM, SECURITY, Amcache, and per-user NTUSER/UsrClass hives | Enable offline parsing with RegRipper/Registry Explorer; offline password-hash analysis | Registry-based persistence, credential theft, anti-forensics |
+| Registry_Hive_Export | Raw SYSTEM, SOFTWARE, Amcache, and per-user NTUSER/UsrClass hives | Enable offline parsing with RegRipper/Registry Explorer | Registry-based persistence, credential theft, anti-forensics |
 
 ### Defense Evasion (4 scripts)
 
@@ -333,7 +333,7 @@ skipped. The volume holding the evidence output is skipped. A file so fragmented
 disk image).
 
 **How registry hives are acquired:** from the same fresh shadow copy, byte-for-byte, **with
-their `.LOG1`/`.LOG2` transaction logs** (SYSTEM, SOFTWARE, SAM, SECURITY, DEFAULT, Amcache,
+their `.LOG1`/`.LOG2` transaction logs** (SYSTEM, SOFTWARE, DEFAULT, Amcache,
 and NTUSER/UsrClass for every ProfileList profile). A raw copy keeps deleted keys/values in
 free cells and lets Registry Explorer / RECmd replay a dirty hive. Only if no shadow can be
 created does the toolkit fall back to `reg save`, and those files are labelled

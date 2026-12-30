@@ -6,6 +6,16 @@
   collected or not, the reason, and what to do. A failed step is tried a second time by itself.
 - **New: collect again.** `-Recollect <folder>` (option 4 of the USB kit) collects only what is missing, into a new
   folder. The first evidence is not touched. Works after an interrupted run too.
+- **New: your own path list.** Put a list of places with priorities in `Paths/` and every line gets a result: collected,
+  not on this computer, or why not. `-Profile Triage` takes priority 1, a normal run 1 and 2, `-Profile Everything` also
+  3 (option 5 of the USB kit). Log folders that IIS, SQL Server, DNS, DHCP or Exchange were told to use are found too,
+  and logs that are on no list are named. See [Paths/README.md](Paths/README.md).
+- **Changed: the SAM and SECURITY registry files are no longer copied in the open.** Earlier versions did copy them, and
+  they hold password hashes. Files with passwords and keys are now only listed. With `-SealSensitive` they go into one
+  encrypted file, which `Tools\Open-SensitiveFiles.ps1` or OpenSSL opens. **Treat evidence made with v1.4 or older as
+  containing password hashes.**
+- Copies keep the original times, and each has its SHA-256 and all times in `Raw_Artifacts_Files_*.tsv`.
+- The first snapshot also saves the DNS cache, connections to shares, shared folders, drivers and startup commands.
 - New option `-DiskImage` makes a full image of a disk at the end of the collection.
 - **The order now follows NIST SP 800-86 and RFC 3227.** A new first step saves connections, sessions, neighbours and
   routes within seconds. The memory copy, which takes minutes, comes next instead of before them.
