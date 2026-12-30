@@ -151,13 +151,18 @@ Write-Host ""
 #   netsh trace start capture=yes tracefile=<path> maxsize=<MB> overwrite=yes
 $NetshStarted = $false
 
-# Attempt 1: capture with sized file (no providers - this is what captures packets)
-$StartResult = & netsh trace start capture=yes tracefile="$ETLFile" maxsize=$MaxSizeMB filemode=single overwrite=yes 2>&1
-$StartStr = ($StartResult | Out-String)
-Write-Log "netsh start (attempt 1): $StartStr"
-if ($StartStr -match "Trace configuration|is enabled|started|running") {
-    Write-OK "netsh packet capture started"
-    $NetshStarted = $true
+# Attempt 1: capture with sized file (no providers - this is what captures packets).
+# report=disabled: otherwise "trace stop" runs many commands on this computer for a support file nobody needs (7 minutes).
+# Older versions of Windows do not know that word, then without it.
+foreach ($Extra in @('report=disabled'), @()) {
+    $StartResult = & netsh trace start capture=yes tracefile="$ETLFile" maxsize=$MaxSizeMB filemode=single overwrite=yes @Extra 2>&1
+    $StartStr = ($StartResult | Out-String)
+    Write-Log "netsh start (attempt 1 $Extra): $StartStr"
+    if ($StartStr -match "Trace configuration|is enabled|started|running") {
+        Write-OK "netsh packet capture started"
+        $NetshStarted = $true
+        break
+    }
 }
 
 # Attempt 2: absolute minimal (some builds reject maxsize/filemode combos)

@@ -30,3 +30,4 @@ dist/
 
 # Your own path lists stay on your computer
 Paths/*.tsv
+__pycache__/
