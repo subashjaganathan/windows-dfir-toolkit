@@ -494,6 +494,10 @@ foreach ($pf in @($Evidence["ActivityTraces"].Findings | Where-Object { $_.Sever
     Add-Risk "Activity traces" $pf.Title $pf.Severity $(if ($pf.Severity -eq 'HIGH') { 15 } else { 3 }) $pf.Recommendation ((@($pf.MITRE) | Where-Object { $_ }) -join ', ') -When $pf.FirstSeenUtc -Detail $pf.Detail
 }
 
+foreach ($pf in @($Evidence["LocalUsersAndGroups"].Findings | Where-Object { $_.Severity -in 'HIGH','MEDIUM' })) {
+    Add-Risk "Local accounts" $pf.Title $pf.Severity $(if ($pf.Severity -eq 'HIGH') { 15 } else { 3 }) $pf.Recommendation ((@($pf.MITRE) | Where-Object { $_ }) -join ', ') -When $pf.FirstSeenUtc -Detail $pf.Detail
+}
+
 # Community log rules: a match is a lead. The worst ten count here; the history section of the page lists the rest.
 foreach ($pf in @($Evidence["LogRuleFindings"].Findings | Where-Object { $_.Severity -in 'HIGH','MEDIUM' } | Select-Object -First 10)) {
     Add-Risk "Log rule" $pf.Title $pf.Severity $(if ($pf.Severity -eq 'HIGH') { 15 } else { 3 }) "Open the log record named in the evidence and check who did it and why." ((@($pf.MITRE) | Where-Object { $_ }) -join ', ') -When $pf.FirstSeenUtc -Detail "$($pf.Summary) $(@($pf.Evidence)[0].Detail)"

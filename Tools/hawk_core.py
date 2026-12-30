@@ -226,7 +226,8 @@ def _load_windows(path, docs):
             if not isinstance(f, dict) or not f.get("Severity"):
                 continue
             if kind == "RiskFindings" and str(f.get("Category", "")).startswith(
-                    ("Correlated", "Forensic paths", "Activity traces", "Anti-forensics", "Log rule")):
+                    ("Correlated", "Forensic paths", "Activity traces", "Local accounts",
+                     "Anti-forensics", "Log rule")):
                 continue
             if defender_once and kind == "AntiForensics" and f.get("Category") == "DefenderTamper":
                 continue
