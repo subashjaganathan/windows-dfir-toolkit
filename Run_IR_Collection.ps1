@@ -121,7 +121,7 @@ if ($SealSensitive -and -not $env:DFIR_SECRETS_PASSWORD) {
     try {
     $One = (New-Object Management.Automation.PSCredential("x", (Read-Host "Password for the encrypted file (12 characters or more)" -AsSecureString))).GetNetworkCredential().Password
     $Two = (New-Object Management.Automation.PSCredential("x", (Read-Host "The same password again" -AsSecureString))).GetNetworkCredential().Password
-    } catch { Write-Host "[!] Nobody is here to type the password. Put it in the variable DFIR_SECRETS_PASSWORD first. Nothing was collected." -ForegroundColor Red; exit 1 }
+    } catch { Write-Host "[!] Nobody is here to type the password. Set the variable DFIR_SECRETS_PASSWORD first, not by typing it in PowerShell: Windows may log that. Nothing was collected." -ForegroundColor Red; exit 1 }
     if ($One -cne $Two) { Write-Host "[!] The two passwords differ. Nothing was collected." -ForegroundColor Red; exit 1 }
     $env:DFIR_SECRETS_PASSWORD = $One; $One = $Two = $null
 }

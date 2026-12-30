@@ -28,8 +28,9 @@ function Run([string]$name, [hashtable]$env2 = @{}) {
 }
 function Get-List([string]$name) { Import-Csv (Get-ChildItem "$work\$name" -Filter 'Raw_Artifacts_Files_*.tsv').FullName -Delimiter "`t" }
 try {
-    $d = "$work\d"; foreach ($x in 'app\sub', 'big', 'empty', 'keys', 'late') { New-Item -ItemType Directory -Force "$d\$x" | Out-Null }
+    $d = "$work\d"; foreach ($x in 'app\sub', 'app\AppData\Local\Microsoft\Credentials', 'big', 'empty', 'keys', 'late') { New-Item -ItemType Directory -Force "$d\$x" | Out-Null }
     'one' | Set-Content "$d\app\one.txt"; 'two' | Set-Content "$d\app\sub\two words.log"; 'k' | Set-Content "$d\app\sub\server.pfx"; 'k' | Set-Content "$d\app\sub\Login Data-journal"
+    'k' | Set-Content "$d\app\AppData\Local\Microsoft\Credentials\LABKEY1"
     'hash' | Set-Content "$d\keys\store.bin"; [IO.File]::WriteAllBytes("$d\big\big.bin", (New-Object byte[] 3MB)); 'n' | Set-Content "$d\big\note.txt"; 'l' | Set-Content "$d\late\l.txt"
     $day = [DateTime]::new(2020, 2, 3, 4, 5, 6, [DateTimeKind]::Utc)
     [IO.File]::SetCreationTimeUtc("$d\app\one.txt", $day.AddDays(-1)); [IO.File]::SetLastWriteTimeUtc("$d\app\one.txt", $day)
@@ -53,7 +54,7 @@ try {
     $copy = Get-Item -LiteralPath $(if ([IO.Path]::IsPathRooted($one[0].SavedAs)) { $one[0].SavedAs } else { (Join-Path (Get-ChildItem "$work\a" -Directory -Filter 'RawFiles_*').FullName $one[0].SavedAs) })
     Assert 'the copy keeps the original times' ($copy.LastWriteTimeUtc -eq $day -and $copy.CreationTimeUtc -eq $day.AddDays(-1)) "($($copy.LastWriteTimeUtc.ToString('o')))"
     $names2 = @(Get-ChildItem "$work\a" -Recurse -File | ForEach-Object Name)
-    Assert 'files with passwords or keys are only listed' (-not ($names2 -match 'store\.bin|server\.pfx|Login Data') -and @($l | Where-Object { $_.Source -match 'store\.bin|server\.pfx|Login Data' -and -not $_.SavedAs }).Count -eq 3)
+    Assert 'files with passwords or keys are only listed' (-not ($names2 -match 'store\.bin|server\.pfx|Login Data|LABKEY1') -and @($l | Where-Object { $_.Source -match 'store\.bin|server\.pfx|Login Data|LABKEY1' -and -not $_.SavedAs }).Count -eq 4)
     Assert 'a file over the limit is named with the reason' (($l | Where-Object Source -like '*big.bin').Error -like '*limit per file*')
 
     $secret = 'only for this test'
@@ -76,6 +77,8 @@ try {
     $c = Run 'c' @{ DFIR_PATHS_AGAIN = $again; DFIR_RAW_FILEMB = '10' }
     $why = @($c.Paths | ForEach-Object { "$($_.Id) $($_.Status) $($_.Reason)" }) -join ' | '
     Assert 'collecting again takes the line with a gap and closes it' (($c.Paths | Where-Object Id -eq 'T04').Status -eq 'Collected' -and @($c.Paths | Where-Object { $_.Id -ne 'T04' -and $_.Status -notin 'NotAsked', 'Never' }).Count -eq 0) "($why)"
+
+    Assert 'collecting again does not copy twice what is unchanged' (@(Get-List 'c' | Where-Object { $_.SavedAs -and $_.Source -like '*\big\note.txt' }).Count -eq 0 -and ($c.Paths | Where-Object Id -eq 'T04').Reason -like '*the first collection*')
 
     # Little room: large files must not push the small ones out.
     foreach ($i in 1..12) { [IO.File]::WriteAllBytes("$d\big\a$i.bin", (New-Object byte[] 2MB)) }

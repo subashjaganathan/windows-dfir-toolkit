@@ -182,7 +182,10 @@ function Get-ArtifactReason($Doc) {
     }
     foreach ($s in @($Doc.Sources | Where-Object { $_ -and $_.PSObject.Properties['Read'] -and -not $_.Read })) { New-Reason 'part' "$($s.Source): not read. $($s.Note)" $FixAgain }
     foreach ($v in @($Doc.Volumes | Where-Object { $_.Note })) { New-Reason 'info' "$($v.Volume) $($v.Note)" '' }
-    foreach ($v in @($Doc.VolumeResults | Where-Object { $_.Error })) { New-Reason 'part' "$($v.Drive) $($v.Error)" $FixAgain }
+    foreach ($v in @($Doc.VolumeResults | Where-Object { $_.Error })) {
+        if ($v.Error -match 'holds the evidence') { New-Reason 'info' "$($v.Drive) was not read, because the evidence is written to it." '' }
+        else { New-Reason 'part' "$($v.Drive) $($v.Error)" $FixAgain }
+    }
     foreach ($p in 'ExportResults', 'Hives', 'HiveResults', 'Results') {
         $rows = @($Doc.$p | Where-Object { $_ })
         $absent = @($rows | Where-Object { "$($_.CopyStatus)" -like 'NotFound*' })
@@ -369,9 +372,7 @@ function Write-PathReport {
     [void]$h.Append(@"
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Every path on the list - $(ConvertTo-Html $env:COMPUTERNAME)</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:#1b2430;font:14px/1.45 'Segoe UI',system-ui,sans-serif}main{max-width:1280px;margin:0 auto;padding:28px 24px 60px}h1{font-size:26px;margin:0}p{margin:0 0 6px}.m{color:#5b6777}
-details{background:#fff;border:1px solid #dbe1e9;border-radius:8px;margin:10px 0}summary{cursor:pointer;padding:12px 16px;font-size:16px;font-weight:600}summary span{color:#5b6777;font-weight:400}
-table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:6px 12px;border-top:1px solid #e8ecf1;overflow-wrap:anywhere}th{background:#eef2f6;font-size:13px}td.r,th.r{text-align:right}td.p{font:13px Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:#eef1f5;color:#1c2733;font:14.5px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:1360px;margin:28px auto;background:#fff;border:1px solid #d5dbe3;border-top:6px solid #16324f;padding:36px 44px 48px}h1{font-size:28px;line-height:1.2;margin:0;color:#16324f}.sub{font-size:16px;color:#4d5b6b;margin:4px 0 0}p{margin:0 0 4px}.m{color:#566475}details{border:1px solid #d5dbe3;margin:12px 0}summary{cursor:pointer;padding:11px 14px;font-size:16px;font-weight:600;color:#16324f;background:#f6f8fa}summary span{color:#566475;font-weight:400}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:6px 10px;border-top:1px solid #e3e8ee;overflow-wrap:anywhere}th{background:#16324f;color:#fff;font-size:13px}td.r,th.r{text-align:right}td.p{font:13px Consolas,monospace}@media print{body{background:#fff}main{border:0;margin:0;padding:0;max-width:none}tr{break-inside:avoid}}
 </style></head><body><main><h1>Every path on the list</h1><p class="m">$(ConvertTo-Html $env:COMPUTERNAME), case $(ConvertTo-Html $Case). $('{0:n0}' -f @($d.Paths).Count) paths; priority 1 to $($d.Priority) was asked for$(if (-not $d.IsAdmin) { '. Without administrator rights: Windows hid many of them' }).</p>
 <p class="m">"Not on this computer" means that nothing exists at this path. It does not say why: the program may never have been there, or somebody removed it.</p>
 "@)
@@ -418,25 +419,31 @@ function Write-CollectionReport {
     [void]$h.Append(@"
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Collection report - $(ConvertTo-Html $env:COMPUTERNAME)</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:#1b2430;font:15px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:1080px;margin:0 auto;padding:32px 24px 60px}
-h1{font-size:26px;margin:0}h2{font-size:18px;margin:34px 0 10px}p{margin:0 0 4px}.m{color:#5b6777}.box{background:#fff;border:1px solid #dbe1e9;border-radius:8px;padding:18px 20px}
-.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:4px 24px;margin-top:12px}.kv b{color:#5b6777;font-weight:400;margin-right:6px}
-.big{font-size:20px;font-weight:600;margin:20px 0 12px}.n{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.n div{background:#fff;border:1px solid #dbe1e9;border-radius:8px;padding:12px 14px}.n b{display:block;font-size:26px;line-height:1.2}
-table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #dbe1e9}th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid #e8ecf1;overflow-wrap:anywhere}th{background:#eef2f6;font-weight:600;font-size:13px}td.r,th.r{text-align:right;white-space:nowrap}tr.g td{background:#f7f9fb;font-weight:600}
-.t{display:inline-block;border-radius:4px;padding:1px 8px;font-size:13px;font-weight:600;white-space:nowrap}.Collected{background:#dff3e4;color:#14532d}.Partly{background:#fdf0d0;color:#7a4b00}.Failed,.NotStarted{background:#fbdcdc;color:#8b1a1a}.Skipped,.NotHere{background:#e8ecf1;color:#3d4a5a}
-code{background:#eef2f6;border-radius:4px;padding:2px 6px;font:13px Consolas,monospace;overflow-wrap:anywhere}@media print{body{background:#fff}main{padding:0;max-width:none}tr{break-inside:avoid}}
-</style></head><body><main><h1>Collection report</h1><p class="m">What was collected from this computer, what was not, and why.</p>
-<div class="box kv"><p><b>Computer</b>$(ConvertTo-Html $env:COMPUTERNAME)</p><p><b>Case</b>$(ConvertTo-Html $Report.Case)</p><p><b>Investigator</b>$(ConvertTo-Html $Report.Investigator)</p>
-<p><b>Collection</b>$(ConvertTo-Html $Report.Mode)</p><p><b>Started</b>$($Report.Started.ToString('yyyy-MM-dd HH:mm')) UTC</p><p><b>Took</b>$([math]::Max(1, [math]::Round(([DateTime]::UtcNow - $Report.Started).TotalMinutes))) min</p>
-<p><b>Administrator rights</b>$(if ($Report.IsAdmin) { 'Yes' } else { 'No' })</p><p><b>Evidence</b>$('{0:n0}' -f ($items | Measure-Object Files -Sum).Sum) files, $(Format-Size ($items | Measure-Object SizeBytes -Sum).Sum)</p><p><b>Toolkit</b>v$(ConvertTo-Html $Global:DFIR_ToolVersion)</p></div>
-<p class="big">$(ConvertTo-Html $head)</p><div class="n">
+*{box-sizing:border-box}body{margin:0;background:#eef1f5;color:#1c2733;font:14.5px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:1120px;margin:28px auto;background:#fff;border:1px solid #d5dbe3;border-top:6px solid #16324f;padding:36px 44px 48px}h1{font-size:28px;line-height:1.2;margin:0;color:#16324f}.sub{font-size:16px;color:#4d5b6b;margin:4px 0 0}p{margin:0 0 4px}.m{color:#566475}
+body{counter-reset:s}h2{font-size:18px;color:#16324f;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid #c9d1db;break-after:avoid}h2:before{counter-increment:s;content:counter(s) '. '}.box{background:#f6f8fa;border-left:3px solid #16324f;padding:12px 16px;margin-top:12px}.big{font-size:19px;font-weight:600;margin:0 0 12px}
+.n{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));border:1px solid #d5dbe3}.n div{padding:12px 14px;border-right:1px solid #d5dbe3}.n div:last-child{border-right:0}.n b{display:block;font-size:26px;line-height:1.25;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid #e3e8ee;overflow-wrap:anywhere}th{background:#16324f;color:#fff;font-weight:600;font-size:13px}td.r,th.r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}tr.g td{background:#eef2f6;font-weight:600;color:#16324f}table.d th{background:#f6f8fa;color:#4d5b6b;width:19%}table.d td{width:31%}table.s td{height:46px}
+.t{display:inline-block;border-radius:3px;padding:1px 8px;font-size:13px;font-weight:600;white-space:nowrap}.Collected{background:#dff3e4;color:#14532d}.Partly{background:#fdf0d0;color:#7a4b00}.Failed,.NotStarted{background:#fbdcdc;color:#8b1a1a}.Skipped,.NotHere{background:#e8ecf1;color:#3d4a5a}
+code{background:#eef2f6;border-radius:3px;padding:2px 6px;font:13px Consolas,monospace;overflow-wrap:anywhere}@media(max-width:760px){main{margin:0;padding:22px 16px}table{display:block;overflow-x:auto}}@media print{@page{size:A4;margin:14mm}body{background:#fff;font-size:11px;print-color-adjust:exact;-webkit-print-color-adjust:exact}main{border:0;margin:0;padding:0;max-width:none}tr{break-inside:avoid}}
+</style></head><body><main><h1>Evidence Collection Report</h1><p class="sub">$(ConvertTo-Html $env:COMPUTERNAME), case $(ConvertTo-Html $Report.Case)</p>
+<h2>Summary</h2><p class="big">$(ConvertTo-Html $head)</p><div class="n">
 "@)
     foreach ($s in 'Collected', 'Partly', 'Failed', 'NotStarted', 'Skipped', 'NotHere') { if ($n[$s] -or $s -notin 'NotStarted', 'NotHere') { [void]$h.Append("<div><b>$($n[$s])</b>$(& $Tag $s)</div>") } }
     [void]$h.Append("</div><p class='m' style='margin-top:10px'>$($n.Collected) of the $applies items that apply to this computer were collected in full.</p>")
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue; $end = [DateTime]::UtcNow; $tz = [TimeZoneInfo]::Local
+    $row = { param($a, $b, $c, $d) "<tr><th>$a</th><td>$(ConvertTo-Html $b)</td><th>$c</th><td>$(ConvertTo-Html $d)</td></tr>" }
+    $facts = "<h2>Case and system</h2><table class='d'>" +
+        (& $row 'Case' $Report.Case 'Investigator' $Report.Investigator) +
+        (& $row 'Computer' $env:COMPUTERNAME 'Operating system' "$($os.Caption) $($os.Version)") +
+        (& $row 'Started' "$($Report.Started.ToString('yyyy-MM-dd HH:mm:ss')) UTC" 'Finished' "$($end.ToString('yyyy-MM-dd HH:mm:ss')) UTC") +
+        (& $row 'Duration' "$([math]::Max(1, [math]::Round(($end - $Report.Started).TotalMinutes))) min" 'Time zone of the computer' "$($tz.Id) (UTC$(if ($tz.GetUtcOffset($end) -lt 0) { '-' } else { '+' })$($tz.GetUtcOffset($end).ToString('hh\:mm')))") +
+        (& $row 'Collection' $Report.Mode 'Administrator rights' $(if ($Report.IsAdmin) { 'Yes' } else { 'No' })) +
+        (& $row 'Evidence' "$('{0:n0}' -f ($items | Measure-Object Files -Sum).Sum) files, $(Format-Size ($items | Measure-Object SizeBytes -Sum).Sum)" 'Tool' "Windows DFIR Toolkit v$Global:DFIR_ToolVersion") + '</table>'
     if (-not $Report.IsAdmin) { [void]$h.Append('<p class="box" style="margin-top:12px"><b>This collection ran without administrator rights.</b> Windows hides much of the evidence from normal users. Collect again as administrator if you can.</p>') }
     if ($Report.Previous) { [void]$h.Append("<p class='box' style='margin-top:12px'>This is a repeat of an earlier collection. Items marked <b>first collection</b> are in <code>$(ConvertTo-Html (Split-Path $Report.Previous.Folder -Leaf))</code>. Keep both folders together.</p>") }
+    [void]$h.Append($facts)
     if ($bad.Count) {
-        [void]$h.Append('<h2>Not complete: why, and what to do</h2><table><tr><th>Item</th><th>State</th><th>Why</th><th>What to do</th></tr>')
+        [void]$h.Append('<h2>Items not complete</h2><table><tr><th>Item</th><th>State</th><th>Why</th><th>What to do</th></tr>')
         foreach ($x in $bad) {
             $fix = @($x.Reasons | Where-Object { $_.Kind -in 'fail', 'part' -and $_.Fix } | ForEach-Object { $_.Fix } | Select-Object -Unique)
             $w = if ($x.Status -eq 'NotStarted') { '<p>The collection stopped before it reached this item.</p>' } else { & $Reasons $x @('fail', 'part') }
@@ -446,10 +453,10 @@ code{background:#eef2f6;border-radius:4px;padding:2px 6px;font:13px Consolas,mon
     }
     $pl = Write-PathReport $Report.BasePath $Report.Case
     if ($pl) {
-        [void]$h.Append("<h2>Path list</h2><div class='box'><p>$('{0:n0}' -f $pl.Total) paths were on the list, priority 1 to $($pl.Priority) was asked for:</p><p>$(@(foreach ($s in $PathLabel.Keys) { if ($pl.Counts.$s) { "<b>$($pl.Counts.$s)</b> $($PathLabel[$s].Substring(0, 1).ToLower() + $PathLabel[$s].Substring(1))" } }) -join ', ').</p><p>Each path with its reason: <a href='$(ConvertTo-Html ([Uri]::EscapeDataString($pl.File)))'>$(ConvertTo-Html $pl.File)</a></p></div>")
+        [void]$h.Append("<h2>Path list</h2><div><p>$('{0:n0}' -f $pl.Total) paths were on the list, priority 1 to $($pl.Priority) was asked for:</p><p>$(@(foreach ($s in $PathLabel.Keys) { if ($pl.Counts.$s) { "<b>$($pl.Counts.$s)</b> $($PathLabel[$s].Substring(0, 1).ToLower() + $PathLabel[$s].Substring(1))" } }) -join ', ').</p><p>Each path with its reason: <a href='$(ConvertTo-Html ([Uri]::EscapeDataString($pl.File)))'>$(ConvertTo-Html $pl.File)</a></p></div>")
     }
     if ($gap.Count) {
-        [void]$h.Append("<h2>Collect the missing items again</h2><div class='box'><p>Fix the cause first. Then run this on the same computer as administrator. It collects only these $($gap.Count) item(s) into a new folder; this folder stays as it is.</p><p><code>.\Run_IR_Collection.ps1 -Recollect `"$(ConvertTo-Html $Report.BasePath)`"</code></p><p class='m'>With the USB kit: start it again and choose option 4.</p></div>")
+        [void]$h.Append("<h2>Collecting the missing items</h2><div class='box'><p>Fix the cause first. Then run this on the same computer as administrator. It collects only these $($gap.Count) item(s) into a new folder; this folder stays as it is.</p><p><code>.\Run_IR_Collection.ps1 -Recollect `"$(ConvertTo-Html $Report.BasePath)`"</code></p><p class='m'>With the USB kit: start it again and choose option 4.</p></div>")
     }
     [void]$h.Append("<h2>Order of collection</h2><p class='m'>What disappears first was taken first, as NIST SP 800-86 (5.2.1.3) and RFC 3227 (2.1) advise.</p><table><tr><th class='r'>Step</th><th>What</th><th class='r'>Items run</th><th>Began (UTC)</th></tr>")
     foreach ($k in 1..7) {
@@ -459,8 +466,10 @@ code{background:#eef2f6;border-radius:4px;padding:2px 6px;font:13px Consolas,mon
     [void]$h.Append('</table>')
     $quiet = @($items | Where-Object { $_.Status -in 'Skipped', 'NotHere' })
     if ($quiet.Count) {
-        [void]$h.Append('<h2>Left out</h2><table><tr><th>Item</th><th>State</th><th>Why</th></tr>')
-        foreach ($x in $quiet) { [void]$h.Append("<tr><td>$(ConvertTo-Html $x.Name)</td><td>$(& $Tag $x.Status)</td><td>$(& $Reasons $x @('fail', 'part', 'here'))</td></tr>") }
+        [void]$h.Append('<h2>Items left out</h2><table><tr><th>Item</th><th>State</th><th>Why</th></tr>')
+        $same = [ordered]@{}
+        foreach ($x in $quiet) { $k = "$(& $Tag $x.Status)</td><td>$(& $Reasons $x @('fail', 'part', 'here'))"; if (-not $same.Contains($k)) { $same[$k] = @() }; $same[$k] += ConvertTo-Html $x.Name }
+        foreach ($k in $same.Keys) { [void]$h.Append("<tr><td style='width:50%'>$($same[$k] -join ', ')</td><td>$k</td></tr>") }
         [void]$h.Append('</table>')
     }
     [void]$h.Append('<h2>All items</h2><table><tr><th>Item</th><th>State</th><th class="r">Files</th><th class="r">Size</th><th class="r">Time</th><th>Good to know</th></tr>')
@@ -470,7 +479,7 @@ code{background:#eef2f6;border-radius:4px;padding:2px 6px;font:13px Consolas,mon
             [void]$h.Append("<tr><td>$(ConvertTo-Html $x.Name)<p class='m'>$(ConvertTo-Html $x.What)</p></td><td>$(& $Tag $x.Status)$(if ($x.From) { "<p class='m'>$(ConvertTo-Html $x.From)</p>" })</td><td class='r'>$(if ($x.Files) { '{0:n0}' -f $x.Files })</td><td class='r'>$(Format-Size $x.SizeBytes)</td><td class='r'>$(if ($x.DurationSec) { "$([math]::Round($x.DurationSec, 1)) s" })</td><td class='m'>$(& $Reasons $x @('info'))</td></tr>")
         }
     }
-    [void]$h.Append("</table><h2>How to read this page</h2><div class='box m'><p><b>Collected</b> means the tool read this place and saved what was there. It does not mean that something bad was found.</p><p>Data that was overwritten, or that was only in the memory before the last restart, cannot be collected by any tool.</p><p>The evidence files and their fingerprints (SHA-256) are listed in Evidence_Manifest.</p></div></main></body></html>")
+    [void]$h.Append("</table><h2>Integrity</h2><p>Every evidence file is listed with its SHA-256 value in <code>Evidence_Manifest_$(ConvertTo-Html $Report.Stamp).json</code>. To check the evidence later:</p><p><code>.\Scripts\Reporting\Verify-Evidence.ps1 -ManifestPath &lt;manifest&gt;</code></p><h2>Notes</h2><p><b>Collected</b> means that the tool read this place and saved what was there. It does not mean that something bad was found.</p><p>Data that was overwritten, or that was only in the memory before the last restart, cannot be collected by any tool.</p><p>This report describes the collection only. Findings are in the analysis report.</p><h2>Handover</h2><table class='s'><tr><th style='width:20%'></th><th>Name</th><th>Signature</th><th>Date and time</th></tr><tr><td>Collected by</td><td>$(ConvertTo-Html $Report.Investigator)</td><td></td><td></td></tr><tr><td>Received by</td><td></td><td></td><td></td></tr></table></main></body></html>")
     $h.ToString() | Out-File -LiteralPath $Report.Html -Encoding UTF8
     Remove-Item -LiteralPath $Report.Progress -Force -ErrorAction SilentlyContinue
     $doc

@@ -124,7 +124,7 @@ if ($env:DFIR_COPY_SEARCH -eq '1') { $Plan += @{ N = 'Search index'; P = "$Data\
 
 # Places that hold passwords or keys, also when a wider path covers them.
 $SecretPaths = @("$Win\System32\config\SAM*", "$Win\System32\config\SECURITY*", "$Win\System32\config\RegBack\SAM*", "$Win\System32\config\RegBack\SECURITY*", 'Windows.old\Windows\System32\config\SAM*', 'Windows.old\Windows\System32\config\SECURITY*',
-    'Users\*\AppData\*\Microsoft\Credentials\**', 'Users\*\AppData\*\Microsoft\Vault\**', 'Users\*\AppData\Roaming\Microsoft\Protect\**', 'Users\*\AppData\Roaming\Microsoft\Crypto\**', "$Data\Microsoft\Crypto\**", "$Data\Microsoft\Vault\**", "$Win\System32\Microsoft\Protect\**", "$Win\NTDS\ntds.dit",
+    '**\AppData\*\Microsoft\Credentials\**', '**\AppData\*\Microsoft\Vault\**', '**\AppData\*\Microsoft\Protect\**', '**\AppData\*\Microsoft\Crypto\**', '**\AppData\*\Microsoft\Ngc\**', '**\Microsoft\SystemCertificates\*\Keys\**', "$Data\Microsoft\Crypto\**", "$Data\Microsoft\Vault\**", "$Win\System32\Microsoft\Protect\**", "$Win\NTDS\ntds.dit",
     '**\Login Data*', '**\Web Data*', '**\logins*.json', '**\key3.db*', '**\key4.db*', '**\*.kdbx', '**\*.pfx', '**\*.p12', '**\*.ppk', '**\id_rsa', '**\id_ed25519', '**\id_ecdsa', '**\.git-credentials')
 
 # -- The path list ----------------------------------------------------------------------------------
@@ -167,6 +167,21 @@ foreach ($j in @(Get-ChildItem -LiteralPath $BasePath -Filter '*.json' -File | W
     foreach ($v in @($d.VolumeResults)) { foreach ($n in 'MFT', 'LogFile', 'USN', 'Boot', 'Bitmap', 'Secure') { if ($v."${n}Copied" -or $v."${n}SHA256") { $Elsewhere["$($v.Drive)|$n"] = 'MFT_USN_Collection' } } }
 }
 foreach ($k in @($Elsewhere.Keys)) { if ($k -notmatch '\|') { $State.Taken[$k] = $Elsewhere[$k] } }
+# Collecting again: what the first collection saved, and what has not changed since, is not copied twice.
+$Earlier = @()
+if ($Only) {
+    try {
+        $d = Split-Path $env:DFIR_PATHS_AGAIN -Parent; $doc = [IO.File]::ReadAllText($env:DFIR_PATHS_AGAIN) | ConvertFrom-Json
+        $Earlier = @(@("$d\$($doc.FileList)") + @($doc.EarlierLists) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -Unique)
+        foreach ($l in $Earlier) {
+            foreach ($x in (Import-Csv -LiteralPath $l -Delimiter "`t")) {
+                if (-not $x.SavedAs -or $x.Error -or $State.Taken.ContainsKey($x.Source)) { continue }
+                $f = New-Object IO.FileInfo $x.Source
+                try { if ($f.Exists -and $f.Length -eq [long]$x.Size -and $f.LastWriteTimeUtc.ToString('o') -eq $x.ModifiedUtc) { $State.Taken[$x.Source] = 'the first collection' } } catch {}
+            }
+        }
+    } catch { Write-Log "The file list of the first collection could not be read: $($_.Exception.Message)" 'WARN' }
+}
 
 # -- One copier for each drive. Drives other than the system drive only when a path leads there. -----
 $OutDrive = [IO.Path]::GetPathRoot($BasePath).TrimEnd('\'); $Copiers = @{}; $NoShadow = @()
@@ -327,7 +342,8 @@ function Copy-List([int]$priority) {
             'ntfs' {
                 $n = switch -Wildcard ($r.Path) { '*$MFT' { 'MFT' } '*$LogFile' { 'LogFile' } '*$UsnJrnl*' { 'USN' } '*$Boot' { 'Boot' } '*$Bitmap' { 'Bitmap' } '*$Secure*' { 'Secure' } default { '' } }
                 if ($n -and $Elsewhere["$Sys|$n"]) { $r.Status = 'Collected'; $r.Elsewhere = 1; $r.Reason = 'already saved by: MFT_USN_Collection' }
-                else { $r.Status = 'Failed'; $r.Reason = if (-not $IsAdmin) { 'needs administrator rights' } elseif ($n) { 'the step MFT_USN_Collection did not save it' } else { 'only in an image of the disk' } }
+                elseif (-not $n) { $r.Status = 'Manual'; $r.Reason = 'only in an image of the disk' }
+                else { $r.Status = 'Failed'; $r.Reason = if (-not $IsAdmin) { 'needs administrator rights' } else { 'the step MFT_USN_Collection did not save it' } }
             }
             default { if (Copy-Row $r $PathSeconds) { $r.Again = $true } }
         }
@@ -390,7 +406,7 @@ if ($Rows.Count) {
     [PSCustomObject]@{
         ChainOfCustody = [PSCustomObject]@{ CaseNumber = $CaseNum; Hostname = $env:COMPUTERNAME; CollectedAt = [DateTime]::UtcNow.ToString('o'); ToolVersion = $Global:DFIR_ToolVersion }
         ArtifactType = 'PathList'; ListSHA256 = (Get-FileHash -LiteralPath $ListFile -Algorithm SHA256).Hash; Priority = $MaxPriority; IsAdmin = $IsAdmin; Counts = $Counts
-        OtherLogs = $(if ($FoundFile) { [PSCustomObject]@{ File = (Split-Path $FoundFile -Leaf); Found = $FoundLogs; Complete = -not $LogsCut } }); FileList = (Split-Path $FileList -Leaf)
+        OtherLogs = $(if ($FoundFile) { [PSCustomObject]@{ File = (Split-Path $FoundFile -Leaf); Found = $FoundLogs; Complete = -not $LogsCut } }); FileList = (Split-Path $FileList -Leaf); EarlierLists = $Earlier
         Paths = @($Rows | Select-Object Id, Priority, Path, What, Status, Files, Bytes, Elsewhere, Reason, Attack, Places)
     } | ConvertTo-Json -Depth 5 -Compress | Out-File -FilePath $PathFile -Encoding UTF8
 }

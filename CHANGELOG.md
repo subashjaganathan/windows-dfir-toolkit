@@ -3,7 +3,8 @@
 ## v1.5 - deleted files, original evidence and a collection report
 
 - **New: collection report.** `COLLECTION_REPORT_<case>.html` lists every item, whether it was collected, partly
-  collected or not, the reason, and what to do. A failed step is tried a second time by itself.
+  collected or not, the reason, and what to do. A failed step is tried a second time by itself. It has numbered
+  sections, the case and system details, how to check the hashes and a handover table, and prints on A4.
 - **New: collect again.** `-Recollect <folder>` (option 4 of the USB kit) collects only what is missing, into a new
   folder. The first evidence is not touched. Works after an interrupted run too.
 - **New: your own path list.** Put a list of places with priorities in `Paths/` and every line gets a result: collected,
@@ -14,6 +15,7 @@
   they hold password hashes. Files with passwords and keys are now only listed. With `-SealSensitive` they go into one
   encrypted file, which `Tools\Open-SensitiveFiles.ps1` or OpenSSL opens. **Treat evidence made with v1.4 or older as
   containing password hashes.**
+- Collecting again does not copy a second time what the first collection saved and what has not changed since.
 - Copies keep the original times, and each has its SHA-256 and all times in `Raw_Artifacts_Files_*.tsv`.
 - The first snapshot also saves the DNS cache, connections to shares, shared folders, drivers and startup commands.
 - New option `-DiskImage` makes a full image of a disk at the end of the collection.
@@ -51,7 +53,7 @@
 ## v1.4 - community attack rules
 
 - New phase `Log_Rules`: more than 2,700 community (Sigma) rules on all collected event logs, in the
-  collection, in `Analyze-Evidence.ps1` and as `hawk.ps1 logs`. See [Community log rules](README.md#community-log-rules).
+  collection, in `Analyze-Evidence.ps1` and as `hawk.ps1 logs`. See [Community log rules](docs/guide.md#community-log-rules).
 - **Fixed: the HTML report and the plain summary could show different threat levels** for the same machine.
   The worst finding now sets the level in both. Critical needs a critical finding.
 - The comparison with other tools is rewritten: what they do better, without prices or claims that nobody can check.
