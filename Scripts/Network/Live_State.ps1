@@ -69,6 +69,15 @@ if ($IsAdmin) {
 $Arp = @(Read-Live 'Neighbours (ARP)' { Get-NetNeighbor -ErrorAction Stop | Where-Object { $_.State -ne 'Permanent' -and $_.LinkLayerAddress -and $_.LinkLayerAddress -notmatch '^(00-?){6}$' } | ForEach-Object {
     [PSCustomObject]@{ Address = $_.IPAddress; Mac = $_.LinkLayerAddress; State = "$($_.State)" } } })
 $Routes = @(Read-Live 'Routing table' { Get-NetRoute -ErrorAction Stop | ForEach-Object { [PSCustomObject]@{ To = $_.DestinationPrefix; Via = $_.NextHop; Interface = $_.InterfaceAlias; Metric = $_.RouteMetric } } })
+$Dns = @(Read-Live 'Names looked up (DNS cache)' { Get-DnsClientCache -ErrorAction Stop | ForEach-Object { [PSCustomObject]@{ Name = $_.Entry; Type = "$($_.Type)"; Data = $_.Data; SecondsLeft = $_.TimeToLive } } })
+$Drives = @(Read-Live 'Connections to other computers (shares)' {
+    Get-SmbConnection -ErrorAction Stop | ForEach-Object { [PSCustomObject]@{ Drive = ''; Share = "\\$($_.ServerName)\$($_.ShareName)"; User = $_.UserName; Credential = $_.Credential; Dialect = $_.Dialect } }
+    Get-CimInstance Win32_NetworkConnection -ErrorAction SilentlyContinue | ForEach-Object { [PSCustomObject]@{ Drive = $_.LocalName; Share = $_.RemoteName; User = $_.UserName; Credential = ''; Dialect = '' } } })
+$Shared = @(Read-Live 'Folders shared by this computer' { Get-CimInstance Win32_Share -ErrorAction Stop | ForEach-Object { [PSCustomObject]@{ Name = $_.Name; Path = $_.Path; Description = $_.Description } } })
+$Drivers = @(Read-Live 'Drivers' { Get-CimInstance Win32_SystemDriver -ErrorAction Stop | ForEach-Object { [PSCustomObject]@{ Name = $_.Name; DisplayName = $_.DisplayName; State = $_.State; StartMode = $_.StartMode; Path = $_.PathName } } })
+$Startup = @(Read-Live 'Startup commands' { Get-CimInstance Win32_StartupCommand -ErrorAction Stop | ForEach-Object { [PSCustomObject]@{ Name = $_.Name; Command = $_.Command; Location = $_.Location; User = $_.User } } })
+$KerberosSessions = ''
+if ($IsAdmin -and (Test-Path -LiteralPath "$env:SystemRoot\System32\klist.exe")) { $KerberosSessions = (& "$env:SystemRoot\System32\klist.exe" sessions 2>&1 | Out-String).Trim() }
 $Clock = @(Read-Live 'Clock' {
     $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
     [PSCustomObject]@{ Utc = [DateTime]::UtcNow.ToString('o'); Local = [DateTime]::Now.ToString('o'); TimeZone = [TimeZoneInfo]::Local.Id; StartedUtc = $os.LastBootUpTime.ToUniversalTime().ToString('o') } })
@@ -80,6 +89,7 @@ $Clock = @(Read-Live 'Clock' {
     Sources        = $Sources
     TcpConnections = $Tcp; UdpPorts = $Udp; SignedInUsers = $Sessions; SessionList = $QuserText
     ShareSessions  = $Shares; ShareOpenFiles = $OpenFiles; Neighbours = $Arp; Routes = $Routes; Clock = $Clock
+    DnsCache = $Dns; ShareConnections = $Drives; SharedFolders = $Shared; Drivers = $Drivers; StartupCommands = $Startup; KerberosSessions = $KerberosSessions
 } | ConvertTo-Json -Depth 5 -Compress | Out-File -FilePath $JsonFile -Encoding UTF8
 [PSCustomObject]@{ FileName = $JsonFile; Hash = (Get-FileHash -LiteralPath $JsonFile -Algorithm SHA256).Hash; Generated = [DateTime]::UtcNow.ToString('o') } |
     ConvertTo-Json | Out-File "$JsonFile.hash.json" -Encoding UTF8

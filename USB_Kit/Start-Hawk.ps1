@@ -8,7 +8,7 @@
 #>
 param(
     [string]$Case = '', [string]$Investigator = '',
-    [ValidateSet('', 'quick', 'full', 'memory', 'again')][string]$Mode = '',
+    [ValidateSet('', 'quick', 'full', 'memory', 'again', 'everything')][string]$Mode = '',
     [string]$Evidence = '',
     [switch]$Unattended,      # never ask anything
     [switch]$NoAdmin,         # do not ask for administrator rights (a lot of evidence will be missing)
@@ -77,10 +77,11 @@ if ($Base -like "$Root\*") { Write-Host '      Tools and evidence share one driv
 if (-not $Unattended -and -not $Mode) {
     Write-Host '      1 = quick first look   2 = full   3 = full with a copy of the memory (slow, best for malware)'
     Write-Host '      4 = collect again what is missing from the last collection of this computer'
-    do { $Pick = Read-Host '      Choose 1, 2, 3 or 4' } until ($Pick -match '^[1234]$')
-    $Mode = @('quick', 'full', 'memory', 'again')[[int]$Pick - 1]
+    Write-Host '      5 = everything: 3, plus large places such as mail stores and downloads (very slow)'
+    do { $Pick = Read-Host '      Choose 1, 2, 3, 4 or 5' } until ($Pick -match '^[12345]$')
+    $Mode = @('quick', 'full', 'memory', 'again', 'everything')[[int]$Pick - 1]
 }
-$Old = $null; $NeedMemory = $Mode -eq 'memory'
+$Old = $null; $NeedMemory = $Mode -in 'memory', 'everything'
 if ($Mode -eq 'again') {
     Import-Module "$PSScriptRoot\Windows\Scripts\Infrastructure\Collection_Report.psm1" -Force
     foreach ($d in @(Get-ChildItem -LiteralPath $Base -Directory | Sort-Object CreationTimeUtc -Descending)) {
@@ -101,6 +102,12 @@ if ($Mode -eq 'again') {
 if (-not $Unattended) {
     while (-not $Case.Trim())         { $Case = Read-Host '      Case number' }
     while (-not $Investigator.Trim()) { $Investigator = Read-Host '      Your name' }
+    if ($IsAdmin -and -not $env:DFIR_SECRETS_PASSWORD -and (Read-Host '      Also copy files that hold passwords and keys, encrypted? Only with written permission (y/N)') -match '^[yY]') {
+        do {
+            $P1, $P2 = foreach ($t in '      Password for that file, 12 characters or more', '      The same password again') { (New-Object Management.Automation.PSCredential('x', (Read-Host $t -AsSecureString))).GetNetworkCredential().Password }
+        } until ($P1.Length -ge 12 -and $P1 -ceq $P2)
+        $env:DFIR_SECRETS_PASSWORD = $P1; $P1 = $P2 = $null
+    }
 }
 if (-not $Case.Trim() -or -not $Investigator.Trim() -or -not $Mode) { Stop-Kit 12 'Case, investigator and mode are needed.' }
 if ($NeedMemory -and -not $IsAdmin) { Stop-Kit 12 'Copying the memory needs administrator rights.' }
@@ -120,8 +127,9 @@ $Pmem = "$PSScriptRoot\Windows\Tools\winpmem_mini_$(if ([Environment]::Is64BitOp
 if (Test-Path -LiteralPath $Pmem) { $env:DFIR_WINPMEM_SHA256 = Get-Sha256 $Pmem }
 $A = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\Windows\Run_IR_Collection.ps1", '-OutputPath', $Out)
 if ($Mode -eq 'quick') { $A += '-Profile', 'Triage' }
+if ($Mode -eq 'everything') { $A += '-Profile', 'Everything' }
 if ($Mode -eq 'again') { $A += '-Recollect', $Old.Folder }
-elseif ($Mode -ne 'memory') { $A += '-Skip', 'RAM_Dump' }
+elseif (-not $NeedMemory) { $A += '-Skip', 'RAM_Dump' }
 $ErrorActionPreference = 'Continue'
 & $PowerShell @A | Out-Host
 $Code = $LASTEXITCODE

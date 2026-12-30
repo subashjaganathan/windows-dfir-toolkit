@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts a collection from the USB kit:   sudo bash /path/to/stick/start-linux.sh
 # 1. Checks every file of the kit.  2. Finds the evidence drive.  3. Collects.  4. Checks again.
-# Options: --case ID --investigator NAME --mode quick|full|memory|again --evidence DIR --unattended --check-only
+# Options: --case ID --investigator NAME --mode quick|full|memory|again|everything --evidence DIR --unattended --check-only
 # Exit codes: 0 done, 10 kit was changed, 11 no safe place for the evidence, 12 wrong input,
 # 13 the kit was changed during the collection, others from the toolkit.
 set -u
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
         *) die 12 "Unknown option: $1" ;;
     esac
 done
-case "$MODE" in ""|quick|full|memory|again) ;; *) die 12 "Mode must be quick, full, memory or again." ;; esac
+case "$MODE" in ""|quick|full|memory|again|everything) ;; *) die 12 "Mode must be quick, full, memory, again or everything." ;; esac
 
 say ""; say "  HAWK USB KIT - Linux"; say ""
 if [ "$(id -u)" != 0 ] && [ "$ONLY" = 0 ]; then
@@ -92,12 +92,13 @@ case "$EV" in "$ROOT"/*) say "      Tools and evidence share one drive. Two driv
 if [ "$ASK" = 1 ] && [ -z "$MODE" ]; then
     say "      1 = quick first look   2 = full   3 = full with a copy of the memory (slow, best for malware)"
     say "      4 = collect again what is missing from the last collection of this computer"
+    say "      5 = everything: 3, plus large places such as mail folders and downloads (very slow)"
     while [ -z "$MODE" ]; do
-        read -r -p "      Choose 1, 2, 3 or 4: " p || die 12 "No input."
-        case "$p" in 1) MODE=quick ;; 2) MODE=full ;; 3) MODE=memory ;; 4) MODE=again ;; esac
+        read -r -p "      Choose 1, 2, 3, 4 or 5: " p || die 12 "No input."
+        case "$p" in 1) MODE=quick ;; 2) MODE=full ;; 3) MODE=memory ;; 4) MODE=again ;; 5) MODE=everything ;; esac
     done
 fi
-OLD=""; NEEDMEM=0; [ "$MODE" = memory ] && NEEDMEM=1
+OLD=""; NEEDMEM=0; { [ "$MODE" = memory ] || [ "$MODE" = everything ]; } && NEEDMEM=1
 if [ "$MODE" = again ]; then
     . "$ROOT/Kit/Linux/Tools/collection_report.sh"
     # Newest first. The time stamp in the first lines of the list decides, not the date of the copy.
@@ -119,6 +120,17 @@ fi
 if [ "$ASK" = 1 ]; then
     while [ -z "$CASE" ]; do read -r -p "      Case number: " CASE || die 12 "No input."; done
     while [ -z "$INV" ];  do read -r -p "      Your name: " INV || die 12 "No input."; done
+    if [ -z "${DFIR_SECRETS_PASSWORD:-}" ]; then
+        read -r -p "      Also copy files that hold passwords and keys, encrypted? Only with written permission (y/N): " p || p=""
+        case "$p" in [yY]*)
+            while :; do
+                read -rs -p "      Password for that file, 12 characters or more: " P1 || die 12 "No input."; say ""
+                read -rs -p "      The same password again: " P2 || die 12 "No input."; say ""
+                [ "$P1" = "$P2" ] && [ "${#P1}" -ge 12 ] && break
+            done
+            DFIR_SECRETS_PASSWORD="$P1"; export DFIR_SECRETS_PASSWORD; unset P1 P2 ;;
+        esac
+    fi
 fi
 [ -n "$CASE" ] && [ -n "$INV" ] && [ -n "$MODE" ] || die 12 "Case, investigator and mode are needed."
 if [ "$NEEDMEM" = 1 ]; then
@@ -132,7 +144,8 @@ OUT="$EV/${SAFE}_$(uname -n | tr -c 'A-Za-z0-9._\n-' '_')_$(date -u +%Y%m%dT%H%M
 say "[3/4] Collecting ($MODE). Leave this window open..."
 set -- --case "$CASE" --investigator "$INV" --output "$OUT"
 [ "$MODE" = quick ] && set -- "$@" --profile triage
-[ "$MODE" = memory ] && set -- "$@" --full-memory
+{ [ "$MODE" = memory ] || [ "$MODE" = everything ]; } && set -- "$@" --full-memory
+[ "$MODE" = everything ] && set -- "$@" --profile everything
 [ "$MODE" = again ] && set -- "$@" --recollect "$OLD"
 bash "$ROOT/Kit/Linux/collect.sh" "$@"; CODE=$?
 sync

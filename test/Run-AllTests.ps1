@@ -238,7 +238,7 @@ else { Write-Host '  [PASS] correlation engine' -ForegroundColor Green }
 
 # ---------------------------------------------------------------------------
 Section 'Program history and activity traces (planted evidence, damaged files)'
-foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1', 'Test-RawEvidence.ps1', 'Test-ThreatScore.ps1', 'Test-LogRules.ps1', 'Test-TextPreviews.ps1', 'Test-HiddenAccounts.ps1', 'Test-FalseAlarms.ps1', 'Test-CollectionReport.ps1') {
+foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1', 'Test-RawEvidence.ps1', 'Test-PathList.ps1', 'Test-ThreatScore.ps1', 'Test-LogRules.ps1', 'Test-TextPreviews.ps1', 'Test-HiddenAccounts.ps1', 'Test-FalseAlarms.ps1', 'Test-CollectionReport.ps1') {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $t)
     if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] $t ($LASTEXITCODE assertion(s))" -ForegroundColor Red }
     else { Write-Host "  [PASS] $t" -ForegroundColor Green }
@@ -253,8 +253,14 @@ if ($bad.Count -or $cut -ne 'a b ') { $fails++; $bad | ForEach-Object { Write-Ho
 
 Section 'A collection never stops to ask'
 $ask = @(@(Get-ChildItem (Join-Path (Split-Path $PSScriptRoot -Parent) 'Scripts') -Recurse -Include *.ps1, *.psm1) + (Get-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'Run_IR_Collection.ps1')) |
-    Select-String -Pattern 'Read-Host|PromptForChoice|\[Console\]::Read|Get-Credential|^\s*pause\s*$')
+    Select-String -Pattern 'Read-Host|PromptForChoice|\[Console\]::Read|Get-Credential|^\s*pause\s*$' |
+    # The one exception: before anything is collected, and only when -SealSensitive asks for it.
+    Where-Object { -not ($_.Filename -eq 'Run_IR_Collection.ps1' -and $_.Line -match '^\s*\$(One|Two) = .*Read-Host "[^"]+" -AsSecureString') })
 if ($ask.Count) { $fails++; $ask | ForEach-Object { Write-Host "  [FAIL] $_" -ForegroundColor Red } } else { Write-Host '  [PASS] no prompt in any collector' -ForegroundColor Green }
+$sealOut = Join-Path ([IO.Path]::GetTempPath()) ('dfir_seal_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path (Split-Path $PSScriptRoot -Parent) 'Run_IR_Collection.ps1')`" -OutputPath `"$sealOut`" -Phase Live_State -SealSensitive"
+$null = $p.Handle; $ended = $p.WaitForExit(60000); if (-not $ended) { $p.Kill() }
+if ($ended -and $p.ExitCode -eq 1 -and -not (Test-Path "$sealOut\COLLECTION_REPORT*")) { Write-Host '  [PASS] -SealSensitive with nobody there ends at once' -ForegroundColor Green } else { $fails++; Write-Host "  [FAIL] -SealSensitive with nobody there (ended: $ended, code $($p.ExitCode))" -ForegroundColor Red }
 
 Section 'USB kit (made, attacked, checked)'
 $linuxKit = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'linux-dfir-toolkit'

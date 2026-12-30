@@ -23,6 +23,9 @@ CHOOSE
   2  full
   3  full with a copy of the memory: best when malware may be running
   4  collect again what is missing from the last collection of this computer
+  5  everything: 3, plus large places such as mail folders and downloads (very slow)
+  The kit then asks about files that hold passwords and keys. Say yes only with written
+  permission. They go into one encrypted file. Without its password nobody can open it.
 
 BEFORE YOU LEAVE
   Open COLLECTION_REPORT_... in the evidence folder. It says what is missing, why, and what to do.

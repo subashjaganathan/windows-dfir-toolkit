@@ -107,7 +107,8 @@ foreach ($phase in 'EventLogs', 'Registry', 'FileSystem_Advanced', 'Execution', 
         foreach ($g in 'WMI repository', 'Scheduled tasks', 'Device install logs', 'Settings files of services and spare registry copies', 'Name lookup files') {
             Assert "original files: $g" (($a.Groups | Where-Object Group -eq $g).Copied -gt 0)
         }
-        Assert 'no file was refused to an administrator' (-not ($a.Files | Where-Object { $_.Error -match 'denied|being used' })) "($(@($a.Files | Where-Object { $_.Error -match 'denied|being used' } | Select-Object -First 3 | ForEach-Object { "$($_.Source): $($_.Error)" }) -join '; '))"
+        $list = @(if ($a) { Import-Csv (Join-Path $out $a.FileList) -Delimiter "`t" })
+        Assert 'no file was refused to an administrator' ($list.Count -gt 0 -and -not ($list | Where-Object { $_.Error -match 'denied|being used' })) "($(@($list | Where-Object { $_.Error -match 'denied|being used' } | Select-Object -First 3 | ForEach-Object { "$($_.Source): $($_.Error)" }) -join '; '))"
     }
     if ($phase -eq 'Execution') {
         $j = Get-ChildItem $out -Filter 'Running_Processes_*.json' | Where-Object { $_.Name -notlike '*.hash.json' } | Select-Object -First 1

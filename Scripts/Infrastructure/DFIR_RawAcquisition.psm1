@@ -273,6 +273,17 @@ public static class DfirRawNtfs
         } finally { CloseHandle(v.H); }
     }
 
+    // A named stream of a file with a known record number, for example 9 = $Secure, "$SDS" (who may do what).
+    public static long ExtractStream(string device, string mftPath, long recordNo, string stream, string outPath) {
+        Vol v = OpenVol(device);
+        try {
+            var runs = StreamParts(v, mftPath, recordNo, null, stream);
+            if (runs == null) return -1;
+            using (var fs = new FileStream(outPath, FileMode.Create, FileAccess.Write))
+                return StreamRuns(v.H, runs, v.Cluster, 0, fs, false);
+        } finally { CloseHandle(v.H); }
+    }
+
     // Finds $UsnJrnl in an extracted $MFT and streams its $J stream. Sparse runs
     // (the purged front of the journal) are SKIPPED: records are self-describing,
     // and the sparse prefix can be gigabytes of zeros. -1 if not found.

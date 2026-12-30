@@ -91,6 +91,12 @@ It is not code-signed, so SmartScreen may warn. Check its hash before use.
 # Fast first look: processes, network, event logs, persistence, accounts
 .\Run_IR_Collection.ps1 -Profile Triage
 
+# Full, plus large and slow places such as mail stores
+.\Run_IR_Collection.ps1 -Profile Everything
+
+# Also files with passwords and keys, in one encrypted file (asks for a password)
+.\Run_IR_Collection.ps1 -SealSensitive
+
 # One area only
 .\Run_IR_Collection.ps1 -Phase Persistence
 

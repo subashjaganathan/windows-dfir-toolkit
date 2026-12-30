@@ -19,8 +19,15 @@
         .\Run_IR_Collection.ps1 -Phase Network
         .\Run_IR_Collection.ps1 -Phase Persistence
 
-        # Fast first look: volatile state, event logs, persistence, accounts
+        # Fast first look: volatile state, event logs, persistence, accounts, and the most important files
         .\Run_IR_Collection.ps1 -Profile Triage
+
+        # Full, plus the large and slow places (priority 3 of the path list: mail stores, virtual disks, downloads)
+        .\Run_IR_Collection.ps1 -Profile Everything
+
+        # Also copy files that hold passwords and keys, into one encrypted file. Needs written permission.
+        # Asks for a password. Without this they are only listed.
+        .\Run_IR_Collection.ps1 -SealSensitive
 
         # Collect only what failed or is incomplete in an earlier collection of this computer.
         # Goes into a new folder; the earlier evidence is not touched. -WithSkipped adds what was left out.
@@ -48,12 +55,13 @@ param(
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
                  "Certificates","WSL_HyperV","Email_Office","Reporting","Live_State","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths","Deleted_Files","Raw_Artifacts")]
     [string]$Phase = "All",
-    [ValidateSet("Full","Triage")]
+    [ValidateSet("Full","Triage","Everything")]
     [string]$Profile = "Full",
     [string[]]$Skip = @(),
     [string]$Recollect = "",
     [switch]$WithSkipped,
-    [string]$DiskImage = ""
+    [string]$DiskImage = "",
+    [switch]$SealSensitive
 )
 
 $ErrorActionPreference = "Continue"
@@ -101,7 +109,23 @@ if ($Recollect) {
     if (-not $env:DFIR_CASE) { $env:DFIR_CASE = $Earlier.ChainOfCustody.CaseNumber }
     if (-not $env:DFIR_INV -and $Earlier.ChainOfCustody.Investigator) { $env:DFIR_INV = $Earlier.ChainOfCustody.Investigator }
     $Phase = "All"; $Profile = "Full"
+    # Of the path list, only the lines with a gap.
+    $OldPaths = @(Get-ChildItem -LiteralPath $Earlier.Folder -Filter "Path_List_*.json" -File | Where-Object { $_.Name -notlike "*.hash.json" } | Sort-Object Name | Select-Object -Last 1)
+    if ($OldPaths.Count) {
+        $env:DFIR_PATHS_AGAIN = $OldPaths[0].FullName
+        try { $env:DFIR_PRIORITY = "$(([IO.File]::ReadAllText($env:DFIR_PATHS_AGAIN) | ConvertFrom-Json).Priority)" } catch { $env:DFIR_PATHS_AGAIN = $null }
+    }
+} else { $env:DFIR_PATHS_AGAIN = $null; $env:DFIR_PRIORITY = @{ Triage = "1"; Full = "2"; Everything = "3" }[$Profile] }
+
+if ($SealSensitive -and -not $env:DFIR_SECRETS_PASSWORD) {
+    try {
+    $One = (New-Object Management.Automation.PSCredential("x", (Read-Host "Password for the encrypted file (12 characters or more)" -AsSecureString))).GetNetworkCredential().Password
+    $Two = (New-Object Management.Automation.PSCredential("x", (Read-Host "The same password again" -AsSecureString))).GetNetworkCredential().Password
+    } catch { Write-Host "[!] Nobody is here to type the password. Put it in the variable DFIR_SECRETS_PASSWORD first. Nothing was collected." -ForegroundColor Red; exit 1 }
+    if ($One -cne $Two) { Write-Host "[!] The two passwords differ. Nothing was collected." -ForegroundColor Red; exit 1 }
+    $env:DFIR_SECRETS_PASSWORD = $One; $One = $Two = $null
 }
+if ($env:DFIR_SECRETS_PASSWORD -and $env:DFIR_SECRETS_PASSWORD.Length -lt 12) { Write-Host "[!] The password for the encrypted file needs 12 characters or more. Nothing was collected." -ForegroundColor Red; exit 1 }
 
 # Set output path - parameter takes priority over env var, then default. The default is the
 # drive the toolkit runs from (normally the IR USB) so evidence is not written to the target's
@@ -349,7 +373,7 @@ $ExecutionPlan = [ordered]@{
 }
 
 # Every item goes on the list of the collection report now, so nothing can go missing quietly.
-$RunMode = if ($Recollect) { "Missing items again" } elseif ($Phase -ne "All") { "Only: $Phase" } elseif ($Profile -eq "Triage") { "Quick first look" } else { "Full" }
+$RunMode = if ($Recollect) { "Missing items again" } elseif ($Phase -ne "All") { "Only: $Phase" } elseif ($Profile -eq "Triage") { "Quick first look" } elseif ($Profile -eq "Everything") { "Everything" } else { "Full" }
 $IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $Collection = New-CollectionReport -BasePath $OutputBase -Case $CaseNumber -Investigator $Investigator -Mode $RunMode -Stamp $RunTimestamp -IsAdmin $IsElevated -Previous $Earlier
 foreach ($P in $ExecutionPlan.Keys) { foreach ($F in $ExecutionPlan[$P]) { Add-CollectionItem $Collection $P (Split-Path $F -Leaf) } }
@@ -368,9 +392,10 @@ if ($Recollect) {
 }
 
 # Triage: what an analyst needs first and what disappears first. Leaves out the slow or bulky
-# phases (RAM image, pagefile, loaded DLLs, $MFT, hives, browsers, packet capture). Same order as a full run.
+# phases (RAM image, pagefile, loaded DLLs, browsers, packet capture). Same order as a full run.
+# Of the original files only priority 1. The registry files and $MFT belong to it.
 $TriagePhases = @("Live_State","EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
-                  "System","EventLogs","Persistence","DefenseEvasion","Privilege","AV_EDR","Defender_History",
+                  "System","EventLogs","Persistence","Registry","FileSystem_Advanced","Raw_Artifacts","DefenseEvasion","Privilege","AV_EDR","Defender_History",
                   "Logon_Deep","LateralMovement","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths")
 if ($Profile -eq "Triage" -and $Phase -eq "All") {
     foreach ($Name in @($ExecutionPlan.Keys)) {
@@ -448,6 +473,7 @@ foreach ($I in @($Collection.Items.Values | Where-Object { Test-CollectionRetry 
     $File = @($ExecutionPlan[$I.Phase] | Where-Object { (Split-Path $_ -Leaf) -eq $I.Id }) | Select-Object -First 1
     if ($File) { Invoke-CollectionScript $I.Phase $I.Id (Join-Path $ToolkitRoot "Scripts\$File.ps1") }
 }
+$env:DFIR_SECRETS_PASSWORD = $null     # not needed any more
 $Completed = @($Results | Where-Object { $_.Status -in "Success", "Partial" }).Count
 $Failed    = @($Results | Where-Object { $_.Status -in "Failed", "NotFound" }).Count
 

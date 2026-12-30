@@ -168,6 +168,12 @@ function Get-ArtifactReason($Doc) {
         if ($Doc.Verification -eq 'IMAGE DOES NOT MATCH') { New-Reason 'fail' 'The image does not match what was read from the disk. The evidence drive may be faulty.' 'Use another evidence drive and collect this item again.' }
         if (@($Doc.UnreadableAreas).Count) { New-Reason 'part' "$(@($Doc.UnreadableAreas).Count) place(s) on the disk could not be read. They are filled with zeros and listed beside the image." 'Nothing to collect again: the disk itself is damaged there.' }
     }
+    if ($Doc.ArtifactType -eq 'PathList') {
+        $c = $Doc.Counts
+        if ($c.Failed -or $c.Partly) { New-Reason 'part' "Path list: $($c.Failed) place(s) could not be read and $($c.Partly) only partly. The page COLLECTION_PATHS has the reason for each." $(if ($Doc.IsAdmin) { $FixAgain } else { $FixAdmin }) }
+        if ($c.TooLarge) { New-Reason 'part' "Path list: $($c.TooLarge) place(s) are over the size limits." 'Raise the limits (DFIR_RAW_MAXGB, DFIR_RAW_FILEMB) and collect this item again.' }
+        if ($c.LeftOut) { New-Reason 'info' "Path list: $($c.LeftOut) place(s) hold passwords or keys and were only listed." '' }
+    }
     foreach ($g in @($Doc.Groups | Where-Object { $_.NotCopied })) {
         $r = @($g.Reasons) -join '; '
         $cloud = $r -and -not (@($g.Reasons) | Where-Object { $_ -notmatch 'only in the cloud' })
@@ -181,7 +187,7 @@ function Get-ArtifactReason($Doc) {
         $rows = @($Doc.$p | Where-Object { $_ })
         $absent = @($rows | Where-Object { "$($_.CopyStatus)" -like 'NotFound*' })
         if ($absent.Count) { New-Reason 'info' "$($absent.Count) log(s) do not exist or are switched off on this computer: $(($absent | ForEach-Object { $_.LogName -replace '^Microsoft-Windows-' }) -join ', ')" '' }
-        foreach ($x in @($rows | Where-Object { "$($_.CopyStatus)" -like 'Failed*' -or ($_.PSObject.Properties['Exported'] -and -not $_.Exported -and "$($_.Note)" -notmatch 'not present on') })) {
+        foreach ($x in @($rows | Where-Object { "$($_.CopyStatus)" -like 'Failed*' -or ($_.PSObject.Properties['Exported'] -and -not $_.Exported -and "$($_.Note)" -notmatch 'not present on|^Left out on purpose') })) {
             New-Reason 'part' "$($x.LogName)$($x.HiveName): $($x.CopyStatus)$($x.Note)" $FixAgain }
     }
     foreach ($l in @($Doc.Limits | Where-Object { $_ -is [string] -and $_ })) { New-Reason 'info' $l '' }
@@ -352,6 +358,35 @@ function Get-CollectionGap {
 function ConvertTo-Html([string]$t) { [System.Net.WebUtility]::HtmlEncode($t) }
 function Format-Size([long]$b) { if ($b -ge 1GB) { '{0:n1} GB' -f ($b / 1GB) } elseif ($b -ge 1MB) { '{0:n1} MB' -f ($b / 1MB) } elseif ($b -gt 0) { '{0:n0} KB' -f [math]::Max(1, $b / 1KB) } else { '' } }
 
+# One page with every line of the path list and what became of it.
+$Script:PathLabel = [ordered]@{ Failed = 'Failed'; Partly = 'Partly'; TooLarge = 'Too large'; LeftOut = 'Only listed: passwords or keys'; Manual = 'By hand'; Collected = 'Collected'; Empty = 'There, but empty'; NotHere = 'Not on this computer'; NotAsked = 'Not asked for'; Never = 'Never read' }
+function Write-PathReport {
+    param([string]$BasePath, [string]$Case)
+    $f = @(Get-ChildItem -LiteralPath $BasePath -Filter 'Path_List_*.json' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.hash.json' } | Sort-Object Name | Select-Object -Last 1)
+    if (-not $f.Count) { return }
+    try { $d = [IO.File]::ReadAllText($f[0].FullName) | ConvertFrom-Json } catch { return }
+    $file = "$BasePath\COLLECTION_PATHS_$($Case -replace '[^\w.\-]', '_').html"; $h = [Text.StringBuilder]::new()
+    [void]$h.Append(@"
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Every path on the list - $(ConvertTo-Html $env:COMPUTERNAME)</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:#1b2430;font:14px/1.45 'Segoe UI',system-ui,sans-serif}main{max-width:1280px;margin:0 auto;padding:28px 24px 60px}h1{font-size:26px;margin:0}p{margin:0 0 6px}.m{color:#5b6777}
+details{background:#fff;border:1px solid #dbe1e9;border-radius:8px;margin:10px 0}summary{cursor:pointer;padding:12px 16px;font-size:16px;font-weight:600}summary span{color:#5b6777;font-weight:400}
+table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:6px 12px;border-top:1px solid #e8ecf1;overflow-wrap:anywhere}th{background:#eef2f6;font-size:13px}td.r,th.r{text-align:right}td.p{font:13px Consolas,monospace}
+</style></head><body><main><h1>Every path on the list</h1><p class="m">$(ConvertTo-Html $env:COMPUTERNAME), case $(ConvertTo-Html $Case). $('{0:n0}' -f @($d.Paths).Count) paths; priority 1 to $($d.Priority) was asked for$(if (-not $d.IsAdmin) { '. Without administrator rights: Windows hid many of them' }).</p>
+<p class="m">"Not on this computer" means that nothing exists at this path. It does not say why: the program may never have been there, or somebody removed it.</p>
+"@)
+    foreach ($s in $PathLabel.Keys) {
+        $rows = @($d.Paths | Where-Object { $_.Status -eq $s }); if (-not $rows.Count) { continue }
+        [void]$h.Append("<details$(if ($s -in 'Failed', 'Partly', 'TooLarge', 'LeftOut') { ' open' })><summary>$($PathLabel[$s]) <span>$('{0:n0}' -f $rows.Count)</span></summary><table><colgroup><col style='width:70px'><col style='width:44px'><col style='width:38%'><col style='width:16%'><col style='width:64px'><col style='width:84px'><col></colgroup><tr><th>ID</th><th>Pr.</th><th>Path</th><th>What</th><th class='r'>Files</th><th class='r'>Size</th><th>Note</th></tr>")
+        foreach ($x in $rows) { [void]$h.Append("<tr><td>$(ConvertTo-Html $x.Id)</td><td>$($x.Priority)</td><td class='p'>$(ConvertTo-Html $x.Path)</td><td>$(ConvertTo-Html $x.What)</td><td class='r'>$(if ($x.Files + $x.Elsewhere) { '{0:n0}' -f ($x.Files + $x.Elsewhere) })</td><td class='r'>$(Format-Size $x.Bytes)</td><td class='m'>$(ConvertTo-Html $x.Reason)</td></tr>") }
+        [void]$h.Append('</table></details>')
+    }
+    if ($d.OtherLogs) { [void]$h.Append("<p class='m'>The tool also looked for logs that are not on the list: $('{0:n0}' -f $d.OtherLogs.Found) .evtx, .etl and .log files are named with size and dates in $(ConvertTo-Html $d.OtherLogs.File)$(if (-not $d.OtherLogs.Complete) { ' (stopped at its limit, not complete)' }).</p>") }
+    [void]$h.Append('</main></body></html>')
+    $h.ToString() | Out-File -LiteralPath $file -Encoding UTF8
+    [PSCustomObject]@{ File = Split-Path $file -Leaf; Total = @($d.Paths).Count; Counts = $d.Counts; Priority = $d.Priority }
+}
+
 function Write-CollectionReport {
     # Called once, after the last script.
     param($Report, $UserCoverage = @())
@@ -408,6 +443,10 @@ code{background:#eef2f6;border-radius:4px;padding:2px 6px;font:13px Consolas,mon
             [void]$h.Append("<tr><td><b>$(ConvertTo-Html $x.Name)</b><p class='m'>$(ConvertTo-Html $x.What)</p></td><td>$(& $Tag $x.Status)$(if ($x.Attempts -gt 1) { "<p class='m'>tried $($x.Attempts) times</p>" })</td><td>$w</td><td>$(($fix | ForEach-Object { "<p>$(ConvertTo-Html $_)</p>" }) -join '')</td></tr>")
         }
         [void]$h.Append('</table>')
+    }
+    $pl = Write-PathReport $Report.BasePath $Report.Case
+    if ($pl) {
+        [void]$h.Append("<h2>Path list</h2><div class='box'><p>$('{0:n0}' -f $pl.Total) paths were on the list, priority 1 to $($pl.Priority) was asked for:</p><p>$(@(foreach ($s in $PathLabel.Keys) { if ($pl.Counts.$s) { "<b>$($pl.Counts.$s)</b> $($PathLabel[$s].Substring(0, 1).ToLower() + $PathLabel[$s].Substring(1))" } }) -join ', ').</p><p>Each path with its reason: <a href='$(ConvertTo-Html ([Uri]::EscapeDataString($pl.File)))'>$(ConvertTo-Html $pl.File)</a></p></div>")
     }
     if ($gap.Count) {
         [void]$h.Append("<h2>Collect the missing items again</h2><div class='box'><p>Fix the cause first. Then run this on the same computer as administrator. It collects only these $($gap.Count) item(s) into a new folder; this folder stays as it is.</p><p><code>.\Run_IR_Collection.ps1 -Recollect `"$(ConvertTo-Html $Report.BasePath)`"</code></p><p class='m'>With the USB kit: start it again and choose option 4.</p></div>")
