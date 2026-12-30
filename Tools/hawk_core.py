@@ -21,6 +21,7 @@ Standard library only. Runs on Python 3.6+, so it also works on older servers.
 """
 
 import argparse
+import base64
 import datetime
 import glob
 import hashlib
@@ -225,7 +226,8 @@ def _load_windows(path, docs):
             if not isinstance(f, dict) or not f.get("Severity"):
                 continue
             if kind == "RiskFindings" and str(f.get("Category", "")).startswith(
-                    ("Correlated", "Forensic paths", "Activity traces", "Anti-forensics", "Log rule")):
+                    ("Correlated", "Forensic paths", "Activity traces", "Local accounts",
+                     "Anti-forensics", "Log rule")):
                 continue
             if defender_once and kind == "AntiForensics" and f.get("Category") == "DefenderTamper":
                 continue
@@ -1059,7 +1061,29 @@ _SECRET_RES = [
                r"[\"']?\s*[=:]\s*[\"']?(?:bearer\s+|basic\s+)?)([^\s\"',;|&]{4,})"),
     re.compile(r"\$(?:1|2[aby]|5|6|y|7)\$[^\s:\"',]{8,}"),
     re.compile(r"(?i)(://[^/\s:@]+:)([^@\s/]+)(?=@)"),
+    re.compile(r"(?i)(\bnet1?(?:\.exe)?\s+use\s+(?:[a-z*]:?\s+)?[\"']?\\\\[^\s\"']+[\"']?\s+)([^\s/\"',]{3,})"),
+    re.compile(r"(?i)((?<![\w\-])--?(?:pass(?:word|wd)?|pwd|secret|token|api-?key|access-?key)\s+[\"']?)([^\s\"',;|&\-][^\s\"',;|&]{3,})"),
 ]
+_LABEL_RE = re.compile(r"(?<![A-Za-z0-9])(HOST|USER|DOMAIN|EMAIL|INTERNAL-NAME|SID|MAC|PRIVATE-IP)-([1-9]\d*)(?![A-Za-z0-9])")
+
+
+def _hidden_text(token):
+    """The readable text inside a Base64 or URL-encoded token, or None."""
+    if "%" in token:
+        plain = unquote(token)
+        return plain if plain != token and "\ufffd" not in plain else None
+    try:
+        raw = base64.b64decode(token + "=" * (-len(token) % 4), validate=True)
+    except ValueError:
+        return None
+    for enc in ("utf-16-le", "utf-8") if raw[1:2] == b"\0" else ("utf-8",):
+        try:
+            plain = raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+        if len(plain) > 5 and all(c.isprintable() or c in "\r\n\t" for c in plain):
+            return plain
+    return None
 
 
 class Masker:
@@ -1087,8 +1111,23 @@ class Masker:
             self.back[self.map[key]] = value
         return self.map[key]
 
+    def decode(self, text, depth=0):
+        """Show encoded text in readable form, so that masking sees what it hides."""
+        def show(m):
+            plain = _hidden_text(m.group())
+            if plain is None:
+                return m.group()
+            return "[decoded: %s]" % (self.decode(plain, depth + 1) if depth < 2 else plain)
+        text = re.sub(r"(?:[\w.\-~/\\:+]*%[0-9A-Fa-f]{2}){3,}[\w.\-~/\\:+]*", show, text)
+        return re.sub(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])", show, text)
+
     def learn(self, text):
         """Pick up user names from paths and account fields before masking."""
+        text = self.decode(text)
+        for m in re.finditer(r"(?<![\\\w:])\\{2,4}([A-Za-z][\w\-]{2,40})(?=\\|\s|[\"']|$)", text):
+            self.add("HOST", m.group(1))
+        for m in re.finditer(r"(?i)(?:-ComputerName|/node:|--host(?:name)?)[\s=:]*[\"']?([A-Za-z][\w\-]{2,40})(?![\w.])", text):
+            self.add("HOST", m.group(1))
         for pattern in (r"(?i)[a-z]:[\\/]+(?:users|documents and settings)[\\/]+([^\\/\"'|<>:*?\r\n]{2,40})",
                         r"/(?:home|Users)/([A-Za-z0-9._\-]{2,40})",
                         r"(?i)[\"']?(?:user(?:name)?|owner|account|login|run_?as(?:user)?)[\"']?\s*[=:]\s*[\"']"
@@ -1119,7 +1158,8 @@ class Masker:
                 self.add("USER", name)
 
     def mask(self, text):
-        text = str(text)
+        # A label written in the evidence is attacker text: change it, or it would be given a real name later.
+        text = _LABEL_RE.sub(lambda m: m.group() if m.group().lower() in self.map else "%s_%s" % m.groups(), self.decode(str(text)))
         for i, rx in enumerate(_SECRET_RES):
             text = rx.sub((lambda m: m.group(1) + "[SECRET]") if rx.groups >= 2 else "[SECRET]", text)
         text = re.sub(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+", lambda m: self.add("EMAIL", m.group()), text)
@@ -1183,18 +1223,51 @@ _SYSTEM = (
     "mention it as a finding.\n"
     "Use only the evidence. Cite finding IDs in brackets, such as [PERS-004]. Say what is certain, what is likely "
     "and what is unknown. Do not invent facts. Labels such as USER-1, HOST-1 or PRIVATE-IP-2 stand for hidden "
-    "real values: use them as they are. The evidence says how many findings were left out; mention that if it "
-    "limits your answer. Advice must be defensive: preserve evidence first, then contain, then clean up."
+    "real values: use them as they are. Findings that did not fit in full are listed by title or counted by "
+    "severity and source; say so if it limits your answer. Never call a case harmless when findings were left out. Advice must be defensive: preserve evidence first, then contain, then clean up."
 )
 _TASK = ("Explain this case: 1) what happened, in two or three sentences, 2) the evidence that matters most, "
          "3) other innocent explanations, 4) what to do next, in order, 5) what is still unknown.")
 
 
+def _spread(findings, keys=(lambda f: f["source"], lambda f: re.sub(r"\d+", "#", f["title"]))):
+    """Take findings in turn from every source and, inside a source, from every kind of title.
+    Many copies of one finding, or one noisy source, then cannot push the others out."""
+    if not keys:
+        return list(findings)
+    groups = {}
+    for f in findings:
+        groups.setdefault(keys[0](f), []).append(f)
+    lanes, out = [_spread(g, keys[1:])[::-1] for g in groups.values()], []
+    while lanes:
+        out += [lane.pop() for lane in lanes]
+        lanes = [lane for lane in lanes if lane]
+    return out
+
+
+def _window(text, limit=600):
+    """Beginning and end of a long text, with padding folded and the gap stated."""
+    text = re.sub(r"(.)\1{39,}", lambda m: "[%r x %d]" % (m.group(1), len(m.group())), text, flags=re.S)
+    if len(text) <= limit:
+        return text
+    half = limit // 2 - 20
+    return "%s [%d characters not shown] %s" % (text[:half], len(text) - 2 * half, text[-half:])
+
+
+def check_citations(text, cases):
+    """Finding IDs that an answer cites but no case contains."""
+    known = {f["id"] for c in cases for f in c["findings"]}
+    cited = {i.strip() for m in re.findall(r"\[([^\[\]\n]{2,200})\]", text) for i in re.split(r"[,;]", m)}
+    cited = {i for i in cited if re.match(r"^(?:[A-Za-z][A-Za-z0-9]*-\d{1,6}(?:-\d+)?|C\d{1,2}(?:-\d+)?)$", i)}
+    return sorted(i for i in cited - known if not _LABEL_RE.match(i))
+
+
 def ai_payload(cases, masker):
     """The masked facts to send. Exactly this is shown by --ai-preview."""
     out = []
-    left = MAX_SEND
+    left = 0
     for c in cases:
+        left += MAX_SEND // len(cases)       # one noisy machine cannot use the room of the others
         a = analyse(c)
         sus = suspicious(c)
         entry = {"tool": c["tool"], "target": c["host"], "collected_at": c["collected_at"],
@@ -1206,17 +1279,33 @@ def ai_payload(cases, masker):
                 entry[k] = c[k]
         entry = masker.deep(entry)
         left -= len(json.dumps(entry))
-        for f in sus:
-            item = masker.deep({"id": f["id"], "severity": f["severity"], "title": f["title"],
-                                "detail": f["detail"][:600], "source": f["source"], "time": f["time"],
+        reserve, rest = left * 2 // 5, []
+        for f in _spread(sus):
+            item = masker.deep({"id": f["id"], "severity": f["severity"], "title": _window(f["title"], 300),
+                                "detail": _window(f["detail"]), "source": f["source"], "time": f["time"],
                                 "techniques": f["techniques"], "tactic": f["tactic"] or "",
                                 "hardening_gap_only": f["posture"]})
-            size = len(json.dumps(item))
-            if size > left:
-                entry["findings_left_out"] += 1
+            size = len(json.dumps(item)) + 2
+            if size > left - reserve:
+                rest.append(f)
                 continue
             left -= size
             entry["findings"].append(item)
+        # What does not fit in full is listed by title. What does not fit at all is counted by severity and source.
+        if rest:
+            entry["findings_title_only"], dropped = [], {}
+            for f in rest:
+                item = masker.deep([f["id"], f["severity"], _window(f["title"], 100)])
+                size = len(json.dumps(item)) + 2
+                if size > left - 3000:
+                    entry["findings_left_out"] += 1
+                    k = "%s from %s" % (f["severity"], f["source"])
+                    dropped[k] = dropped.get(k, 0) + 1
+                    continue
+                left -= size
+                entry["findings_title_only"].append(item)
+            if dropped:
+                entry["left_out_by_kind"] = masker.deep(dict(sorted(dropped.items(), key=lambda x: -x[1])[:20]))
         out.append(entry)
     return out
 
@@ -1301,6 +1390,7 @@ def ask_claude(cases, question="", model=None, log=None):
         with open(log, "w", encoding="utf-8") as fh:
             json.dump(body, fh, indent=1)
     r = call_claude(body)
+    r["unknown_ids"] = check_citations(r["text"], cases)
     r["text"] = m.restore(r["text"])
     return r
 
@@ -1310,6 +1400,8 @@ def render_ai(r):
            "-" * 70, r["text"]]
     if r["incomplete"]:
         out.append("[The answer was cut off at the length limit.]")
+    if r.get("unknown_ids"):
+        out.append("[Check: this answer cites findings that do not exist in the case: %s]" % ", ".join(r["unknown_ids"][:10]))
     return "\n".join(out)
 
 
