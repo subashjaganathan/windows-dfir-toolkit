@@ -43,7 +43,7 @@
     DFIR Toolkit
 
 .VERSION
-    1.5
+    1.0
 #>
 
 param(
@@ -100,7 +100,7 @@ Import-Module (Join-Path $ToolkitRoot "Scripts\Infrastructure\Collection_Report.
 $Earlier = $null; $Again = @()
 if ($Recollect) {
     if (Test-Path -LiteralPath $Recollect -PathType Container) { $Earlier = Read-CollectionReport $Recollect }
-    if (-not $Earlier) { Write-Host "[!] There is no collection report in $Recollect. Give the folder of an earlier collection (made with v1.5 or later)." -ForegroundColor Red; exit 1 }
+    if (-not $Earlier) { Write-Host "[!] There is no collection report in $Recollect. Give the folder of an earlier collection (made with the current version)." -ForegroundColor Red; exit 1 }
     if ($Earlier.ChainOfCustody.Hostname -ne $env:COMPUTERNAME) { Write-Host "[!] That collection is from $($Earlier.ChainOfCustody.Hostname), this computer is $env:COMPUTERNAME. Run this on the same computer." -ForegroundColor Red; exit 1 }
     $Again = @(Get-CollectionGap $Earlier -WithSkipped:$WithSkipped)
     if (-not $Again.Count) { Write-Host "[+] Nothing is missing in $Recollect that can be collected again." -ForegroundColor Green; exit 0 }
@@ -194,7 +194,7 @@ if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction Silentl
 # (each creation writes copy-on-write data to the evidence volume); removed before the manifest.
 $env:DFIR_ORCHESTRATED = "1"
 $__DFIRRaw = Join-Path $ToolkitRoot "Scripts\Infrastructure\DFIR_RawAcquisition.psm1"
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.5" }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.0" }
 
 $CaseNumber   = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd-HHmmss)" }
 $Investigator = if ($env:DFIR_INV)  { $env:DFIR_INV  } else { $env:USERNAME }
@@ -217,7 +217,7 @@ function Write-MasterLog {
 # Banner
 Clear-Host
 Write-Host "+==============================================================+" -ForegroundColor Magenta
-Write-Host "|       WINDOWS DFIR TOOLKIT v1.5 -- IR COLLECTION            |" -ForegroundColor Magenta
+Write-Host "|       WINDOWS DFIR TOOLKIT v1.0 -- IR COLLECTION            |" -ForegroundColor Magenta
 Write-Host "|          Advanced Forensic Evidence Collector                |" -ForegroundColor Magenta
 Write-Host "+==============================================================+" -ForegroundColor Magenta
 

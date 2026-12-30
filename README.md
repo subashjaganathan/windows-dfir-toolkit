@@ -10,6 +10,9 @@ data and the files that matter, checks them for signs of an attack, and reports 
 It runs on the PowerShell that ships with Windows, from a USB drive if needed. Nothing is installed, and no internet
 connection is required.
 
+> **Evidence collected before 30 December 2026?** Older releases copied the SAM and SECURITY registry files as they are.
+> Treat that evidence as containing password hashes.
+
 ## How it works
 
 | Stage | What happens |
@@ -62,9 +65,14 @@ not copied. With written permission, `-SealSensitive` copies them into one encry
 
 ## USB kit
 
-`USB_Kit\Make-UsbKit.ps1` puts this toolkit, the [Linux DFIR Toolkit](https://github.com/subashjaganathan/linux-dfir-toolkit)
-and the memory tools on one USB drive. The kit checks its own files before and after each collection.
-See the [guide](docs/guide.md#usb-kit).
+To work from a USB drive, prepare two empty drives on a clean computer: `E:` for the tools, `F:` for the evidence.
+
+```powershell
+.\USB_Kit\Make-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\ -GetMemoryTools
+```
+
+On the computer to be examined, start `START-WINDOWS.cmd`. The kit checks its own files before and after each
+collection. See the [guide](docs/guide.md#usb-kit).
 
 ## Limitations
 

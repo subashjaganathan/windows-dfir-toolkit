@@ -43,7 +43,7 @@ try {
     Is 'file is gone' '' (Get-ScriptSigner "$T\none.ps1" $Part)
 
     # The report counts scripts, not how often they were loaded
-    $Coc = @{ CaseNumber = 'FA'; Hostname = 'PC1'; CollectedAt = '2026-12-30T10:00:00Z'; ToolVersion = '1.5' }
+    $Coc = @{ CaseNumber = 'FA'; Hostname = 'PC1'; CollectedAt = '2026-12-30T10:00:00Z'; ToolVersion = '1.0' }
     $Blocks = foreach ($i in 1..9) { @{ TimeCreated = "2026-12-30T09:00:0$i.0000000Z"; ScriptText = "made-up script $($i % 2)"; IsSuspicious = $true; RecordID = $i; UserSID = 'S-1' } }
     foreach ($e in @{ ArtifactType = 'RunningProcesses'; Data = @() }, @{ ArtifactType = 'PowerShellEventLog'; SuspiciousCount = 9; ScriptBlockEvents = $Blocks; LoggingConfig = @{} }) {
         $e.ChainOfCustody = $Coc; [IO.File]::WriteAllText("$T\$($e.ArtifactType)_PC1_20261230_100000.json", ($e | ConvertTo-Json -Depth 6))
