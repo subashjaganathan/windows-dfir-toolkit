@@ -46,6 +46,8 @@ Write-Host "[*] Staging   : $StageDir" -ForegroundColor Cyan
 # 1. Stage the toolkit content (exclude repo/dev cruft and the build output itself).
 $Include = @("Run_IR_Collection.ps1","Analyze-Evidence.ps1","hawk.ps1","Scripts","Tools","IOCs","README.md","LICENSE","DFIR_TOOLKIT_REFERENCE.txt")
 $PkgDir  = Join-Path $StageDir "pkg"
+# Left behind by the tests; it must be neither in the exe nor in the zip of the release.
+Remove-Item (Join-Path $RepoRoot "Tools\__pycache__") -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $PkgDir -Force | Out-Null
 foreach ($item in $Include) {
     $src = Join-Path $RepoRoot $item
