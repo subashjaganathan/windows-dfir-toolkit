@@ -13,6 +13,7 @@
 .MITRE_ATTCK
     T1136.001 - Create Account: Local Account
     T1078    - Valid Accounts
+    T1564.002 - Hide Artifacts: Hidden Users
     T1068    - Privilege Escalation
     T1021.001 - Remote Services: RDP
 
@@ -136,6 +137,38 @@ $GroupData = foreach ($Group in $Groups) {
 Write-Log "Local groups collected: $($GroupData.Count)"
 
 # =========================
+# Hidden accounts
+# Read from the account list itself, so a cleared Security log does not hide them.
+# =========================
+function Get-HiddenAccountFinding($Users, [string[]]$HiddenNames, [string[]]$AdminSids) {
+    foreach ($u in @($Users | Where-Object { $_ })) {
+        $name = "$($u.UserName)"; $why = @(); $strong = $false
+        $admin = $AdminSids -contains "$($u.SID)"; $listed = $HiddenNames -contains $name
+        # Windows 7 to 10 made HomeGroupUser$ itself, for home file sharing
+        if ($name.EndsWith('$') -and ($name -ne 'HomeGroupUser$' -or $admin)) { $strong = $true; $why += 'its name ends in $, which leaves it out of the "net user" list' }
+        if ($name -ne $name.Trim()) { $strong = $true; $why += 'its name begins or ends with a space, so it looks like another account' }
+        if ($listed) { $why += 'a registry setting hides it from the sign-in screen'; if ($admin) { $strong = $true } }
+        if (-not $why.Count) { continue }
+        $on = if ($u.Enabled) { 'enabled' } else { 'disabled' }
+        [PSCustomObject]@{
+            RuleId = 'LU-HIDDEN'; Severity = $(if ($strong) { 'HIGH' } else { 'MEDIUM' }); Category = 'Local accounts'
+            Title  = "Hidden user account: '$name'"
+            Detail = "The account is $on$(if ($admin) { ' and is an administrator' }): $($why -join '; '). Password last set: $(if ($u.PasswordLastSet) { $u.PasswordLastSet } else { 'never' }). Last sign-in: $(if ($u.LastLogon) { $u.LastLogon } else { 'none recorded' }). SID $($u.SID)."
+            MITRE  = @('T1564.002', 'T1136.001')
+            FirstSeenUtc   = $(if ($u.PasswordLastSet) { ([DateTimeOffset]::Parse($u.PasswordLastSet, [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime.ToString('o') })
+            Recommendation = 'Ask the owner of the computer who made this account. Some programs hide their own service account. If nobody knows it, disable it and check what it was used for.'
+        }
+    }
+}
+$HiddenKey   = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
+$HiddenNames = @()
+$k = Get-Item -LiteralPath $HiddenKey -ErrorAction SilentlyContinue
+if ($k) { $HiddenNames = @($k.GetValueNames() | Where-Object { "$($k.GetValue($_))" -eq '0' }) }
+$AdminSids = @($GroupData | Where-Object { $_.SID -eq 'S-1-5-32-544' } | ForEach-Object { $_.Members } | Where-Object { $_ } | ForEach-Object { "$($_.SID)" })
+$Findings  = @(Get-HiddenAccountFinding $UserData $HiddenNames $AdminSids)
+Write-Log "Hidden accounts: $($Findings.Count)"
+
+# =========================
 # Unified Evidence Schema
 # =========================
 $JsonFile = "$BasePath\Local_Users_Groups_${Hostname}_${Timestamp}.json"
@@ -149,8 +182,10 @@ $Evidence = [PSCustomObject]@{
     ToolVersion=$Global:DFIR_ToolVersion
     UserCount    = $UserData.Count
     GroupCount   = $GroupData.Count
-    Users        = $UserData
-    Groups       = $GroupData
+    Users        = @($UserData)
+    Groups       = @($GroupData)
+    HiddenFromSignIn = $HiddenNames
+    Findings     = $Findings
 }
 
 $Evidence | ConvertTo-Json -Depth 6 |
@@ -173,7 +208,7 @@ $Hash = Get-FileHash -Path $JsonFile -Algorithm SHA256
 Write-Log "SHA256 hash generated"
 
 Write-Host "[+] Local users and groups collection completed" -ForegroundColor Green
-Write-Host "    Users : $($UserData.Count) | Groups: $($GroupData.Count)"  -ForegroundColor Cyan
+Write-Host "    Users : $($UserData.Count) | Groups: $($GroupData.Count) | Hidden accounts: $($Findings.Count)"  -ForegroundColor Cyan
 Write-Host "[+] JSON Output  : $JsonFile"  -ForegroundColor Green
 Write-Host "[+] Hash Output  : $HashFile"  -ForegroundColor Green
 Write-Host "[+] Execution Log: $LogFile"   -ForegroundColor Green

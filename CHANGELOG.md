@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The AI assistant sees a fair choice of the evidence: many repeated alerts, or many from one source, no longer push the
+  other findings out. What was left out is counted and named, and answers that cite an unknown finding get a warning.
+- Names, addresses and passwords are also masked inside URL and Base64 text before anything goes to an AI assistant.
+- Hidden user accounts are now a finding: names that end in `$` or have a space at either end, and accounts that a
+  registry setting keeps off the sign-in screen. This reads the account list, so it works after the logs were cleared.
+- Fixed: PowerShell transcripts and WSL history could run for many minutes and save nothing.
 - New phase `Deleted_Files`: reads the NTFS file table from the disk, lists deleted files and recovers those whose space
   is still free. Every file says whether it is whole, in part or overwritten. Works on a disk image with `-ImagePath`.
 - New phase `Raw_Artifacts`: keeps the original files behind the findings (scheduled tasks, WMI repository, jump lists,
