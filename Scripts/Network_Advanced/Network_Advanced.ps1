@@ -92,7 +92,8 @@ $SuspiciousDomains = @($DomainCache | Where-Object {
 
 # Network adapter config including WPAD
 $AdapterDetails = @(Get-NetAdapter -ErrorAction SilentlyContinue | ForEach-Object {
-    $Config = Get-NetIPConfiguration -InterfaceIndex $_.ifIndex -ErrorAction SilentlyContinue
+    # Can end with an error of its own when two adapters share a number: the adapter itself still counts.
+    $Config = $(try { Get-NetIPConfiguration -InterfaceIndex $_.ifIndex -ErrorAction Stop } catch { $null })
     [PSCustomObject]@{
         Name         = $_.Name
         Status       = $_.Status
