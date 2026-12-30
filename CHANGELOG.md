@@ -18,6 +18,7 @@
 - Collecting again does not copy a second time what the first collection saved and what has not changed since.
 - Copies keep the original times, and each has its SHA-256 and all times in `Raw_Artifacts_Files_*.tsv`.
 - The network recording ends about 7 minutes sooner: Windows no longer builds a support file nobody needs.
+- System information is no longer lost when Windows cannot read its own network settings (seen with virtual switches).
 - The first snapshot also saves the DNS cache, connections to shares, shared folders, drivers and startup commands.
 - New option `-DiskImage` makes a full image of a disk at the end of the collection.
 - **The order now follows NIST SP 800-86 and RFC 3227.** A new first step saves connections, sessions, neighbours and
