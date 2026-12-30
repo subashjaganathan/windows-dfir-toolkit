@@ -424,6 +424,25 @@ $TotalScripts = 0
 foreach ($V in $ExecutionPlan.Values) { $TotalScripts += $V.Count }
 $Completed = 0; $Failed = 0; $Skipped = 0
 
+# A click into the console window selects text, and Windows then stops every program that writes there.
+$ConsoleMode = $null
+try {
+    Add-Type -Namespace HawkConsole -Name Native -ErrorAction Stop -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int n);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool GetConsoleMode(System.IntPtr h, out uint m);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr h, uint m);
+'@
+    $Mode = [uint32]0; $ConsoleIn = [HawkConsole.Native]::GetStdHandle(-10)
+    if ([HawkConsole.Native]::GetConsoleMode($ConsoleIn, [ref]$Mode)) {
+        $ConsoleMode = $Mode
+        [void][HawkConsole.Native]::SetConsoleMode($ConsoleIn, [uint32](($Mode -band 0xFFFFFFBFL) -bor 0x80))
+    }
+} catch { Write-MasterLog "The window can still be paused by a click into it: $($_.Exception.Message)" "WARN" }
+
+# A Windows query that never answers must not hold up everything after it. The report names the step.
+$CimSeconds = 180; if ($env:DFIR_QUERY_SECONDS -match '^[1-9]\d{0,4}$') { $CimSeconds = [int]$env:DFIR_QUERY_SECONDS }
+$global:PSDefaultParameterValues['Get-CimInstance:OperationTimeoutSec'] = $CimSeconds
+
 # Runs one script and judges it by what it left behind, not only by whether it threw.
 function Invoke-CollectionScript([string]$PhaseName, [string]$ScriptName, [string]$ScriptFile) {
     Write-MasterLog "Running: $ScriptName"
@@ -677,4 +696,6 @@ Write-MasterLog "=== COMPLETE | $Completed OK | $Failed Failed | Runtime: ${Tota
 
 $ExitCode = if ($env:DFIR_PACKAGE -ne "0" -and -not $PackagePath) { 3 } elseif ($Failed -gt 0) { 2 } else { 0 }
 Write-MasterLog "Exit code: $ExitCode (0 complete, 2 partial, 3 packaging failed)"
+$global:PSDefaultParameterValues.Remove('Get-CimInstance:OperationTimeoutSec')
+if ($null -ne $ConsoleMode) { [void][HawkConsole.Native]::SetConsoleMode($ConsoleIn, ($ConsoleMode -bor 0x80)) }
 exit $ExitCode

@@ -239,6 +239,8 @@ function Stop-CollectionStep {
     $i = $Step.Item; $why = [System.Collections.Generic.List[object]]::new()
     $i.DurationSec = [math]::Round($i.DurationSec + $Step.Watch.Elapsed.TotalSeconds, 1)
     $denied = @($global:Error | Where-Object { $_.CategoryInfo.Category -eq 'PermissionDenied' -or $_.Exception -is [UnauthorizedAccessException] })
+    $late = @($global:Error | Where-Object { $_.FullyQualifiedErrorId -like 'HRESULT 0x40004,*' })
+    if ($late.Count) { $why.Add((New-Reason 'part' "Windows did not answer $($late.Count) question(s) of this step in time." 'Restart the Windows Management Instrumentation service or wait until the computer is less busy, then collect this item again.')) }
     $base = $Report.BasePath
     $new = @(); $logs = @{}
     foreach ($e in (Get-TopNames $base).GetEnumerator()) {

@@ -79,6 +79,14 @@ try {
     [IO.File]::WriteAllText("$work\far\$($other.Name)", [IO.File]::ReadAllText($other.FullName).Replace("`"$env:COMPUTERNAME`"", '"OTHER-PC"'))
     Assert 'the collection of another computer is refused' ((Run @('-Recollect', "$work\far")) -eq 1)
 
+    # -- Windows does not answer --
+    [IO.File]::WriteAllText($arp, "Get-CimInstance -Query `"SELECT * FROM CIM_DataFile WHERE Extension='zzq'`" -ErrorAction SilentlyContinue`r`n" + $good)
+    $env:DFIR_QUERY_SECONDS = '1'
+    try { $c = Run @('-Recollect', "$work\one", '-OutputPath', "$work\late") } finally { Remove-Item Env:\DFIR_QUERY_SECONDS }
+    $l = (Read-CollectionReport "$work\late").Items | Where-Object Id -eq 'ARP_Entries'
+    Assert 'a query without an answer ends, and the report says so' ($l.Status -eq 'Partly' -and "$($l.Reasons.Text)" -match 'did not answer') "(exit $c, $($l.Status), $($l.Reasons.Text))"
+    [IO.File]::WriteAllText($arp, $good)
+
     # -- An interrupted run, and an image --
     New-Item -ItemType Directory "$work\cut" | Out-Null
     $r.Items | Where-Object Id -eq 'DNS_Cache' | ForEach-Object { $_.Status = 'NotStarted' }

@@ -27,6 +27,8 @@
 - **Fixed: the DCSync and Kerberoasting checks stopped with an error** as soon as there were events to check, so they
   could not report either attack.
 - The coverage section of the IR report no longer shows a failed memory copy as collected.
+- **Fixed: a click into the window could pause a collection** until a key was pressed. A Windows query that never answers
+  is now given up after 3 minutes, and the report names the step.
 - Tests that stop in the middle now count as failed.
 - The AI assistant sees a fair choice of the evidence: many repeated alerts, or many from one source, no longer push the
   other findings out. What was left out is counted and named, and answers that cite an unknown finding get a warning.
