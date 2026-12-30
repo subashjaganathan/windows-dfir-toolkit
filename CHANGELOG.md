@@ -9,6 +9,8 @@
   registry setting keeps off the sign-in screen. This reads the account list, so it works after the logs were cleared.
 - **Fixed: a USB kit made with v1.4 had no log rules**, so a collection from the stick skipped them on Windows and
   Linux. Make the kit again. Logs collected with the old kit can still be checked with `hawk.ps1 logs`.
+- Fewer false alarms: the collector no longer reports two of its own commands as abuse of Windows programs, a script that
+  is logged many times counts once, and scripts of installed, signed software are listed but not counted as suspicious.
 - Fixed: PowerShell transcripts and WSL history could run for many minutes and save nothing.
 - New phase `Deleted_Files`: reads the NTFS file table from the disk, lists deleted files and recovers those whose space
   is still free. Every file says whether it is whole, in part or overwritten. Works on a disk image with `-ImagePath`.

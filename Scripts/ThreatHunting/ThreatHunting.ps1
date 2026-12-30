@@ -167,7 +167,7 @@ $LOLBASBins = @("certutil","mshta","regsvr32","rundll32","msiexec","wscript","cs
 
 # High-signal abuse argument patterns (evidence of proxy execution / download).
 $LOLBASAbuse = @(
-    'certutil(\.exe)?\b.*(-urlcache|-decode|-encode|-f\s+-split|-verifyctl)',
+    'certutil(\.exe)?\b.*(-urlcache|-decode|-encode|-f\s+-split|-verifyctl\b.*(https?:|\\\\))',
     'regsvr32(\.exe)?\b.*(/i:http|scrobj\.dll|/u\s+/n\s+/i:)',
     'rundll32(\.exe)?\b.*(javascript:|vbscript:|,Control_RunDLL\s+http|url\.dll,|shell32\.dll,ShellExec)',
     'mshta(\.exe)?\b.*(http|https|javascript:|vbscript:)',
@@ -220,6 +220,9 @@ foreach ($rec in $ExecRecords) {
     if ($rec.CommandLine) {
         foreach ($pat in $LOLBASAbuse) { if ($rec.CommandLine -match $pat) { $abusePat = $pat; break } }
     }
+
+    # Lateral_Movement.ps1 reads the WinRM settings with Windows' own script. Only this exact command is skipped.
+    if ($rec.CommandLine -match '^\s*"?([A-Z]:\\Windows\\System32\\)?cscript(\.exe)?"?\s+//nologo\s+"[A-Z]:\\Windows\\System32\\winrm\.vbs"\s+get\s+winrm/config\s*$') { continue }
 
     # Flag only on a matched abuse pattern, or a LOLBAS binary run from a non-system path.
     if ($abusePat -or -not $inSystem) {

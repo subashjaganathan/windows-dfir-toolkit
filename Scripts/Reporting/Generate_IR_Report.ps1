@@ -416,6 +416,9 @@ function Get-Proof($Rows, [string]$Artifact, [scriptblock]$Text, [scriptblock]$W
 $DefProof  = Get-Proof @($DefData.DefenderEvents | Where-Object { $_.EventID -in 5001,5004,5010,5012,2002 }) 'Defender log' { "event $($_.EventID) $($_.Message)" }
 $KillProof = Get-Proof $Evidence["Backup_VSS_Deep"].VSSDeletionCommands 'Security log' { "$($_.CommandLine)" } { $_.SubjectUser }
 $LogProof  = Get-Proof $AFData.LogClearing 'Event log' { "$($_.Log) log cleared (event $($_.EventID))" } { $_.ClearedBy }
+$LolProof  = Get-Proof @($THData.LOLBASHits | Where-Object { $_ }) 'Windows program' { "$($_.CommandLine)" } { $_.Source }
+# The same script is logged again each time a program loads it. Count scripts, not loads.
+$PSDiffer  = @($PSLog.ScriptBlockEvents | Where-Object { $_.IsSuspicious } | ForEach-Object { "$($_.ScriptText)" } | Sort-Object -Unique).Count
 $PSProof   = Get-Proof @($PSLog.ScriptBlockEvents | Where-Object { $_.IsSuspicious }) 'PowerShell log' { $t = "$($_.ScriptText)"; "record $($_.RecordID): $($t.Substring(0, [Math]::Min(160, $t.Length)))" } { $_.UserSID }
 
 # Critical
@@ -441,7 +444,7 @@ if ($BruteForce -gt 0)  { Add-Risk "Credential Access" "$BruteForce source IP(s)
 # High
 if ($UnsignedDrvs -gt 0){ Add-Risk "Defense Evasion" "$UnsignedDrvs unsigned kernel driver(s) running" "HIGH" 25 "Investigate unsigned drivers - potential rootkit or malicious driver" "T1014" }
 if ($AFHighOther -gt 0) { Add-Risk "Anti-forensics" "$AFHighOther sign(s) that logs or script checks were switched off" "HIGH" 20 "Review the disabled log channels and the AMSI state" "T1685" }
-if ($LOLBASHits -gt 0)  { Add-Risk "Execution" "$LOLBASHits LOLBAS binary abuse event(s) in event logs" "HIGH" 20 "Review event logs for context around each LOLBAS execution" "T1218" }
+if ($LOLBASHits -gt 0)  { Add-Risk "Execution" "$LOLBASHits LOLBAS binary abuse event(s) in event logs" "HIGH" 20 "Review event logs for context around each LOLBAS execution" "T1218" -When $LolProof.When -Detail $LolProof.Detail }
 if ($COMHijacks -gt 0)  { Add-Risk "Persistence" "$COMHijacks COM hijacking candidate(s) in HKCU" "HIGH" 20 "Review HKCU\Software\Classes\CLSID for unauthorized entries" "T1546.015" }
 if ($UACDisabled)       { Add-Risk "Privilege Escalation" "UAC is disabled - no elevation barrier" "HIGH" 20 "Re-enable UAC via Group Policy or registry" "T1548.002" -Class "Posture" }
 if ($SuspPipes -gt 0)   { Add-Risk "Command and Control" "$SuspPipes suspicious named pipe(s) matching C2 patterns" "HIGH" 15 "Investigate named pipes matching known C2 framework patterns (Cobalt Strike etc)" "T1071" }
@@ -458,7 +461,7 @@ if ($AFMed -gt 0)        { Add-Risk "Anti-forensics" "$AFMed anti-forensic confi
 if ($HighPers -gt 0)     { Add-Risk "Persistence" "$HighPers high-risk deep registry persistence entries" "MEDIUM" 10 "Review SSP, time providers, port monitors, logon scripts" "T1547" }
 if ($SuspDLLs -gt 0)     { Add-Risk "Defense Evasion" "$SuspDLLs suspicious DLL(s) loaded from non-standard paths" "MEDIUM" 10 "Investigate DLLs from TEMP/AppData into system processes" "T1574" }
 if ($SuspTasks -gt 0)    { Add-Risk "Persistence" "$SuspTasks suspicious scheduled task(s) with encoded/download commands" "MEDIUM" 10 "Review and remove unauthorized scheduled tasks" "T1053.005" }
-if ($SuspPS -gt 0)       { Add-Risk "Execution" "$SuspPS suspicious PowerShell script block(s) logged" "MEDIUM" 10 "Review PowerShell event log for malicious command patterns" "T1059.001" -When $PSProof.When -Detail $PSProof.Detail }
+if ($SuspPS -gt 0)       { Add-Risk "Execution" "$PSDiffer different suspicious PowerShell script block(s) logged, $SuspPS time(s) in all" "MEDIUM" 10 "Review PowerShell event log for malicious command patterns" "T1059.001" -When $PSProof.When -Detail $PSProof.Detail }
 if ($FailedLogons -gt 5) { Add-Risk "Credential Access" "$FailedLogons failed logon attempts recorded" "MEDIUM" 5 "Investigate source of failed logons - possible credential stuffing" "T1110" -Class "Posture" }
 
 # Correlated attack chains (Correlation_Engine.ps1). Each joins >= 2 independent artifacts,

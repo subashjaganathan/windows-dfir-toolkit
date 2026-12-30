@@ -2475,6 +2475,19 @@ class _UiHandler(BaseHTTPRequestHandler):
         else:
             self._send(404, "Not found", "text/plain; charset=utf-8")
 
+    def _let_go(self):
+        """Closing while the browser still sends cuts the connection, and the answer is lost.
+        Read on for at most three seconds and keep nothing."""
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(1)
+            end = time.monotonic() + 3
+            while time.monotonic() < end and self.connection.recv(1 << 16):
+                pass
+        except OSError:
+            pass
+
     def do_POST(self):
         try:
             size = int(self.headers.get("Content-Length") or 0)
@@ -2486,6 +2499,7 @@ class _UiHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._send(403 if 0 <= size <= limit else 413, json.dumps(
                 {"error": "Not allowed." if 0 <= size <= limit else "This file is too large for the page (limit 256 MB)."}))
+            self._let_go()
             return
         body = self.rfile.read(size)
         try:
