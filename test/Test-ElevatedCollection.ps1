@@ -166,6 +166,9 @@ try {
     Assert 'the original settings file is unchanged' ((Get-FileHash $ntu -Algorithm SHA256).Hash -eq $before)
     Assert 'no copy stays loaded' (@([Microsoft.Win32.Registry]::Users.GetSubKeyNames() | Where-Object { $_ -like 'DFIR_*' }).Count -eq 0)
     Assert 'no copy stays on disk' (@(Get-ChildItem $out, $env:TEMP -Filter '_usersettings_*' -Directory -ErrorAction SilentlyContinue).Count -eq 0)
+} catch {
+    # A crash is a failure too. Without this the summary below would say that all is well.
+    $fail++; Write-Host "  [FAIL] the test itself stopped: $_ ($($_.InvocationInfo.ScriptLineNumber))" -ForegroundColor Red
 } finally {
     & reg.exe unload HKU\HawkVictim 2>&1 | Out-Null
     Remove-Item $pl -Recurse -Force -ErrorAction SilentlyContinue
@@ -213,6 +216,9 @@ try {
     Assert 'image of a mounted volume made and checked' ($LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $work 'image.log') -Raw) -match 'image matches')
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tools\Disk_Image.ps1') -Source "$($dl):" -OutputPath "$($dl):\x" *> (Join-Path $work 'image2.log')
     Assert 'an image is never written to the disk it is made of' ($LASTEXITCODE -ne 0 -and -not (Get-ChildItem "$($dl):\x" -Filter *.dd -ErrorAction SilentlyContinue))
+} catch {
+    # A crash is a failure too. Without this the summary below would say that all is well.
+    $fail++; Write-Host "  [FAIL] the test itself stopped: $_ ($($_.InvocationInfo.ScriptLineNumber))" -ForegroundColor Red
 } finally { & fsutil.exe behavior set DisableDeleteNotify NTFS $trimWas | Out-Null; [void](Invoke-Diskpart "select vdisk file=`"$vhd`"", 'detach vdisk') }
 }
 
@@ -262,6 +268,9 @@ Assert 'CLM: exit 4' ($LASTEXITCODE -eq 4) "(exit $LASTEXITCODE)"
 Assert 'CLM: nothing written' (-not (Test-Path $out3))
 
 $done = $true
+} catch {
+    # A crash is a failure too. Without this the summary below would say that all is well.
+    $fail++; Write-Host "  [FAIL] the test itself stopped: $_ ($($_.InvocationInfo.ScriptLineNumber))" -ForegroundColor Red
 } finally {
     if (-not $done) { Write-Host '  [FAIL] the test stopped before the end' -ForegroundColor Red; $fail++ }
     if ($fail -and $ResultPath) {

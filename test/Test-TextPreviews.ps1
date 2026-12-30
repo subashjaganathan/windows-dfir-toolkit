@@ -34,6 +34,9 @@ try {
         $per = $f.Length / [Math]::Max(1, $d.TranscriptCount); Check 'under 20 KB for each transcript' ($per -lt 20KB) "($([int]$per) bytes)"
     }
     Write-Host ("  {0:N1} seconds" -f $clock.Elapsed.TotalSeconds)
+} catch {
+    # A crash is a failure too. Without this the summary below would say that all is well.
+    $fail++; Write-Host "  [FAIL] the test itself stopped: $_ ($($_.InvocationInfo.ScriptLineNumber))" -ForegroundColor Red
 } finally { foreach ($x in $out, $in) { if ($x -like '*hawktext*') { Remove-Item -LiteralPath $x -Recurse -Force -ErrorAction SilentlyContinue } } }
 # Any collector that keeps whole lines from Get-Content in its evidence has the same fault
 $bad = foreach ($s in Get-ChildItem "$root\Scripts" -Recurse -Filter *.ps1) {

@@ -162,6 +162,14 @@ def _load_linux(path, docs):
     latest = {}
     for name, doc in docs:                       # names sort by time stamp
         latest[doc["collector"]] = doc
+    report = latest.pop("collection_report", None) or {}
+    for item in report.get("items") or []:
+        if isinstance(item, dict) and item.get("status") in ("Failed", "NotStarted", "Partly"):
+            why = [str(r.get("text")) for r in item.get("reasons") or []
+                   if isinstance(r, dict) and r.get("kind") in ("fail", "part")]
+            case["notes"].append(_clean("%s: %s. %s" % (
+                "Collected only in part" if item["status"] == "Partly" else "Not collected",
+                item.get("name"), " ".join(why) or "The collection stopped before it."), 400))
     for collector, doc in latest.items():
         coc = doc.get("chain_of_custody") or {}
         case["host"] = case["host"] or _clean(coc.get("hostname") or coc.get("host"), 120)
@@ -514,6 +522,8 @@ def _load(path):
             continue
         if isinstance(doc, dict) and "collector" in doc and "findings" in doc:
             linux.append((name, doc))
+        elif isinstance(doc, dict) and doc.get("report_type") == "collection_report":
+            linux.append((name, dict(doc, collector="collection_report")))
         elif isinstance(doc, dict) and "ArtifactType" in doc:
             windows.append((name, doc))
         elif isinstance(doc, dict) and "verdict" in doc and "findings" in doc:

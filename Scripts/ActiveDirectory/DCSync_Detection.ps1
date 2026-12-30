@@ -71,7 +71,7 @@ try {
         }
 
         # Skip computer accounts and MSOL/AAD sync accounts (legitimate replication)
-        $IsLegitimate = ($SubjectUser -match "\$$" -or $SubjectUser -match "^MSOL_|^AADConnect|^AAD_|^AzureAD" -or $SubjectUser -match "^krbtgt")
+        $IsLegitimate = ($SubjectUser -match '\$$' -or $SubjectUser -match "^MSOL_|^AADConnect|^AAD_|^AzureAD" -or $SubjectUser -match "^krbtgt")
 
         if ($MatchedGUIDs.Count -gt 0) {
             $ReplicationEvent = [PSCustomObject]@{

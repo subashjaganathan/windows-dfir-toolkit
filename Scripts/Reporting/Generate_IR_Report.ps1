@@ -364,6 +364,23 @@ $CovRows = foreach ($a in $ArtifactCatalog) {
     else                                        { $status="Collected"; $empty=(Test-ArtifactEmpty $present) }
     [PSCustomObject]@{ Name=$a.N; Cat=$a.C; Status=$status; Empty=$empty }
 }
+# The collection report judged each item by what it left behind. A file alone does not mean success:
+# a failed memory copy also writes one. So its word counts more than the presence of a file.
+if ($Evidence.Contains('CollectionReport')) {
+    foreach ($row in $CovRows) {
+        $types = @(($ArtifactCatalog | Where-Object { $_.N -eq $row.Name } | Select-Object -First 1).T)
+        $it = @($Evidence['CollectionReport'].Items | Where-Object { @($_.Types | Where-Object { $_ -in $types }).Count })
+        if (-not $it.Count) { continue }
+        $why = (@($it[0].Reasons | Where-Object { $_.Kind -in 'fail', 'part', 'here' } | ForEach-Object { $_.Text }) -join ' ')
+        $row | Add-Member Why $why -Force
+        switch ("$($it[0].Status)") {
+            'Failed'     { $row.Status = 'Missing' }
+            'NotStarted' { $row.Status = 'Missing' }
+            'Skipped'    { $row.Status = 'Skipped' }
+            'Partly'     { if ($row.Status -eq 'Collected') { $row.Empty = $false; $row | Add-Member Partly $true -Force } }
+        }
+    }
+}
 $CovTotal     = $CovRows.Count
 $CovCollected = @($CovRows | Where-Object { $_.Status -eq "Collected" }).Count
 $CovWithData  = @($CovRows | Where-Object { $_.Status -eq "Collected" -and -not $_.Empty }).Count
@@ -1030,6 +1047,8 @@ $CovCatRows = ($CovRows | Group-Object Cat | Sort-Object @{E={($_.Group|Where-Ob
 $CovChips = ($CovRows | Sort-Object Cat,Name | ForEach-Object {
     if ($_.Status -eq "Collected" -and $_.Empty) {
         $col="#64748b"; $tag="o"; $suffix=" (empty)"; $state="Collected (no records)"
+    } elseif ($_.Partly) {
+        $col="#b45309"; $tag="+"; $suffix=" (partly)"; $state="Collected in part"
     } elseif ($_.Status -eq "Collected") {
         $col="#15803d"; $tag="+"; $suffix="";         $state="Collected"
     } elseif ($_.Status -eq "Skipped") {
@@ -1037,7 +1056,7 @@ $CovChips = ($CovRows | Sort-Object Cat,Name | ForEach-Object {
     } else {
         $col="#991b1b"; $tag="x"; $suffix="";         $state="Not collected"
     }
-    "<span class='cov-chip' style='border-color:$col;color:$col' title='$(HtmlEnc $_.Cat) - $state'>$tag $(HtmlEnc $_.Name)$suffix</span>"
+    "<span class='cov-chip' style='border-color:$col;color:$col' title='$(HtmlEnc "$($_.Cat) - $state$(if ($_.Why) { ": $($_.Why)" })")'>$tag $(HtmlEnc $_.Name)$suffix</span>"
 }) -join ""
 
 $CoverageSection = @"

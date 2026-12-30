@@ -219,6 +219,9 @@ try {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-OutputQuality.ps1') -EvidencePath $qTmp -Quiet
     if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] evidence quality ($LASTEXITCODE check(s))" -ForegroundColor Red }
     else { Write-Host '  [PASS] evidence quality: no silent data loss detected' -ForegroundColor Green }
+} catch {
+    # A crash is a failure too. Without this the summary below would say that all is well.
+    $fails++; Write-Host "  [FAIL] the test itself stopped: $_ ($($_.InvocationInfo.ScriptLineNumber))" -ForegroundColor Red
 } finally {
     $env:DFIR_OUTPUT = $prevOut
     Remove-Item $qTmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -235,7 +238,7 @@ else { Write-Host '  [PASS] correlation engine' -ForegroundColor Green }
 
 # ---------------------------------------------------------------------------
 Section 'Program history and activity traces (planted evidence, damaged files)'
-foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1', 'Test-RawEvidence.ps1', 'Test-ThreatScore.ps1', 'Test-LogRules.ps1', 'Test-TextPreviews.ps1', 'Test-HiddenAccounts.ps1', 'Test-FalseAlarms.ps1') {
+foreach ($t in 'Test-ProgramHistory.ps1', 'Test-ActivityTraces.ps1', 'Test-RawEvidence.ps1', 'Test-ThreatScore.ps1', 'Test-LogRules.ps1', 'Test-TextPreviews.ps1', 'Test-HiddenAccounts.ps1', 'Test-FalseAlarms.ps1', 'Test-CollectionReport.ps1') {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $t)
     if ($LASTEXITCODE -ne 0) { $fails++; Write-Host "  [FAIL] $t ($LASTEXITCODE assertion(s))" -ForegroundColor Red }
     else { Write-Host "  [PASS] $t" -ForegroundColor Green }
