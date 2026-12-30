@@ -8,7 +8,7 @@ Script list, coverage tables, output layout and troubleshooting. Start with the 
 - [Volatile Data Coverage](#volatile-data-coverage)
 - [Non-Volatile Data Coverage](#non-volatile-data-coverage)
 - [Order of Volatility](#order-of-volatility)
-- [Standards Coverage](#standards-coverage)
+- [Standards](#standards)
 - [AI Attack Detection](#ai-attack-detection)
 - [MITRE ATT&CK Coverage](#mitre-attck-coverage)
 - [Output Structure](#output-structure)
@@ -104,8 +104,8 @@ $env:DFIR_DAYS = "30"
 ```
 
 A fast first look: running processes, network state, event logs, persistence, accounts,
-lateral movement and defence status, plus the reports. It leaves out the RAM image,
-pagefile, loaded DLLs, `$MFT`, registry hives, browsers and packet capture, so follow up with a full
+lateral movement and defence status, the registry files, `$MFT` and priority 1 of the path list, plus
+the reports. It leaves out the RAM image, pagefile, loaded DLLs, browsers and packet capture, so follow up with a full
 run if the host turns out to matter. `-Phase` takes priority over `-Profile`.
 
 ### Single Phase
@@ -261,7 +261,7 @@ Uses `netsh trace start capture=yes` with no explicit ETW providers. Specifying 
 | Registry_Execution_Artifacts | BAM, UserAssist, ShimCache, MRU lists | Prove execution of deleted files | Anti-forensics, deleted tool execution |
 | Registry_Deep_Persistence | IFEO, SSP, AppCert DLLs, Port Monitors, Time Providers, Shellbags | Find advanced persistence missed by standard tools | Accessibility backdoors, DLL hijacking, credential capture |
 | GPO_Cache_Scripts | Applied GPO logon scripts from SYSVOL cache | Detect attacker-modified group policy scripts | GPO abuse, domain-wide persistence |
-| Registry_Hive_Export | Raw SYSTEM, SOFTWARE, SAM, SECURITY, Amcache, and per-user NTUSER/UsrClass hives | Enable offline parsing with RegRipper/Registry Explorer; offline password-hash analysis | Registry-based persistence, credential theft, anti-forensics |
+| Registry_Hive_Export | Raw SYSTEM, SOFTWARE, Amcache, and per-user NTUSER/UsrClass hives | Enable offline parsing with RegRipper/Registry Explorer | Registry-based persistence, credential theft, anti-forensics |
 
 ### Defense Evasion (4 scripts)
 
@@ -333,7 +333,7 @@ skipped. The volume holding the evidence output is skipped. A file so fragmented
 disk image).
 
 **How registry hives are acquired:** from the same fresh shadow copy, byte-for-byte, **with
-their `.LOG1`/`.LOG2` transaction logs** (SYSTEM, SOFTWARE, SAM, SECURITY, DEFAULT, Amcache,
+their `.LOG1`/`.LOG2` transaction logs** (SYSTEM, SOFTWARE, DEFAULT, Amcache,
 and NTUSER/UsrClass for every ProfileList profile). A raw copy keeps deleted keys/values in
 free cells and lets Registry Explorer / RECmd replay a dirty hive. Only if no shadow can be
 created does the toolkit fall back to `reg save`, and those files are labelled
@@ -448,7 +448,7 @@ removed at the end of the run; the IDs are recorded in the manifest (`ShadowCopi
 
 ## Volatile Data Coverage
 
-Volatile data exists only in live system memory and is lost on reboot. The toolkit collects it first, following RFC 3227 order of volatility. "Read" means the values are taken apart and checked by rules. "Copied" means the raw file is saved for another tool.
+Volatile data exists only in live system memory and is lost on reboot. The toolkit collects it first, see [Order of Volatility](#order-of-volatility). "Read" means the values are taken apart and checked by rules. "Copied" means the raw file is saved for another tool.
 
 | # | Volatile Artifact | Script | Coverage |
 |---|------------------|--------|---------|
@@ -467,7 +467,7 @@ Volatile data exists only in live system memory and is lost on reboot. The toolk
 | 13 | Active logon sessions | Logon_Sessions_Deep | Full |
 | 14 | Live scheduled task states | Scheduled_Tasks | Full |
 | 15 | Active service states | Windows_Services | Full |
-| 16 | Routing table | Activity_Traces | Full |
+| 16 | Routing table | Live_State, Activity_Traces | Full |
 | 17 | Current clipboard | Activity_Traces | Kind of content; text only when it is a command, path or link |
 
 ## Non-Volatile Data Coverage
@@ -590,46 +590,35 @@ No tool collects everything. Know these gaps before you say "nothing was found":
 
 ## Order of Volatility
 
-The master runner follows RFC 3227 order of volatility in execution sequence:
+What disappears first is taken first. NIST SP 800-86 (5.2.1.3) gives this order for live data: network connections, login
+sessions, memory, running processes, open files, network configuration, system time. RFC 3227 (2.1) names the routing
+table, ARP cache, process table and memory before temporary files and the disk.
 
-```
-1.  System state and baseline      (System_Info)
-2.  Network connections            (Network_Connections, ARP, DNS)
-3.  Live network traffic           (Network_Packet_Capture)
-4.  Running processes              (Running_Processes)
-5.  Memory                         (Named_Pipes, Loaded_DLLs, RAM_Dump)
-6.  Event logs                     (Security, System, PowerShell, Raw EVTX)
-7.  Persistence mechanisms         (Run Keys, Tasks, Services, WMI)
-8.  Registry artifacts             (Execution history, deep persistence)
-9.  File system                    (Prefetch, LNK, MFT, USN)
-10. User activity                  (Browser, SRUM, Timeline)
-11. Hardware and credentials       (USB, Certs, Credential store)
-12. Cloud and modern artifacts     (OneDrive, Teams, AAD)
-13. Active Directory               (GPO, Kerberos, DCSync, LAPS)
-14. Report generation              (HTML report, Timeline, IOC enrichment)
-```
+| Step | What | Scripts |
+|---|---|---|
+| 1 | Connections, signed-in sessions, neighbours, routes, clock (seconds) | Live_State |
+| 2 | Memory (minutes) | RAM_Dump |
+| 3 | Running programs and network state in detail | Network_Connections, DNS_Cache, ARP_Entries, Running_Processes, Named_Pipes, Loaded_DLLs, Network_Advanced |
+| 4 | Event logs, because Windows overwrites the oldest entries | EventLogs_Raw_Export |
+| 5 | Disk: deleted files first, then registry, files, accounts and history | Deleted_Files and all others |
+| 6 | Recording of live traffic. It looks forward in time, so its place loses nothing | Network_Packet_Capture |
+| 7 | Full image, only with `-DiskImage` | Disk_Image |
 
-## Standards Coverage
+The collection report shows when each step began. `test\Test-CollectionReport.ps1` fails if the order is changed.
+The memory copy starts after the first snapshot, because connections can close during the minutes it takes.
 
-> **These percentages are the author's own self-assessment, not a certified or audited
-> conformance rating.** They indicate which areas of each standard the toolkit's collection
-> methodology aligns with — they are not a claim of formal compliance or accreditation. Only
-> RFC 3227 (a concrete ordering rule) can be stated objectively. Treat the rest as a rough
-> self-evaluation of alignment.
+## Standards
 
-| Standard | Alignment (self-assessed) | Key Areas |
-|----------|---------|-----------|
-| NIST SP 800-86 (Forensics) | 90% | Evidence preservation, chain of custody, SHA256 integrity, order of volatility |
-| ISO/IEC 27037 (Digital Evidence) | 95% | Collection, preservation, documentation, NTP verification, investigator identity |
-| MITRE ATT&CK v20.1 | 78% | 12 tactics, 40+ techniques with script-level mapping |
-| ISO/IEC 27035 (Incident Management) | 65% | Evidence preservation, incident logging, forensic readiness |
-| NIST SP 800-61 Rev. 3 (IR) | 60% | Detection, analysis, and documentation phases |
-| CIS Controls v8 | 60% | Asset inventory, log management, account control, network monitoring |
-| RFC 3227 | 100% | Order of volatility followed exactly in execution sequence |
-| ISO/IEC 27042 (Analysis) | 60% | Evidence interpretation and analysis documentation |
-| ISO/IEC 27043 (Investigation) | 65% | Incident investigation principles and processes |
-| SWGDE Guidelines | 70% | Scientific working group on digital evidence standards |
-| ACPO Guidelines | 75% | Association of Chief Police Officers digital evidence principles |
+What the guidelines ask for, and what the toolkit does about it. This is not a certificate, and following a guideline
+also depends on the person who runs the collection.
+
+| Guideline | It asks for | In the toolkit | Left to you |
+|---|---|---|---|
+| NIST SP 800-86 | Volatile data first, in a set order; hashes; a record of what was done | Steps above, SHA-256 manifest, log of every step, collection report | The decision to shut down or not; written procedures |
+| RFC 3227 | Order of volatility; do not trust programs on the system; record clock drift; work on copies | Steps above, clock and time source recorded, `Verify-Evidence.ps1`. Uses the PowerShell of the examined computer | Chain of custody on paper, safe storage |
+| ISO/IEC 27037 | Identification, collection, acquisition and preservation of digital evidence | Case number, investigator, time and tool version in each evidence file | Handling, transport, competence of the examiner |
+| NIST SP 800-61 | Evidence for the analysis of an incident | Findings, timeline, indicators, summary | Containment, recovery, lessons learned |
+| MITRE ATT&CK | Common names for techniques | Technique IDs on findings | Judging each finding |
 
 Findings in the summary also link to related **NIST CSF 2.0** outcomes and **NIST SP 800-53 Rev. 5**
 controls. That mapping is our own guidance for follow-up, not proof of compliance.
@@ -1073,7 +1062,7 @@ Use a new or freshly formatted kit for each client. FAT32 cannot hold a memory c
 Get-FileHash .\HawkWindowsCollector.exe -Algorithm SHA256
 
 # Or verify the source zip
-Get-FileHash .\windows-dfir-toolkit-v1.4.zip -Algorithm SHA256
+Get-FileHash .\windows-dfir-toolkit-v1.0.zip -Algorithm SHA256
 ```
 
 The authoritative SHA256 for each artifact is published in

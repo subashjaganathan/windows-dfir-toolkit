@@ -45,7 +45,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit modules ---------------------------------------------------
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.4' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.0' }
 Import-Module (Join-Path $PSScriptRoot '..\Infrastructure\DFIR_RawAcquisition.psm1') -Force -ErrorAction Stop
 
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -137,6 +137,11 @@ foreach ($Vol in $Volumes) {
 
     # $UsnJrnl:$J (located through the extracted $MFT; sparse prefix skipped)
     if ($VolResult.MFTCopied) {
+        # $Secure:$SDS: the permissions of all files, one entry for each different set
+        try {
+            $d = "$OutDir\${SafeName}_Secure_SDS"
+            if ([DfirRawNtfs]::ExtractStream($Device, $MFTDest, 9, '$SDS', $d) -gt 0) { $x = Get-Extracted $d; $VolResult | Add-Member -NotePropertyName SecureSHA256 -NotePropertyValue $x.Hash }
+        } catch { $errs += "Secure: $($_.Exception.GetBaseException().Message)" }
         $USNDest = "$OutDir\${SafeName}_UsnJrnl_J"
         try {
             $w = [DfirRawNtfs]::ExtractUsnJournal($Device, $MFTDest, $USNDest)

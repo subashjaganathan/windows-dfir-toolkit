@@ -53,7 +53,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit modules ---------------------------------------------------
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.4' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.0' }
 Import-Module (Join-Path $PSScriptRoot '..\Infrastructure\DFIR_RawAcquisition.psm1') -Force -ErrorAction Stop
 
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -132,11 +132,13 @@ function Export-Hive {
 # -- System hives ---------------------------------------------------------------
 foreach ($h in @(
     @{ N = "SYSTEM";   K = "HKLM\SYSTEM" }, @{ N = "SOFTWARE"; K = "HKLM\SOFTWARE" },
-    @{ N = "SAM";      K = "HKLM\SAM" },    @{ N = "SECURITY"; K = "HKLM\SECURITY" },
     @{ N = "DEFAULT";  K = "HKU\.DEFAULT" })) {
     Write-Host "  [*] $($h.N)" -ForegroundColor Cyan
     Export-Hive -Name $h.N -RelPath "$WinRel\System32\config\$($h.N)" -Dest "$OutDir\$($h.N)" -RegKey $h.K
 }
+
+# SAM and SECURITY hold password hashes. Raw_Artifacts.ps1 copies them, encrypted, when the investigator asks for it.
+foreach ($n in 'SAM', 'SECURITY') { Add-HiveResult $n "$SysRoot$WinRel\System32\config\$n" @() "none" "Left out on purpose: holds password hashes. Collected encrypted with -SealSensitive" }
 
 # -- Amcache.hve (execution evidence; not a mounted key - shadow or nothing) --------
 Write-Host "  [*] Amcache.hve" -ForegroundColor Cyan
@@ -173,7 +175,7 @@ if ($Shadow -and $Shadow.Created -and -not $env:DFIR_ORCHESTRATED) { Remove-Dfir
 
 # -- Evidence manifest ----------------------------------------------------------
 $Exported = @($Results | Where-Object { $_.Exported })
-$Failed   = @($Results | Where-Object { -not $_.Exported })
+$Failed   = @($Results | Where-Object { -not $_.Exported -and $_.Note -notlike 'Left out on purpose*' })
 $Evidence = [PSCustomObject]@{
     ChainOfCustody = [PSCustomObject]@{
         CaseNumber  = $CaseNum
@@ -190,7 +192,7 @@ $Evidence = [PSCustomObject]@{
     HivesFailed      = $Failed.Count
     PerUserProfiles  = $UserCount
     Results          = $Results
-    ParseNote        = "Parse with Registry Explorer / RECmd (replays .LOG1/.LOG2 automatically), RegRipper, or AmcacheParser for Amcache.hve. SAM + SYSTEM together enable offline local password-hash analysis."
+    ParseNote        = "Parse with Registry Explorer / RECmd (replays .LOG1/.LOG2 automatically), RegRipper, or AmcacheParser for Amcache.hve. SAM and SECURITY are collected only on request, in the encrypted file Sensitive_Files_*.tar.enc."
 }
 $Evidence | ConvertTo-Json -Depth 6 | Out-File -FilePath $JsonFile -Encoding UTF8
 $Hash = Get-FileHash -Path $JsonFile -Algorithm SHA256

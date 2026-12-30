@@ -18,7 +18,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.4' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.0' }
 
 $Timestamp    = Get-Date -Format "yyyyMMdd_HHmmss"
 $BasePath  = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:\IR_Collection" }
@@ -364,6 +364,23 @@ $CovRows = foreach ($a in $ArtifactCatalog) {
     else                                        { $status="Collected"; $empty=(Test-ArtifactEmpty $present) }
     [PSCustomObject]@{ Name=$a.N; Cat=$a.C; Status=$status; Empty=$empty }
 }
+# The collection report judged each item by what it left behind. A file alone does not mean success:
+# a failed memory copy also writes one. So its word counts more than the presence of a file.
+if ($Evidence.Contains('CollectionReport')) {
+    foreach ($row in $CovRows) {
+        $types = @(($ArtifactCatalog | Where-Object { $_.N -eq $row.Name } | Select-Object -First 1).T)
+        $it = @($Evidence['CollectionReport'].Items | Where-Object { @($_.Types | Where-Object { $_ -in $types }).Count })
+        if (-not $it.Count) { continue }
+        $why = (@($it[0].Reasons | Where-Object { $_.Kind -in 'fail', 'part', 'here' } | ForEach-Object { $_.Text }) -join ' ')
+        $row | Add-Member Why $why -Force
+        switch ("$($it[0].Status)") {
+            'Failed'     { $row.Status = 'Missing' }
+            'NotStarted' { $row.Status = 'Missing' }
+            'Skipped'    { $row.Status = 'Skipped' }
+            'Partly'     { if ($row.Status -eq 'Collected') { $row.Empty = $false; $row | Add-Member Partly $true -Force } }
+        }
+    }
+}
 $CovTotal     = $CovRows.Count
 $CovCollected = @($CovRows | Where-Object { $_.Status -eq "Collected" }).Count
 $CovWithData  = @($CovRows | Where-Object { $_.Status -eq "Collected" -and -not $_.Empty }).Count
@@ -416,6 +433,9 @@ function Get-Proof($Rows, [string]$Artifact, [scriptblock]$Text, [scriptblock]$W
 $DefProof  = Get-Proof @($DefData.DefenderEvents | Where-Object { $_.EventID -in 5001,5004,5010,5012,2002 }) 'Defender log' { "event $($_.EventID) $($_.Message)" }
 $KillProof = Get-Proof $Evidence["Backup_VSS_Deep"].VSSDeletionCommands 'Security log' { "$($_.CommandLine)" } { $_.SubjectUser }
 $LogProof  = Get-Proof $AFData.LogClearing 'Event log' { "$($_.Log) log cleared (event $($_.EventID))" } { $_.ClearedBy }
+$LolProof  = Get-Proof @($THData.LOLBASHits | Where-Object { $_ }) 'Windows program' { "$($_.CommandLine)" } { $_.Source }
+# The same script is logged again each time a program loads it. Count scripts, not loads.
+$PSDiffer  = @($PSLog.ScriptBlockEvents | Where-Object { $_.IsSuspicious } | ForEach-Object { "$($_.ScriptText)" } | Sort-Object -Unique).Count
 $PSProof   = Get-Proof @($PSLog.ScriptBlockEvents | Where-Object { $_.IsSuspicious }) 'PowerShell log' { $t = "$($_.ScriptText)"; "record $($_.RecordID): $($t.Substring(0, [Math]::Min(160, $t.Length)))" } { $_.UserSID }
 
 # Critical
@@ -441,7 +461,7 @@ if ($BruteForce -gt 0)  { Add-Risk "Credential Access" "$BruteForce source IP(s)
 # High
 if ($UnsignedDrvs -gt 0){ Add-Risk "Defense Evasion" "$UnsignedDrvs unsigned kernel driver(s) running" "HIGH" 25 "Investigate unsigned drivers - potential rootkit or malicious driver" "T1014" }
 if ($AFHighOther -gt 0) { Add-Risk "Anti-forensics" "$AFHighOther sign(s) that logs or script checks were switched off" "HIGH" 20 "Review the disabled log channels and the AMSI state" "T1685" }
-if ($LOLBASHits -gt 0)  { Add-Risk "Execution" "$LOLBASHits LOLBAS binary abuse event(s) in event logs" "HIGH" 20 "Review event logs for context around each LOLBAS execution" "T1218" }
+if ($LOLBASHits -gt 0)  { Add-Risk "Execution" "$LOLBASHits LOLBAS binary abuse event(s) in event logs" "HIGH" 20 "Review event logs for context around each LOLBAS execution" "T1218" -When $LolProof.When -Detail $LolProof.Detail }
 if ($COMHijacks -gt 0)  { Add-Risk "Persistence" "$COMHijacks COM hijacking candidate(s) in HKCU" "HIGH" 20 "Review HKCU\Software\Classes\CLSID for unauthorized entries" "T1546.015" }
 if ($UACDisabled)       { Add-Risk "Privilege Escalation" "UAC is disabled - no elevation barrier" "HIGH" 20 "Re-enable UAC via Group Policy or registry" "T1548.002" -Class "Posture" }
 if ($SuspPipes -gt 0)   { Add-Risk "Command and Control" "$SuspPipes suspicious named pipe(s) matching C2 patterns" "HIGH" 15 "Investigate named pipes matching known C2 framework patterns (Cobalt Strike etc)" "T1071" }
@@ -458,7 +478,7 @@ if ($AFMed -gt 0)        { Add-Risk "Anti-forensics" "$AFMed anti-forensic confi
 if ($HighPers -gt 0)     { Add-Risk "Persistence" "$HighPers high-risk deep registry persistence entries" "MEDIUM" 10 "Review SSP, time providers, port monitors, logon scripts" "T1547" }
 if ($SuspDLLs -gt 0)     { Add-Risk "Defense Evasion" "$SuspDLLs suspicious DLL(s) loaded from non-standard paths" "MEDIUM" 10 "Investigate DLLs from TEMP/AppData into system processes" "T1574" }
 if ($SuspTasks -gt 0)    { Add-Risk "Persistence" "$SuspTasks suspicious scheduled task(s) with encoded/download commands" "MEDIUM" 10 "Review and remove unauthorized scheduled tasks" "T1053.005" }
-if ($SuspPS -gt 0)       { Add-Risk "Execution" "$SuspPS suspicious PowerShell script block(s) logged" "MEDIUM" 10 "Review PowerShell event log for malicious command patterns" "T1059.001" -When $PSProof.When -Detail $PSProof.Detail }
+if ($SuspPS -gt 0)       { Add-Risk "Execution" "$PSDiffer different suspicious PowerShell script block(s) logged, $SuspPS time(s) in all" "MEDIUM" 10 "Review PowerShell event log for malicious command patterns" "T1059.001" -When $PSProof.When -Detail $PSProof.Detail }
 if ($FailedLogons -gt 5) { Add-Risk "Credential Access" "$FailedLogons failed logon attempts recorded" "MEDIUM" 5 "Investigate source of failed logons - possible credential stuffing" "T1110" -Class "Posture" }
 
 # Correlated attack chains (Correlation_Engine.ps1). Each joins >= 2 independent artifacts,
@@ -1027,6 +1047,8 @@ $CovCatRows = ($CovRows | Group-Object Cat | Sort-Object @{E={($_.Group|Where-Ob
 $CovChips = ($CovRows | Sort-Object Cat,Name | ForEach-Object {
     if ($_.Status -eq "Collected" -and $_.Empty) {
         $col="#64748b"; $tag="o"; $suffix=" (empty)"; $state="Collected (no records)"
+    } elseif ($_.Partly) {
+        $col="#b45309"; $tag="+"; $suffix=" (partly)"; $state="Collected in part"
     } elseif ($_.Status -eq "Collected") {
         $col="#15803d"; $tag="+"; $suffix="";         $state="Collected"
     } elseif ($_.Status -eq "Skipped") {
@@ -1034,7 +1056,7 @@ $CovChips = ($CovRows | Sort-Object Cat,Name | ForEach-Object {
     } else {
         $col="#991b1b"; $tag="x"; $suffix="";         $state="Not collected"
     }
-    "<span class='cov-chip' style='border-color:$col;color:$col' title='$(HtmlEnc $_.Cat) - $state'>$tag $(HtmlEnc $_.Name)$suffix</span>"
+    "<span class='cov-chip' style='border-color:$col;color:$col' title='$(HtmlEnc "$($_.Cat) - $state$(if ($_.Why) { ": $($_.Why)" })")'>$tag $(HtmlEnc $_.Name)$suffix</span>"
 }) -join ""
 
 $CoverageSection = @"

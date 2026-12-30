@@ -34,7 +34,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.4' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.0' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin) { Write-Warning "[!] Administrator privileges recommended." }
 
@@ -60,6 +60,22 @@ $ScriptBlocks = [System.Collections.Generic.List[PSCustomObject]]::new()
 $SuspiciousPS = '\biex\b|Invoke-Expression|FromBase64String|-e(nc|ncodedcommand)?\s+[''"]?[A-Za-z0-9+/=]{16,}|-enc(odedcommand)?\s|(-ep|-ex\w*|ExecutionPolicy)\s+bypass|' +
     'Download(String|File|Data)\b|Net\.WebClient|-w\w*\s+hidden|-nop\b|-noprofile\b|Reflection\.Assembly\]?::Load|shellcode|VirtualAlloc|AmsiUtils|' +
     'mimikatz|sekurlsa|lsadump|\bempire\b|cobalt\s?strike'
+# A block that is word for word in an installed script with a valid signature belongs to that product. It is kept
+# and named, but not counted as suspicious. A path alone proves nothing.
+$SignedText = @{}
+function Get-ScriptSigner([string]$Path, [string]$Text) {
+    if (-not $Path -or $Text.Length -lt 200) { return '' }
+    if (-not $SignedText.ContainsKey($Path)) {
+        $SignedText[$Path] = $null
+        try {
+            $g = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+            if ("$($g.Status)" -eq 'Valid') { $SignedText[$Path] = @{ Name = $g.SignerCertificate.GetNameInfo('SimpleName', $false); Text = [IO.File]::ReadAllText($Path).Replace("`r", '') } }
+        } catch { }
+    }
+    $s = $SignedText[$Path]
+    if ($s -and $s.Text.IndexOf($Text.Replace("`r", '').Trim(), [StringComparison]::Ordinal) -ge 0) { return "$($s.Name)" }
+    ''
+}
 $MaxSB = 2000   # hard cap on events processed
 $KeptSB = 0
 try {
@@ -78,6 +94,9 @@ try {
         # Reading the log runs scripts too: blocks that are word for word this toolkit are marked, not reported.
         $IsOwn = $IsSusp -and (Test-DfirOwnScript $(try { [string]$Evt.Properties[2].Value } catch { '' }))
         if ($IsOwn) { $IsSusp = $false }
+        $File = try { [string]$Evt.Properties[4].Value } catch { '' }
+        $Signer = if ($IsSusp) { Get-ScriptSigner $File $(try { [string]$Evt.Properties[2].Value } catch { '' }) } else { '' }
+        if ($Signer) { $IsSusp = $false }
         # Keep short snippet for suspicious; almost nothing for benign (full text is in raw EVTX export anyway)
         $StoredText = if ($IsSusp) {
             if ($MsgLen -gt 1000) { $Msg.Substring(0,1000) + "...[TRUNCATED]" } else { $Msg }
@@ -93,6 +112,8 @@ try {
             FullLength      = $MsgLen
             IsSuspicious    = $IsSusp
             IsToolkit       = $IsOwn
+            ScriptPath      = $File
+            SignedBy        = $Signer
             RecordID        = $Evt.RecordId
         })
         $script:KeptSB++
@@ -187,6 +208,7 @@ $Evidence = [PSCustomObject]@{
     LoggingConfig       = $PSConfig
     SuspiciousCount     = $SuspiciousCount
     ToolkitBlockCount   = @($ScriptBlocks | Where-Object { $_.IsToolkit }).Count
+    SignedBlockCount    = @($ScriptBlocks | Where-Object { $_.SignedBy }).Count
     ScriptBlockEvents   = $ScriptBlocks
     ModuleLogEvents     = $ModuleEvents
     LegacyEvents        = $LegacyEvents

@@ -8,7 +8,7 @@ $ErrorActionPreference = "Continue"
 # --- Shared toolkit module: single source of truth for version + base paths ---
 $__DFIRMod = Join-Path $PSScriptRoot '..\Infrastructure\DFIR_Common.psm1'
 if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction SilentlyContinue }
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.4' }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = '1.0' }
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -71,7 +71,7 @@ try {
         }
 
         # Skip computer accounts and MSOL/AAD sync accounts (legitimate replication)
-        $IsLegitimate = ($SubjectUser -match "\$$" -or $SubjectUser -match "^MSOL_|^AADConnect|^AAD_|^AzureAD" -or $SubjectUser -match "^krbtgt")
+        $IsLegitimate = ($SubjectUser -match '\$$' -or $SubjectUser -match "^MSOL_|^AADConnect|^AAD_|^AzureAD" -or $SubjectUser -match "^krbtgt")
 
         if ($MatchedGUIDs.Count -gt 0) {
             $ReplicationEvent = [PSCustomObject]@{

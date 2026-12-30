@@ -19,8 +19,22 @@
         .\Run_IR_Collection.ps1 -Phase Network
         .\Run_IR_Collection.ps1 -Phase Persistence
 
-        # Fast first look: volatile state, event logs, persistence, accounts
+        # Fast first look: volatile state, event logs, persistence, accounts, and the most important files
         .\Run_IR_Collection.ps1 -Profile Triage
+
+        # Full, plus the large and slow places (priority 3 of the path list: mail stores, virtual disks, downloads)
+        .\Run_IR_Collection.ps1 -Profile Everything
+
+        # Also copy files that hold passwords and keys, into one encrypted file. Needs written permission.
+        # Asks for a password. Without this they are only listed.
+        .\Run_IR_Collection.ps1 -SealSensitive
+
+        # Collect only what failed or is incomplete in an earlier collection of this computer.
+        # Goes into a new folder; the earlier evidence is not touched. -WithSkipped adds what was left out.
+        .\Run_IR_Collection.ps1 -Recollect E:\Evidence\CASE1
+
+        # Everything, plus a full image of the disk (hours; the evidence drive must be larger than the disk)
+        .\Run_IR_Collection.ps1 -OutputPath E:\Evidence\CASE1 -DiskImage PhysicalDrive0
 
         # Skip modules
         .\Run_IR_Collection.ps1 -Skip Browser,SRUM,MFT
@@ -29,7 +43,7 @@
     DFIR Toolkit
 
 .VERSION
-    1.4
+    1.0
 #>
 
 param(
@@ -39,11 +53,15 @@ param(
                  "Credentials","Execution","Persistence","DefenseEvasion","Privilege",
                  "LateralMovement","ThreatHunting","Browser","TPM_SecureBoot",
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
-                 "Certificates","WSL_HyperV","Email_Office","Reporting","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths","Deleted_Files","Raw_Artifacts")]
+                 "Certificates","WSL_HyperV","Email_Office","Reporting","Live_State","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths","Deleted_Files","Raw_Artifacts")]
     [string]$Phase = "All",
-    [ValidateSet("Full","Triage")]
+    [ValidateSet("Full","Triage","Everything")]
     [string]$Profile = "Full",
-    [string[]]$Skip = @()
+    [string[]]$Skip = @(),
+    [string]$Recollect = "",
+    [switch]$WithSkipped,
+    [string]$DiskImage = "",
+    [switch]$SealSensitive
 )
 
 $ErrorActionPreference = "Continue"
@@ -76,6 +94,38 @@ if (-not (Test-Path (Join-Path $ToolkitRoot "Scripts"))) {
     Write-Error "[!] Scripts folder not found at: $ToolkitRoot\Scripts"
     exit 1
 }
+
+Import-Module (Join-Path $ToolkitRoot "Scripts\Infrastructure\Collection_Report.psm1") -Force
+# Collect again: read what is missing in the earlier collection before anything is written.
+$Earlier = $null; $Again = @()
+if ($Recollect) {
+    if (Test-Path -LiteralPath $Recollect -PathType Container) { $Earlier = Read-CollectionReport $Recollect }
+    if (-not $Earlier) { Write-Host "[!] There is no collection report in $Recollect. Give the folder of an earlier collection (made with the current version)." -ForegroundColor Red; exit 1 }
+    if ($Earlier.ChainOfCustody.Hostname -ne $env:COMPUTERNAME) { Write-Host "[!] That collection is from $($Earlier.ChainOfCustody.Hostname), this computer is $env:COMPUTERNAME. Run this on the same computer." -ForegroundColor Red; exit 1 }
+    $Again = @(Get-CollectionGap $Earlier -WithSkipped:$WithSkipped)
+    if (-not $Again.Count) { Write-Host "[+] Nothing is missing in $Recollect that can be collected again." -ForegroundColor Green; exit 0 }
+    if (-not $OutputPath) { $OutputPath = "$($Earlier.Folder)_again_$(Get-Date -Format yyyyMMdd_HHmmss)" }
+    if ([IO.Path]::GetFullPath($OutputPath).TrimEnd('\') -eq $Earlier.Folder) { Write-Host "[!] The earlier evidence is sealed. Choose another folder." -ForegroundColor Red; exit 1 }
+    if (-not $env:DFIR_CASE) { $env:DFIR_CASE = $Earlier.ChainOfCustody.CaseNumber }
+    if (-not $env:DFIR_INV -and $Earlier.ChainOfCustody.Investigator) { $env:DFIR_INV = $Earlier.ChainOfCustody.Investigator }
+    $Phase = "All"; $Profile = "Full"
+    # Of the path list, only the lines with a gap.
+    $OldPaths = @(Get-ChildItem -LiteralPath $Earlier.Folder -Filter "Path_List_*.json" -File | Where-Object { $_.Name -notlike "*.hash.json" } | Sort-Object Name | Select-Object -Last 1)
+    if ($OldPaths.Count) {
+        $env:DFIR_PATHS_AGAIN = $OldPaths[0].FullName
+        try { $env:DFIR_PRIORITY = "$(([IO.File]::ReadAllText($env:DFIR_PATHS_AGAIN) | ConvertFrom-Json).Priority)" } catch { $env:DFIR_PATHS_AGAIN = $null }
+    }
+} else { $env:DFIR_PATHS_AGAIN = $null; $env:DFIR_PRIORITY = @{ Triage = "1"; Full = "2"; Everything = "3" }[$Profile] }
+
+if ($SealSensitive -and -not $env:DFIR_SECRETS_PASSWORD) {
+    try {
+    $One = (New-Object Management.Automation.PSCredential("x", (Read-Host "Password for the encrypted file (12 characters or more)" -AsSecureString))).GetNetworkCredential().Password
+    $Two = (New-Object Management.Automation.PSCredential("x", (Read-Host "The same password again" -AsSecureString))).GetNetworkCredential().Password
+    } catch { Write-Host "[!] Nobody is here to type the password. Set the variable DFIR_SECRETS_PASSWORD first, not by typing it in PowerShell: Windows may log that. Nothing was collected." -ForegroundColor Red; exit 1 }
+    if ($One -cne $Two) { Write-Host "[!] The two passwords differ. Nothing was collected." -ForegroundColor Red; exit 1 }
+    $env:DFIR_SECRETS_PASSWORD = $One; $One = $Two = $null
+}
+if ($env:DFIR_SECRETS_PASSWORD -and $env:DFIR_SECRETS_PASSWORD.Length -lt 12) { Write-Host "[!] The password for the encrypted file needs 12 characters or more. Nothing was collected." -ForegroundColor Red; exit 1 }
 
 # Set output path - parameter takes priority over env var, then default. The default is the
 # drive the toolkit runs from (normally the IR USB) so evidence is not written to the target's
@@ -144,7 +194,7 @@ if (Test-Path $__DFIRMod) { Import-Module $__DFIRMod -Force -ErrorAction Silentl
 # (each creation writes copy-on-write data to the evidence volume); removed before the manifest.
 $env:DFIR_ORCHESTRATED = "1"
 $__DFIRRaw = Join-Path $ToolkitRoot "Scripts\Infrastructure\DFIR_RawAcquisition.psm1"
-if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.4" }
+if (-not $Global:DFIR_ToolVersion) { $Global:DFIR_ToolVersion = "1.0" }
 
 $CaseNumber   = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd-HHmmss)" }
 $Investigator = if ($env:DFIR_INV)  { $env:DFIR_INV  } else { $env:USERNAME }
@@ -167,7 +217,7 @@ function Write-MasterLog {
 # Banner
 Clear-Host
 Write-Host "+==============================================================+" -ForegroundColor Magenta
-Write-Host "|       WINDOWS DFIR TOOLKIT v1.4 -- IR COLLECTION            |" -ForegroundColor Magenta
+Write-Host "|       WINDOWS DFIR TOOLKIT v1.0 -- IR COLLECTION            |" -ForegroundColor Magenta
 Write-Host "|          Advanced Forensic Evidence Collector                |" -ForegroundColor Magenta
 Write-Host "+==============================================================+" -ForegroundColor Magenta
 
@@ -241,26 +291,27 @@ try {
     }
 } catch {}
 
-# Execution Plan - ordered by RFC 3227 order of volatility: most-volatile first (live memory,
-# running process/DLL/pipe state, volatile network state), then progressively less-volatile
-# disk and registry artifacts. RAM is captured FIRST, before other scripts perturb memory and
-# timestamps. (Live packet capture runs last: it is a forward-in-time window, not a snapshot,
-# so volatility ordering does not apply to it.)
+# Execution plan, from what disappears first to what stays (test\Test-CollectionReport.ps1 checks the order):
+#   NIST SP 800-86, 5.2.1.3: connections, login sessions, memory, processes, open files, network settings, time
+#   RFC 3227, 2.1: routing table, ARP cache, process table, memory; temporary files; disk; archives
+# The first snapshot takes seconds. Copying the memory takes minutes, and connections do not wait for it.
+# The recording of live traffic runs near the end: it looks forward in time, so its place loses nothing.
 $ExecutionPlan = [ordered]@{
-    # -- Most volatile: live memory and running state --
+    # -- 1. Connections and sessions, 2. memory --
+    "Live_State"    = @("Network\Live_State")
     "RAM_Dump"      = @("Memory\RAM_Dump")
-    "Pagefile"      = @("Memory\Pagefile_Hiberfil")   # paged memory + hiberfil (RAM-capture fallback)
-    # Raw .evtx snapshot BEFORE the rest of the run: the toolkit's own activity (process
-    # creation auditing, script-block logging of these scripts) writes into Security and
-    # PowerShell/Operational, both circular - capture them before we perturb them.
-    # Part of "-Phase EventLogs".
-    "EventLogs_Raw" = @("EventLogs\EventLogs_Raw_Export")
-    "Memory" = @("Memory\Named_Pipes","Memory\Loaded_DLLs")
-    "Execution" = @("Execution\Running_Processes")
+    # -- 3. Running state --
     "Network" = @("Network\Network_Connections","Network\DNS_Cache","Network\ARP_Entries")
+    "Execution" = @("Execution\Running_Processes")
+    "Memory" = @("Memory\Named_Pipes","Memory\Loaded_DLLs")
     "Network_Advanced" = @("Network_Advanced\Network_Advanced")
+    # -- 4. Event logs: files, but Windows overwrites the oldest entries all the time, and the
+    # toolkit itself adds some. So the originals are saved before the long part. Part of "-Phase EventLogs".
+    "EventLogs_Raw" = @("EventLogs\EventLogs_Raw_Export")
+    # -- 5. Disk --
     # First of the disk part, before any shadow copy: everything written later can overwrite deleted files.
     "Deleted_Files" = @("FileSystem_Advanced\Deleted_Files")
+    "Pagefile"      = @("Memory\Pagefile_Hiberfil")   # paged memory + hiberfil (RAM-capture fallback)
     # On-disk execution artifacts: copied AFTER the live network state (they don't change in
     # seconds; connections and the DNS cache do). Part of "-Phase Execution".
     "Execution_Artifacts" = @("Execution\Collect_Prefetch","Execution\SRUM_PowerShell_History")
@@ -317,9 +368,22 @@ $ExecutionPlan = [ordered]@{
     "Log_Rules"     = @("ThreatHunting\Log_Rules")
     # -- Forward-in-time live capture: runs last --
     "NetCapture"    = @("Network\Network_Packet_Capture")
+    # Only with -DiskImage. After everything else: it takes hours, and the live data cannot wait.
+    "Disk_Image"    = @("..\Tools\Disk_Image")
 }
 
-if ($Phase -ne "All") {
+# Every item goes on the list of the collection report now, so nothing can go missing quietly.
+$RunMode = if ($Recollect) { "Missing items again" } elseif ($Phase -ne "All") { "Only: $Phase" } elseif ($Profile -eq "Triage") { "Quick first look" } elseif ($Profile -eq "Everything") { "Everything" } else { "Full" }
+$IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$Collection = New-CollectionReport -BasePath $OutputBase -Case $CaseNumber -Investigator $Investigator -Mode $RunMode -Stamp $RunTimestamp -IsAdmin $IsElevated -Previous $Earlier
+foreach ($P in $ExecutionPlan.Keys) { foreach ($F in $ExecutionPlan[$P]) { Add-CollectionItem $Collection $P (Split-Path $F -Leaf) } }
+
+if ($Recollect) {
+    foreach ($Name in @($ExecutionPlan.Keys)) {
+        $Keep = @($ExecutionPlan[$Name] | Where-Object { $Again -contains (Split-Path $_ -Leaf) })
+        if ($Keep.Count) { $ExecutionPlan[$Name] = $Keep } else { $ExecutionPlan.Remove($Name) }
+    }
+} elseif ($Phase -ne "All") {
     $PhasePlan = [ordered]@{}
     $PhasePlan[$Phase] = $ExecutionPlan[$Phase]
     if ($Phase -eq "Execution") { $PhasePlan["Execution_Artifacts"] = $ExecutionPlan["Execution_Artifacts"] }
@@ -328,9 +392,10 @@ if ($Phase -ne "All") {
 }
 
 # Triage: what an analyst needs first and what disappears first. Leaves out the slow or bulky
-# phases (RAM image, pagefile, loaded DLLs, $MFT, hives, browsers, packet capture). Same order as a full run.
-$TriagePhases = @("EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
-                  "System","EventLogs","Persistence","DefenseEvasion","Privilege","AV_EDR","Defender_History",
+# phases (RAM image, pagefile, loaded DLLs, browsers, packet capture). Same order as a full run.
+# Of the original files only priority 1. The registry files and $MFT belong to it.
+$TriagePhases = @("Live_State","EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
+                  "System","EventLogs","Persistence","Registry","FileSystem_Advanced","Raw_Artifacts","DefenseEvasion","Privilege","AV_EDR","Defender_History",
                   "Logon_Deep","LateralMovement","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths")
 if ($Profile -eq "Triage" -and $Phase -eq "All") {
     foreach ($Name in @($ExecutionPlan.Keys)) {
@@ -338,12 +403,62 @@ if ($Profile -eq "Triage" -and $Phase -eq "All") {
     }
     $ExecutionPlan["Memory"] = @("Memory\Named_Pipes")
 }
+if (-not $DiskImage) { if ($ExecutionPlan.Contains("Disk_Image")) { $ExecutionPlan.Remove("Disk_Image") } }
+else { $ExecutionPlan["Disk_Image"] = @("..\Tools\Disk_Image") }
+$Planned = @($ExecutionPlan.Values | ForEach-Object { $_ } | ForEach-Object { Split-Path $_ -Leaf })
+foreach ($I in @($Collection.Items.Values | Where-Object { $Planned -notcontains $_.Id })) {
+    $Old = if ($Earlier) { @($Earlier.Items | Where-Object { $_.Id -eq $I.Id }) | Select-Object -First 1 }
+    if ($Old -and $Old.Status -ne "Skipped") {
+        $I.Status = $Old.Status; $I.Files = $Old.Files; $I.SizeBytes = $Old.SizeBytes; $I.DurationSec = $Old.DurationSec; $I.Attempts = $Old.Attempts
+        $I.Artifacts = @($Old.Artifacts); $I.Types = @($Old.Types); $I.Reasons = @($Old.Reasons); $I.From = "first collection"
+    } else {
+        $Why = if ($I.Id -eq "Disk_Image") { "Not asked for. The collection takes the evidence itself; an image also has the empty space of the disk." }
+               elseif ($Old) { @($Old.Reasons)[0].Text } elseif ($Recollect) { "The earlier collection was made before the toolkit had this item." } elseif ($Profile -eq "Triage") { "Not part of the quick first look." } else { "Not asked for: only $Phase was collected." }
+        Add-CollectionItem $Collection $I.Phase $I.Id "Skipped" $Why $(if ($I.Id -eq "Disk_Image") { "Add -DiskImage PhysicalDrive0." } else { "Run a full collection." })
+    }
+}
 
 $Results      = [System.Collections.Generic.List[PSCustomObject]]::new()
 $StartTime    = Get-Date
 $TotalScripts = 0
 foreach ($V in $ExecutionPlan.Values) { $TotalScripts += $V.Count }
 $Completed = 0; $Failed = 0; $Skipped = 0
+
+# A click into the console window selects text, and Windows then stops every program that writes there.
+$ConsoleMode = $null
+try {
+    Add-Type -Namespace HawkConsole -Name Native -ErrorAction Stop -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int n);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool GetConsoleMode(System.IntPtr h, out uint m);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr h, uint m);
+'@
+    $Mode = [uint32]0; $ConsoleIn = [HawkConsole.Native]::GetStdHandle(-10)
+    if ([HawkConsole.Native]::GetConsoleMode($ConsoleIn, [ref]$Mode)) {
+        $ConsoleMode = $Mode
+        [void][HawkConsole.Native]::SetConsoleMode($ConsoleIn, [uint32](($Mode -band 0xFFFFFFBFL) -bor 0x80))
+    }
+} catch { Write-MasterLog "The window can still be paused by a click into it: $($_.Exception.Message)" "WARN" }
+
+# A Windows query that never answers must not hold up everything after it. The report names the step.
+$CimSeconds = 180; if ($env:DFIR_QUERY_SECONDS -match '^[1-9]\d{0,4}$') { $CimSeconds = [int]$env:DFIR_QUERY_SECONDS }
+$global:PSDefaultParameterValues['Get-CimInstance:OperationTimeoutSec'] = $CimSeconds
+
+# Runs one script and judges it by what it left behind, not only by whether it threw.
+function Invoke-CollectionScript([string]$PhaseName, [string]$ScriptName, [string]$ScriptFile) {
+    Write-MasterLog "Running: $ScriptName"
+    $Step = Start-CollectionStep $Collection $ScriptName; $ErrMsg = $null
+    $Extra = @{}; if ($ScriptName -eq "Disk_Image") { $Extra = @{ Source = $DiskImage; OutputPath = "$OutputBase\DiskImage" } }
+    try { & $ScriptFile @Extra | Out-Host } catch { $ErrMsg = $_.ToString() }
+    $I = Stop-CollectionStep $Collection $Step $ErrMsg
+    $Why = @($I.Reasons | Where-Object { $_.Kind -in "fail", "part" } | ForEach-Object { $_.Text }) -join " | "
+    switch ($I.Status) {
+        "Failed"  { $State = "Failed";  Write-MasterLog "ERROR: $ScriptName -- $Why" "ERROR" }
+        "Partly"  { $State = "Partial"; Write-MasterLog "PARTLY: $ScriptName in $($I.DurationSec)s -- $Why" "WARN" }
+        default   { $State = "Success"; Write-MasterLog "OK: $ScriptName in $($I.DurationSec)s" "OK" }
+    }
+    [void]$Results.RemoveAll([Predicate[PSCustomObject]]{ param($x) $x.Script -eq $ScriptName })
+    $Results.Add([PSCustomObject]@{ Phase=$PhaseName; Script=$ScriptName; Status=$State; DurationSec=$I.DurationSec; Error=$(if ($Why) { $Why } else { $null }) })
+}
 
 foreach ($PhaseName in $ExecutionPlan.Keys) {
     Write-MasterLog "--- Phase: $PhaseName ---" "HEAD"
@@ -356,32 +471,30 @@ foreach ($PhaseName in $ExecutionPlan.Keys) {
         if ($ShouldSkip) {
             Write-MasterLog "SKIPPED: $ScriptName" "WARN"
             $Results.Add([PSCustomObject]@{ Phase=$PhaseName; Script=$ScriptName; Status="Skipped"; DurationSec=0; Error=$null })
+            Add-CollectionItem $Collection $PhaseName $ScriptName "Skipped" $(if ($ScriptName -eq "RAM_Dump") { "The memory was not asked for in this run." } else { "Left out on request (-Skip)." }) "Collect again with -WithSkipped."
             $Skipped++; continue
         }
 
         if (-not (Test-Path $ScriptFile)) {
             Write-MasterLog "NOT FOUND: $ScriptFile" "ERROR"
             $Results.Add([PSCustomObject]@{ Phase=$PhaseName; Script=$ScriptName; Status="NotFound"; DurationSec=0; Error="File not found" })
+            Add-CollectionItem $Collection $PhaseName $ScriptName "Failed" "This part of the toolkit is missing." "Use a complete copy of the toolkit. Security software may have removed the file."
             $Failed++; continue
         }
 
-        Write-MasterLog "Running: $ScriptName"
-        $ScriptStart = Get-Date
-        try {
-            & $ScriptFile
-            $Duration = [math]::Round(((Get-Date) - $ScriptStart).TotalSeconds, 1)
-            Write-MasterLog "OK: $ScriptName in ${Duration}s" "OK"
-            $Results.Add([PSCustomObject]@{ Phase=$PhaseName; Script=$ScriptName; Status="Success"; DurationSec=$Duration; Error=$null })
-            $Completed++
-        } catch {
-            $Duration = [math]::Round(((Get-Date) - $ScriptStart).TotalSeconds, 1)
-            $ErrMsg   = $_.ToString()
-            Write-MasterLog "ERROR: $ScriptName -- $ErrMsg" "ERROR"
-            $Results.Add([PSCustomObject]@{ Phase=$PhaseName; Script=$ScriptName; Status="Failed"; DurationSec=$Duration; Error=$ErrMsg })
-            $Failed++
-        }
+        Invoke-CollectionScript $PhaseName $ScriptName $ScriptFile
     }
 }
+
+# A second try for what failed for no lasting reason. A missing tool, missing rights or a full disk are left to the analyst.
+foreach ($I in @($Collection.Items.Values | Where-Object { Test-CollectionRetry $_ })) {
+    Write-MasterLog "Trying again: $($I.Id)" "WARN"
+    $File = @($ExecutionPlan[$I.Phase] | Where-Object { (Split-Path $_ -Leaf) -eq $I.Id }) | Select-Object -First 1
+    if ($File) { Invoke-CollectionScript $I.Phase $I.Id (Join-Path $ToolkitRoot "Scripts\$File.ps1") }
+}
+$env:DFIR_SECRETS_PASSWORD = $null     # not needed any more
+$Completed = @($Results | Where-Object { $_.Status -in "Success", "Partial" }).Count
+$Failed    = @($Results | Where-Object { $_.Status -in "Failed", "NotFound" }).Count
 
 # Shadow copies created during the run (Registry_Hive_Export / MFT_USN_Collection): record and remove.
 $ShadowsCreated = @("$env:DFIR_SHADOWS_CREATED" -split ';' | Where-Object { $_ } | ForEach-Object {
@@ -403,6 +516,13 @@ if ($Global:DFIR_UserHives) {
     foreach ($C in @($UserCoverage | Where-Object { -not $_.Checked })) { Write-MasterLog "User settings NOT checked: $($C.User) ($($C.Note))" "WARN" }
 }
 
+# The collection report. Before the other reports, because they read it, and before the evidence list, so it is sealed.
+$CollectionDoc = $null
+try {
+    $CollectionDoc = Write-CollectionReport $Collection $UserCoverage
+    Write-MasterLog "OK: Collection report: $($Collection.Html)" "OK"
+} catch { Write-MasterLog "Collection report failed: $_" "ERROR" }
+
 # Correlation
 Write-MasterLog "--- Persistence Correlation ---" "HEAD"
 $CorrScript = Join-Path $ToolkitRoot "Scripts\Infrastructure\Autoruns_Master_Summary.ps1"
@@ -412,7 +532,7 @@ if (Test-Path $CorrScript) {
 }
 
 # Report Generation
-if ($Phase -eq "All" -or $Phase -eq "Reporting") {
+if (-not $Recollect -and ($Phase -eq "All" -or $Phase -eq "Reporting")) {
     # User-supplied IOC sweep runs FIRST so the IR report can surface any matches.
     Write-MasterLog "--- User IOC Matching ---" "HEAD"
     $IOCMatchScript = Join-Path $ToolkitRoot "Scripts\Reporting\IOC_Match.ps1"
@@ -492,6 +612,7 @@ $Manifest = [PSCustomObject]@{
     # Collector footprint on the evidence volume(s): shadow copies this run created (now removed).
     ShadowCopiesCreated = $ShadowsCreated
     UserSettingsChecked = $UserCoverage
+    EarlierCollection = $(if ($Earlier) { $Earlier.Folder } else { $null })
     ScriptResults    = $Results
     EvidenceFiles    = $EvidenceFiles
     TotalFilesCount  = $EvidenceFiles.Count
@@ -556,28 +677,25 @@ Write-Host "+==============================================================+" -F
 Write-Host "  Case Number   : $CaseNumber"    -ForegroundColor Cyan
 Write-Host "  Investigator  : $Investigator"  -ForegroundColor Cyan
 Write-Host "  Runtime       : $TotalRuntime minutes" -ForegroundColor Cyan
-Write-Host "  Scripts       : $Completed OK | $Failed Failed | $Skipped Skipped" -ForegroundColor Cyan
+if ($CollectionDoc) { Show-CollectionReport $CollectionDoc }
+else { Write-Host "  Scripts       : $Completed OK | $Failed Failed | $Skipped Skipped" -ForegroundColor Cyan }
 Write-Host "  Evidence Files: $($EvidenceFiles.Count)" -ForegroundColor Cyan
 Write-Host "  Total Size    : $([math]::Round($TotalSizeCalc/1MB,2)) MB" -ForegroundColor Cyan
 Write-Host "  Output Path   : $OutputBase"      -ForegroundColor Green
 Write-Host "  Manifest      : $ManifestFile"  -ForegroundColor Green
 if ($PackagePath) { Write-Host "  Evidence Zip  : $PackagePath" -ForegroundColor Green }
 Write-Host "  Master Log    : $MasterLog"     -ForegroundColor Green
+if ($CollectionDoc) { Write-Host "  Read first    : $($Collection.Html)" -ForegroundColor Green }
 if ($SummaryFile) {
-    Write-Host "  Read first    : $SummaryFile" -ForegroundColor Green
+    Write-Host "  Then          : $SummaryFile" -ForegroundColor Green
     Write-Host "  On your own PC: .\hawk.ps1 summary | ask | compare | platform | ui" -ForegroundColor Cyan
 }
 Write-Host ""
-
-if ($Failed -gt 0) {
-    Write-Host "  Failed Scripts:" -ForegroundColor Red
-    foreach ($R in $Results) {
-        if ($R.Status -eq "Failed") { Write-Host "    - $($R.Script): $($R.Error)" -ForegroundColor Red }
-    }
-}
 
 Write-MasterLog "=== COMPLETE | $Completed OK | $Failed Failed | Runtime: ${TotalRuntime}m | Files: $($EvidenceFiles.Count) ===" "HEAD"
 
 $ExitCode = if ($env:DFIR_PACKAGE -ne "0" -and -not $PackagePath) { 3 } elseif ($Failed -gt 0) { 2 } else { 0 }
 Write-MasterLog "Exit code: $ExitCode (0 complete, 2 partial, 3 packaging failed)"
+$global:PSDefaultParameterValues.Remove('Get-CimInstance:OperationTimeoutSec')
+if ($null -ne $ConsoleMode) { [void][HawkConsole.Native]::SetConsoleMode($ConsoleIn, ($ConsoleMode -bor 0x80)) }
 exit $ExitCode

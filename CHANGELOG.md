@@ -1,12 +1,46 @@
 # Changelog
 
-## Unreleased
+## v1.0 - deleted files, original evidence and a collection report
 
+- **New: collection report.** `COLLECTION_REPORT_<case>.html` lists every item, whether it was collected, partly
+  collected or not, the reason, and what to do. A failed step is tried a second time by itself. It has numbered
+  sections, the case and system details, how to check the hashes and a handover table, and prints on A4.
+- **New: collect again.** `-Recollect <folder>` (option 4 of the USB kit) collects only what is missing, into a new
+  folder. The first evidence is not touched. Works after an interrupted run too.
+- **New: your own path list.** Put a list of places with priorities in `Paths/` and every line gets a result: collected,
+  not on this computer, or why not. `-Profile Triage` takes priority 1, a normal run 1 and 2, `-Profile Everything` also
+  3 (option 5 of the USB kit). Log folders that IIS, SQL Server, DNS, DHCP or Exchange were told to use are found too,
+  and logs that are on no list are named. See [Paths/README.md](Paths/README.md).
+- **Changed: the SAM and SECURITY registry files are no longer copied in the open.** Earlier versions did copy them, and
+  they hold password hashes. Files with passwords and keys are now only listed. With `-SealSensitive` they go into one
+  encrypted file, which `Tools\Open-SensitiveFiles.ps1` or OpenSSL opens. **Treat evidence from releases before 30 December 2026 as
+  containing password hashes.**
+- Collecting again does not copy a second time what the first collection saved and what has not changed since.
+- Copies keep the original times, and each has its SHA-256 and all times in `Raw_Artifacts_Files_*.tsv`.
+- The network recording ends about 7 minutes sooner: Windows no longer builds a support file nobody needs.
+- The first snapshot also saves the DNS cache, connections to shares, shared folders, drivers and startup commands.
+- New option `-DiskImage` makes a full image of a disk at the end of the collection.
+- **The order now follows NIST SP 800-86 and RFC 3227.** A new first step saves connections, sessions, neighbours and
+  routes within seconds. The memory copy, which takes minutes, comes next instead of before them.
+- **Fixed: on computers with two or more user profiles, `Raw_Artifacts` did not copy the users' own files**
+  (PowerShell history, jump lists, recent files, startup folders) and still reported success. `Forensic_Paths` had the
+  same fault.
+- **Fixed: the DCSync and Kerberoasting checks stopped with an error** as soon as there were events to check, so they
+  could not report either attack.
+- The coverage section of the IR report no longer shows a failed memory copy as collected.
+- **Fixed: a click into the window could pause a collection** until a key was pressed. A Windows query that never answers
+  is now given up after 3 minutes, and the report names the step.
+- The USB kit can be made for Windows alone. The Linux toolkit is an option.
+- Tests that stop in the middle now count as failed.
 - The AI assistant sees a fair choice of the evidence: many repeated alerts, or many from one source, no longer push the
   other findings out. What was left out is counted and named, and answers that cite an unknown finding get a warning.
 - Names, addresses and passwords are also masked inside URL and Base64 text before anything goes to an AI assistant.
 - Hidden user accounts are now a finding: names that end in `$` or have a space at either end, and accounts that a
   registry setting keeps off the sign-in screen. This reads the account list, so it works after the logs were cleared.
+- **Fixed: a USB kit made with v1.4 had no log rules**, so a collection from the stick skipped them on Windows and
+  Linux. Make the kit again. Logs collected with the old kit can still be checked with `hawk.ps1 logs`.
+- Fewer false alarms: the collector no longer reports two of its own commands as abuse of Windows programs, a script that
+  is logged many times counts once, and scripts of installed, signed software are listed but not counted as suspicious.
 - Fixed: PowerShell transcripts and WSL history could run for many minutes and save nothing.
 - New phase `Deleted_Files`: reads the NTFS file table from the disk, lists deleted files and recovers those whose space
   is still free. Every file says whether it is whole, in part or overwritten. Works on a disk image with `-ImagePath`.
@@ -20,10 +54,15 @@
   files deleted last. They now go to the evidence drive, and deleted files are read before any shadow copy is made.
 - The file table of the Windows volume is now read even when the evidence is written to that volume.
 
+## Old numbering
+
+The numbering started again at 1.0 on 30 December 2026 and stays there until the toolkit is complete. The entries below
+use the old numbers. Those releases are no longer offered.
+
 ## v1.4 - community attack rules
 
 - New phase `Log_Rules`: more than 2,700 community (Sigma) rules on all collected event logs, in the
-  collection, in `Analyze-Evidence.ps1` and as `hawk.ps1 logs`. See [Community log rules](README.md#community-log-rules).
+  collection, in `Analyze-Evidence.ps1` and as `hawk.ps1 logs`. See [Community log rules](docs/guide.md#community-log-rules).
 - **Fixed: the HTML report and the plain summary could show different threat levels** for the same machine.
   The worst finding now sets the level in both. Critical needs a critical finding.
 - The comparison with other tools is rewritten: what they do better, without prices or claims that nobody can check.

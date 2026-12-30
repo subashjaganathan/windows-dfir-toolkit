@@ -21,7 +21,7 @@ $Global:DFIR_BasePath    = if ($env:DFIR_OUTPUT) { $env:DFIR_OUTPUT } else { "C:
 $Global:DFIR_CaseNumber  = if ($env:DFIR_CASE) { $env:DFIR_CASE } else { "CASE-$(Get-Date -Format yyyyMMdd)" }
 $Global:DFIR_Investigator = if ($env:DFIR_INV) { $env:DFIR_INV } else { $env:USERNAME }
 # Authoritative toolkit version - single source of truth. Scripts read $Global:DFIR_ToolVersion.
-$Global:DFIR_ToolVersion = "1.4"
+$Global:DFIR_ToolVersion = "1.0"
 
 # -- Privilege Check ------------------------------------------------------------
 function Test-AdminPrivilege {
@@ -204,7 +204,9 @@ function Get-DfirUserProfiles {
         $seen[$u.FullName.ToLowerInvariant()] = $true
         $out += [pscustomobject]@{ Sid = $null; Name = $u.Name; Path = $u.FullName }
     }
-    ,$out
+    # One object per profile. Handing the list over in one piece made @(...) and pipelines see all
+    # profiles as one, so with two or more users their folders were joined into a name that does not exist.
+    $out
 }
 
 # --- Settings of every user -------------------------------------------------------------

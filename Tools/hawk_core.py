@@ -162,6 +162,14 @@ def _load_linux(path, docs):
     latest = {}
     for name, doc in docs:                       # names sort by time stamp
         latest[doc["collector"]] = doc
+    report = latest.pop("collection_report", None) or {}
+    for item in report.get("items") or []:
+        if isinstance(item, dict) and item.get("status") in ("Failed", "NotStarted", "Partly"):
+            why = [str(r.get("text")) for r in item.get("reasons") or []
+                   if isinstance(r, dict) and r.get("kind") in ("fail", "part")]
+            case["notes"].append(_clean("%s: %s. %s" % (
+                "Collected only in part" if item["status"] == "Partly" else "Not collected",
+                item.get("name"), " ".join(why) or "The collection stopped before it."), 400))
     for collector, doc in latest.items():
         coc = doc.get("chain_of_custody") or {}
         case["host"] = case["host"] or _clean(coc.get("hostname") or coc.get("host"), 120)
@@ -265,7 +273,7 @@ def _load_windows(path, docs):
         case["tool"] = "Log check"
         case["notes"].append("Only log files were read. Everything else about this computer is unknown.")
     elif "RiskFindings" not in latest:
-        case["notes"].append("This collection was made before v1.2, so its risk findings were "
+        case["notes"].append("This collection was made with an early version, so its risk findings were "
                              "not saved. Run Analyze-Evidence.ps1 on it to add them.")
     return case
 
@@ -514,6 +522,8 @@ def _load(path):
             continue
         if isinstance(doc, dict) and "collector" in doc and "findings" in doc:
             linux.append((name, doc))
+        elif isinstance(doc, dict) and doc.get("report_type") == "collection_report":
+            linux.append((name, dict(doc, collector="collection_report")))
         elif isinstance(doc, dict) and "ArtifactType" in doc:
             windows.append((name, doc))
         elif isinstance(doc, dict) and "verdict" in doc and "findings" in doc:
@@ -2475,6 +2485,19 @@ class _UiHandler(BaseHTTPRequestHandler):
         else:
             self._send(404, "Not found", "text/plain; charset=utf-8")
 
+    def _let_go(self):
+        """Closing while the browser still sends cuts the connection, and the answer is lost.
+        Read on for at most three seconds and keep nothing."""
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(1)
+            end = time.monotonic() + 3
+            while time.monotonic() < end and self.connection.recv(1 << 16):
+                pass
+        except OSError:
+            pass
+
     def do_POST(self):
         try:
             size = int(self.headers.get("Content-Length") or 0)
@@ -2486,6 +2509,7 @@ class _UiHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._send(403 if 0 <= size <= limit else 413, json.dumps(
                 {"error": "Not allowed." if 0 <= size <= limit else "This file is too large for the page (limit 256 MB)."}))
+            self._let_go()
             return
         body = self.rfile.read(size)
         try:

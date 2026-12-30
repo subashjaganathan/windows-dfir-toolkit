@@ -19,6 +19,17 @@ try {
     Is 'kit is made' 0 (Run "$Kit\Make-UsbKit.ps1" @('-Target', $S, '-EvidenceDrive', $E, '-LinuxToolkit', $LinuxToolkit, '-RecordFolder', $R))
     Is 'own PC: fresh kit is fine' 0 (Run $Check @('-Target', $S, '-EvidenceDrive', $E, '-RecordFolder', $R))
     Is 'stick: fresh kit is fine' 0 (Run $Start @('-CheckOnly', '-Unattended'))
+    # Every file that belongs to the toolkits must be on the stick (the log rules once were not).
+    foreach ($P in @(@{ From = (Split-Path $Kit -Parent); To = 'Windows'; Parts = @('Scripts', 'Tools', 'IOCs') }, @{ From = (Resolve-Path -LiteralPath $LinuxToolkit).Path; To = 'Linux'; Parts = @('Scripts', 'Tools', 'Reports') })) {
+        $Want = @(& git -C $P.From ls-files -- $P.Parts)
+        Is "$($P.To): files are listed" True ($Want.Count -gt 20)
+        Is "$($P.To): no file was left behind" '' (@($Want | Where-Object { -not (Test-Path -LiteralPath "$S\Kit\$($P.To)\$_") }) -join ', ')
+    }
+    # Without the Linux toolkit: a kit for Windows only.
+    Is 'a kit for Windows only is made' 0 (Run "$Kit\Make-UsbKit.ps1" @('-Target', "$T\win", '-RecordFolder', $R))
+    Is '... and is fine' '0 0' "$(Run "$T\win\Kit\Start-Hawk.ps1" @('-CheckOnly', '-Unattended')) $(Run $Check @('-Target', "$T\win", '-RecordFolder', $R))"
+    Is '... with nothing for Linux' 'False False False' "$(Test-Path "$T\win\start-linux.sh") $(Test-Path "$T\win\Kit\Linux") $([IO.File]::ReadAllText("$T\win\READ-ME-FIRST.txt") -match 'linux')"
+    Is '... and the instructions are whole' True ([IO.File]::ReadAllText("$T\win\READ-ME-FIRST.txt") -match '(?s)WINDOWS.*click Yes\.\s+CHOOSE.*THE KIT ID')
     Is 'a used stick is refused' 1 (Run "$Kit\Make-UsbKit.ps1" @('-Target', $S, '-LinuxToolkit', $LinuxToolkit, '-RecordFolder', $R))
     [void](New-Item -ItemType Directory "$T\bad"); 'x' | Out-File "$T\bad\avml"
     Is 'an unknown memory tool is refused' 1 (Run "$Kit\Make-UsbKit.ps1" @('-Target', "$T\s2", '-LinuxToolkit', $LinuxToolkit, '-RecordFolder', $R, '-MemoryTools', "$T\bad"))

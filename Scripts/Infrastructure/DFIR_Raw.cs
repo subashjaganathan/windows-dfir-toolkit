@@ -20,7 +20,14 @@ static class Win {
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr inBuf, int inLen, out long outBuf, int outLen, out int ret, IntPtr ov);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    public static extern bool CopyFileW(string from, string to, bool failIfExists);
+    public static extern bool CopyFileExW(string from, string to, CopyStep step, IntPtr data, IntPtr cancel, uint flags);
+    // 0 = go on, 1 = stop and remove what was written.
+    public delegate uint CopyStep(long total, long done, long size, long doneOfStream, uint stream, uint why, IntPtr from, IntPtr to, IntPtr data);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileTime(SafeFileHandle h, ref long created, ref long accessed, ref long written);
+    public static void SetTimes(string path, long created, long accessed, long written) {
+        using (var h = CreateFileW(path, 0x100, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) if (!h.IsInvalid) SetFileTime(h, ref created, ref accessed, ref written);
+    }
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern bool SetFileAttributesW(string name, uint attr);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -339,13 +346,79 @@ public class Deleted {
     }
 }
 
-public class CopiedFile { public string Source, SavedAs, CreatedUtc, ModifiedUtc, Error; public long Size; }
+public class CopiedFile {
+    public string Source, SavedAs, CreatedUtc, ModifiedUtc, AccessedUtc, Error, Sha256, Already; public long Size; public bool LeftOut;
+    internal long C, A, W;
+}
+
+// Shared by the copiers of all drives: what was taken already, how much, and what counts as a secret.
+public class CopyState { public long Reserve; /* room that only files up to 1 MB may use: a few large ones must not push out many small ones */
+    public long Bytes; public bool TimedOut, Cut; public DateTime Deadline = DateTime.MaxValue;
+    public readonly Dictionary<string, string> Taken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    public System.Text.RegularExpressions.Regex Secret; public SealedTar Box;
+}
+
+// A tar file that is encrypted while it is written: nothing readable touches the evidence drive.
+// Format of "openssl enc -aes-256-cbc -pbkdf2 -iter 600000" (SHA-256), so any computer can open it.
+public class SealedTar : IDisposable {
+    public const int Rounds = 600000; readonly Stream to; public int Files;
+    static byte[] Key(string password, byte[] salt) {
+        var res = new byte[48];
+        using (var h = new HMACSHA256(new UTF8Encoding(false).GetBytes(password))) for (int b = 1; b <= 2; b++) {
+            var s = new byte[salt.Length + 4]; salt.CopyTo(s, 0); s[s.Length - 1] = (byte)b;
+            byte[] u = h.ComputeHash(s), t = (byte[])u.Clone();
+            for (int i = 1; i < Rounds; i++) { u = h.ComputeHash(u); for (int k = 0; k < 32; k++) t[k] ^= u[k]; }
+            Array.Copy(t, 0, res, (b - 1) * 32, b == 1 ? 32 : 16);
+        }
+        return res;
+    }
+    static Aes Cipher(byte[] k) { var a = Aes.Create(); a.KeySize = 256; a.Mode = CipherMode.CBC; a.Padding = PaddingMode.PKCS7; var key = new byte[32]; var iv = new byte[16]; Array.Copy(k, 0, key, 0, 32); Array.Copy(k, 32, iv, 0, 16); a.Key = key; a.IV = iv; return a; }
+    public SealedTar(string path, string password) {
+        var salt = new byte[8]; using (var g = RandomNumberGenerator.Create()) g.GetBytes(salt);
+        var f = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 20);
+        f.Write(Encoding.ASCII.GetBytes("Salted__"), 0, 8); f.Write(salt, 0, 8);
+        to = new CryptoStream(f, Cipher(Key(password, salt)).CreateEncryptor(), CryptoStreamMode.Write);
+    }
+    static void Num(byte[] h, int at, int len, long v) { var s = Convert.ToString(v, 8).PadLeft(len - 1, '0'); Encoding.ASCII.GetBytes(s, 0, len - 1, h, at); }
+    void Header(byte[] name, long size, long time, char type) {
+        var h = new byte[512]; Array.Copy(name, 0, h, 0, Math.Min(100, name.Length));
+        Num(h, 100, 8, 256); Num(h, 108, 8, 0); Num(h, 116, 8, 0); Num(h, 124, 12, size); Num(h, 136, 12, Math.Max(0, time)); h[156] = (byte)type;
+        Encoding.ASCII.GetBytes("ustar  ", 0, 7, h, 257);
+        for (int i = 148; i < 156; i++) h[i] = 32; int sum = 0; foreach (var b in h) sum += b; Num(h, 148, 7, sum); h[154] = 0;
+        to.Write(h, 0, 512);
+    }
+    void Pad(long size) { int n = (int)((512 - size % 512) % 512); to.Write(new byte[n], 0, n); }
+    // The size is fixed before the content: a file that changes meanwhile is cut or filled with zeros.
+    public string Add(string name, Stream from, long size, DateTime time) {
+        var n = Encoding.UTF8.GetBytes(name.Replace('\\', '/').Replace(":", "").TrimStart('/')); long t = (long)(time - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+        if (n.Length > 99) { Header(Encoding.ASCII.GetBytes("././@LongLink"), n.Length + 1, 0, 'L'); to.Write(n, 0, n.Length); to.WriteByte(0); Pad(n.Length + 1); }
+        Header(n, size, t, '0'); var buf = new byte[1 << 20]; long left = size;
+        using (var sha = SHA256.Create()) {
+            while (left > 0) {
+                int got = 0; try { got = from.Read(buf, 0, (int)Math.Min(buf.Length, left)); } catch (IOException) { }
+                if (got <= 0) { while (left > 0) { Array.Clear(buf, 0, buf.Length); int z = (int)Math.Min(buf.Length, left); to.Write(buf, 0, z); left -= z; } Pad(size); throw new IOException("only a part could be read"); }
+                to.Write(buf, 0, got); sha.TransformBlock(buf, 0, got, null, 0); left -= got;
+            }
+            Pad(size); sha.TransformFinalBlock(new byte[0], 0, 0); Files++; return Win.Hex(sha.Hash);
+        }
+    }
+    public void Dispose() { to.Write(new byte[1024], 0, 1024); to.Dispose(); }
+    public static void Open(string sealedFile, string tar, string password) {
+        using (var f = File.OpenRead(sealedFile)) {
+            var h = new byte[16]; if (f.Read(h, 0, 16) != 16 || Encoding.ASCII.GetString(h, 0, 8) != "Salted__") throw new IOException("this is not a sealed file of the toolkit");
+            var salt = new byte[8]; Array.Copy(h, 8, salt, 0, 8);
+            using (var c = new CryptoStream(f, Cipher(Key(password, salt)).CreateDecryptor(), CryptoStreamMode.Read)) using (var o = new FileStream(tar, FileMode.CreateNew)) c.CopyTo(o, 1 << 20);
+        }
+    }
+}
 
 // Copies files below a root (a shadow copy device or \\?\C:) with their times. Links are never followed.
 public class Copier {
-    readonly string root, dest, tag; int odd;
-    public long Bytes;
-    public Copier(string root, string dest, string tag) { Win.BackupRight(); this.root = root.TrimEnd('\\'); this.dest = dest; this.tag = tag; }
+    readonly string root, dest, tag; int odd; readonly CopyState st;
+    public long Bytes { get { return st.Bytes; } }
+    public Copier(string root, string dest, string tag) : this(root, dest, tag, new CopyState()) { }
+    public Copier(string root, string dest, string tag, CopyState state) { Win.BackupRight(); this.root = root.TrimEnd('\\'); this.dest = dest; this.tag = tag; st = state; }
+    bool Late() { if (DateTime.UtcNow < st.Deadline) return false; st.TimedOut = true; return true; }
 
     static IEnumerable<Win.FindData> List(string pattern) {
         Win.FindData d; IntPtr h = Win.FindFirstFileW(pattern, out d);
@@ -355,21 +428,49 @@ public class Copier {
         }
         try { do { if (d.Name != "." && d.Name != "..") yield return d; } while (Win.FindNextFileW(h, out d)); } finally { Win.FindClose(h); }
     }
-    // pattern: \-separated, * and ? in any part; a last part of ** takes everything below.
+    static bool IsLink(Win.FindData d) { return (d.Attr & 1024) != 0 && (d.R0 == 0xA0000003 || d.R0 == 0xA000000C); }
+    // Is there a folder with this name pattern? An unreadable parent counts as "no": Find reports it.
+    public bool HasFolder(string pattern) { try { return Has("", pattern.Trim('\\').Split('\\'), 0); } catch (IOException) { return false; } }
+    bool Has(string rel, string[] parts, int at) {
+        foreach (var d in List(root + rel + "\\" + parts[at])) if ((d.Attr & 16) != 0 && !IsLink(d) && (at == parts.Length - 1 || Has(rel + "\\" + d.Name, parts, at + 1))) return true;
+        return false;
+    }
+    // Names, sizes and dates of files with one of these endings, wherever they are.
+    public List<CopiedFile> Look(string[] endings, int max, string notBelow) {
+        var l = new List<CopiedFile>(); var todo = new Stack<string>(); todo.Push("");
+        while (todo.Count > 0 && l.Count < max && !Late()) {
+            string rel = todo.Pop();
+            try {
+                foreach (var d in List(root + rel + "\\*")) {
+                    if (IsLink(d)) continue; string p = rel + "\\" + d.Name;
+                    if ((d.Attr & 16) != 0) { if (notBelow == null || !(tag + p).Equals(notBelow, StringComparison.OrdinalIgnoreCase)) todo.Push(p); continue; }
+                    foreach (var e in endings) if (d.Name.EndsWith(e, StringComparison.OrdinalIgnoreCase)) {
+                        string who; st.Taken.TryGetValue(tag + p, out who);
+                        l.Add(new CopiedFile { Source = tag + p, Size = d.Size, CreatedUtc = Win.Time(d.Created), ModifiedUtc = Win.Time(d.Written), AccessedUtc = Win.Time(d.Accessed), Already = who }); break;
+                    }
+                }
+            } catch (IOException) { }
+        }
+        if (l.Count >= max) st.Cut = true;
+        return l;
+    }
+    // pattern: \-separated, * and ? in any part; ** is any number of folders, as last part everything below.
     void Find(string rel, string[] parts, int at, int max, List<CopiedFile> to) {
-        if (to.Count >= max) return;
+        if (to.Count >= max) { st.Cut = true; return; }
+        if (Late()) return;
         string part = parts[at]; bool last = at == parts.Length - 1, deep = part == "**";
+        if (deep && !last) Find(rel, parts, at + 1, max, to);
         IEnumerator<Win.FindData> it = List(root + rel + "\\" + (deep ? "*" : part)).GetEnumerator();
         while (true) {
             try { if (!it.MoveNext()) break; }
             catch (IOException e) { to.Add(new CopiedFile { Source = rel + "\\" + part, Error = "folder cannot be read: " + e.Message }); break; }
             var d = it.Current; bool dir = (d.Attr & 16) != 0; string p = rel + "\\" + d.Name;
             // Only real links are skipped. Cloud files and compressed system files carry the same mark.
-            if ((d.Attr & 1024) != 0 && (d.R0 == 0xA0000003 || d.R0 == 0xA000000C)) continue;
+            if (IsLink(d)) continue;
             if (dir) { if (deep) Find(p, parts, at, max, to); else if (!last) Find(p, parts, at + 1, max, to); }
             else if (last) {
-                if (to.Count >= max) return;
-                var f = new CopiedFile { Source = p, Size = d.Size, CreatedUtc = Win.Time(d.Created), ModifiedUtc = Win.Time(d.Written) };
+                if (to.Count >= max) { st.Cut = true; return; }
+                var f = new CopiedFile { Source = p, Size = d.Size, CreatedUtc = Win.Time(d.Created), ModifiedUtc = Win.Time(d.Written), AccessedUtc = Win.Time(d.Accessed), C = d.Created, A = d.Accessed, W = d.Written };
                 // Not on this computer: opening it would download it.
                 if ((d.Attr & 0x00400000) != 0 || (d.Attr & 0x1000) != 0) f.Error = "only in the cloud: not downloaded";
                 to.Add(f);
@@ -377,22 +478,48 @@ public class Copier {
         }
     }
     // An administrator may read every file for a backup, also those that only Windows itself can open.
-    static bool Backup(string from, string to, CopiedFile f) {
-        try {
-            using (var h = Win.CreateFileW(from, 0x80000000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
-                if (h.IsInvalid) return false;
-                using (var i = new FileStream(h, FileAccess.Read)) using (var o = new FileStream(to, FileMode.Create, FileAccess.Write)) i.CopyTo(o, 1 << 20);
-            }
-            DateTime t; if (DateTime.TryParse(f.ModifiedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out t)) File.SetLastWriteTimeUtc(to, t);
-            return true;
-        } catch { return false; }
+    static FileStream OpenBackup(string from) {
+        var h = Win.CreateFileW(from, 0x80000000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        if (h.IsInvalid) { int e = Marshal.GetLastWin32Error(); h.Dispose(); throw new System.ComponentModel.Win32Exception(e); }
+        return new FileStream(h, FileAccess.Read);
     }
-    public List<CopiedFile> Copy(string pattern, int maxFiles, long perFile, long budget, string suffix) {
+    bool Backup(string from, string to) {
+        try {
+            using (var i = OpenBackup(from)) using (var o = new FileStream(to, FileMode.Create, FileAccess.Write)) {
+                var b = new byte[1 << 20]; int n; while ((n = i.Read(b, 0, b.Length)) > 0) { if (Late()) throw new IOException("time"); o.Write(b, 0, n); }
+            }
+            return true;
+        } catch { try { File.Delete(to); } catch { } return false; }
+    }
+    // In use, or a short fault of the disk or the network: worth a second try.
+    static bool Again(int e) { return e == 21 || e == 23 || e == 32 || e == 33 || e == 55 || e == 59 || e == 64 || e == 121 || e == 1117; }
+    int One(string from, string to) {
+        Win.CopyStep step = delegate { return Late() ? 1u : 0u; };
+        for (int turn = 0; ; turn++) {
+            if (Win.CopyFileExW(from, "\\\\?\\" + to, step, IntPtr.Zero, IntPtr.Zero, 0)) { GC.KeepAlive(step); return 0; }
+            int e = Marshal.GetLastWin32Error();
+            if (e == 5 && Backup(from, to)) return 0;
+            if (turn > 0 || !Again(e)) return e;
+            System.Threading.Thread.Sleep(400);
+        }
+    }
+    public List<CopiedFile> Copy(string pattern, int maxFiles, long perFile, long budget, string suffix) { return Copy(pattern, maxFiles, perFile, budget, suffix, "yes"); }
+    // who: what is written down as the taker, for later patterns that find the same file.
+    public List<CopiedFile> Copy(string pattern, int maxFiles, long perFile, long budget, string suffix, string who) {
         var l = new List<CopiedFile>(); Find("", pattern.Trim('\\').Split('\\'), 0, maxFiles, l);
         foreach (var f in l) {
-            if (f.Error != null) { f.Source = tag + f.Source; continue; }
-            if (f.Size > perFile) f.Error = "larger than the limit per file";
-            else if (Bytes + f.Size > budget) f.Error = "no room left for it";
+            string full = tag + f.Source, before; long size = f.Size;
+            if (st.Taken.TryGetValue(full, out before)) { f.Already = before; f.Error = null; f.Source = full; continue; }
+            bool secret = st.Secret != null && st.Secret.IsMatch(full);
+            if (f.Error != null) { }
+            else if (secret && st.Box == null) { f.LeftOut = true; f.Error = "may hold passwords or keys: only listed"; }
+            else if (size > perFile) f.Error = "larger than the limit per file";
+            else if (st.Bytes + size > budget - (size > 1048576 ? st.Reserve : 0)) f.Error = "no room left for it";
+            else if (Late()) f.Error = "time limit reached";
+            else if (secret) {
+                try { using (var i = OpenBackup(root + f.Source)) f.Sha256 = st.Box.Add(full, i, size, DateTime.FromFileTimeUtc(Math.Max(0, f.W))); f.SavedAs = "(sealed) " + full; st.Bytes += size; }
+                catch (Exception e) { f.Error = e.Message; }
+            }
             else {
                 string rel = tag.TrimEnd(':') + f.Source + suffix;
                 // Longer paths would break the tools that hash and pack the evidence.
@@ -400,14 +527,17 @@ public class Copier {
                 string to = dest + "\\" + rel;
                 try {
                     Directory.CreateDirectory(System.IO.Path.GetDirectoryName(to));
-                    if (!Win.CopyFileW(root + f.Source, "\\\\?\\" + to, false)) {
-                        int e = Marshal.GetLastWin32Error();
-                        if (e != 5 || !Backup(root + f.Source, to, f)) f.Error = Win.Why(e); else { f.SavedAs = rel; Bytes += f.Size; }
+                    int e = One(root + f.Source, to);
+                    if (e != 0) f.Error = e == 1235 ? "time limit reached" : Win.Why(e);
+                    else {
+                        Win.SetFileAttributesW("\\\\?\\" + to, 0x80);
+                        using (var sha = SHA256.Create()) using (var i = new FileStream(to, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20)) f.Sha256 = Win.Hex(sha.ComputeHash(i));
+                        Win.SetTimes("\\\\?\\" + to, f.C, f.A, f.W);
+                        f.SavedAs = rel; st.Bytes += size;
                     }
-                    else { Win.SetFileAttributesW("\\\\?\\" + to, 0x80); f.SavedAs = rel; Bytes += f.Size; }
                 } catch (Exception e) { f.Error = e.Message; }
             }
-            f.Source = tag + f.Source;
+            f.Source = full; if (f.SavedAs != null) st.Taken[full] = who;
         }
         return l;
     }
