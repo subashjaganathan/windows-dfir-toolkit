@@ -204,7 +204,9 @@ function Get-DfirUserProfiles {
         $seen[$u.FullName.ToLowerInvariant()] = $true
         $out += [pscustomobject]@{ Sid = $null; Name = $u.Name; Path = $u.FullName }
     }
-    ,$out
+    # One object per profile. Handing the list over in one piece made @(...) and pipelines see all
+    # profiles as one, so with two or more users their folders were joined into a name that does not exist.
+    $out
 }
 
 # --- Settings of every user -------------------------------------------------------------

@@ -8,7 +8,7 @@
 #>
 param(
     [string]$Case = '', [string]$Investigator = '',
-    [ValidateSet('', 'quick', 'full', 'memory')][string]$Mode = '',
+    [ValidateSet('', 'quick', 'full', 'memory', 'again')][string]$Mode = '',
     [string]$Evidence = '',
     [switch]$Unattended,      # never ask anything
     [switch]$NoAdmin,         # do not ask for administrator rights (a lot of evidence will be missing)
@@ -74,19 +74,38 @@ $RamGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemor
 Write-Host "      $Base ($($Drive.DriveFormat), $FreeGB GB free)" -ForegroundColor Green
 if ($Base -like "$Root\*") { Write-Host '      Tools and evidence share one drive. Two drives are safer: the tools can then stay write-protected.' -ForegroundColor Yellow }
 
+if (-not $Unattended -and -not $Mode) {
+    Write-Host '      1 = quick first look   2 = full   3 = full with a copy of the memory (slow, best for malware)'
+    Write-Host '      4 = collect again what is missing from the last collection of this computer'
+    do { $Pick = Read-Host '      Choose 1, 2, 3 or 4' } until ($Pick -match '^[1234]$')
+    $Mode = @('quick', 'full', 'memory', 'again')[[int]$Pick - 1]
+}
+$Old = $null; $NeedMemory = $Mode -eq 'memory'
+if ($Mode -eq 'again') {
+    Import-Module "$PSScriptRoot\Windows\Scripts\Infrastructure\Collection_Report.psm1" -Force
+    foreach ($d in @(Get-ChildItem -LiteralPath $Base -Directory | Sort-Object CreationTimeUtc -Descending)) {
+        $r = Read-CollectionReport $d.FullName
+        if ($r -and $r.ChainOfCustody.Hostname -eq $env:COMPUTERNAME) { $Old = $r; break }
+    }
+    if (-not $Old) { Stop-Kit 12 "There is no earlier collection of $env:COMPUTERNAME in $Base. Choose 1, 2 or 3 first." }
+    $Gap = @(Get-CollectionGap $Old)
+    if (-not $Gap.Count) {
+        Write-Host "      Nothing is missing in $($Old.Folder) that can be collected again." -ForegroundColor Green
+        if (-not $Unattended) { [void](Read-Host 'Press Enter to close') }
+        exit 0
+    }
+    Write-Host "      $($Gap.Count) item(s) of $($Old.Folder) are collected again."
+    $Case = [string]$Old.ChainOfCustody.CaseNumber; $NeedMemory = 'RAM_Dump' -in $Gap
+    if ($Unattended -and -not $Investigator.Trim()) { $Investigator = [string]$Old.ChainOfCustody.Investigator }
+}
 if (-not $Unattended) {
     while (-not $Case.Trim())         { $Case = Read-Host '      Case number' }
     while (-not $Investigator.Trim()) { $Investigator = Read-Host '      Your name' }
-    if (-not $Mode) {
-        Write-Host '      1 = quick first look   2 = full   3 = full with a copy of the memory (slow, best for malware)'
-        do { $Pick = Read-Host '      Choose 1, 2 or 3' } until ($Pick -match '^[123]$')
-        $Mode = @('quick', 'full', 'memory')[[int]$Pick - 1]
-    }
 }
 if (-not $Case.Trim() -or -not $Investigator.Trim() -or -not $Mode) { Stop-Kit 12 'Case, investigator and mode are needed.' }
-if ($Mode -eq 'memory' -and -not $IsAdmin) { Stop-Kit 12 'Copying the memory needs administrator rights.' }
-if ($Mode -eq 'memory' -and $Drive.DriveFormat -like 'FAT*' -and $RamGB -ge 3.9) { Stop-Kit 11 'This drive is FAT32 and cannot hold files over 4 GB. Use an exFAT or NTFS evidence drive for the memory.' }
-if ($Mode -eq 'memory' -and $FreeGB -lt [math]::Ceiling($RamGB * 1.1) + 5) { Stop-Kit 11 "The memory needs about $([math]::Ceiling($RamGB * 1.1) + 5) GB, only $FreeGB GB is free." }
+if ($NeedMemory -and -not $IsAdmin) { Stop-Kit 12 'Copying the memory needs administrator rights.' }
+if ($NeedMemory -and $Drive.DriveFormat -like 'FAT*' -and $RamGB -ge 3.9) { Stop-Kit 11 'This drive is FAT32 and cannot hold files over 4 GB. Use an exFAT or NTFS evidence drive for the memory.' }
+if ($NeedMemory -and $FreeGB -lt [math]::Ceiling($RamGB * 1.1) + 5) { Stop-Kit 11 "The memory needs about $([math]::Ceiling($RamGB * 1.1) + 5) GB, only $FreeGB GB is free." }
 if ($FreeGB -lt 2) { Stop-Kit 11 "Only $FreeGB GB is free." }
 
 $Safe = ($Case -replace '[^A-Za-z0-9_-]', '_'); if ($Safe.Length -gt 40) { $Safe = $Safe.Substring(0, 40) }
@@ -101,7 +120,8 @@ $Pmem = "$PSScriptRoot\Windows\Tools\winpmem_mini_$(if ([Environment]::Is64BitOp
 if (Test-Path -LiteralPath $Pmem) { $env:DFIR_WINPMEM_SHA256 = Get-Sha256 $Pmem }
 $A = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\Windows\Run_IR_Collection.ps1", '-OutputPath', $Out)
 if ($Mode -eq 'quick') { $A += '-Profile', 'Triage' }
-if ($Mode -ne 'memory') { $A += '-Skip', 'RAM_Dump' }
+if ($Mode -eq 'again') { $A += '-Recollect', $Old.Folder }
+elseif ($Mode -ne 'memory') { $A += '-Skip', 'RAM_Dump' }
 $ErrorActionPreference = 'Continue'
 & $PowerShell @A | Out-Host
 $Code = $LASTEXITCODE
@@ -116,8 +136,9 @@ if (-not $After.Ok -or $After.KitId -ne $K.KitId) {
     Stop-Kit 13 "Something on this computer changed the kit while it ran. The evidence is in $Out. Do not use this kit again: format it on a clean PC."
 }
 Write-Host "      Unchanged.`n" -ForegroundColor Green
-if ($Code -eq 0) { Write-Host '  DONE.' -ForegroundColor Green } else { Write-Host "  DONE, but some parts failed (code $Code). The report says which." -ForegroundColor Yellow }
+if ($Code -eq 0) { Write-Host '  DONE.' -ForegroundColor Green } else { Write-Host "  DONE, but some parts are missing (code $Code). The collection report says which, why and what to do." -ForegroundColor Yellow }
 Write-Host "  Evidence: $Out"
+Write-Host '  Read first: the file COLLECTION_REPORT_... in that folder. Then you can start the kit again with option 4.'
 Write-Host '  Next: eject the drives. On your own PC, run Check-UsbKit.ps1 before you open anything.'
 if (-not $Unattended) { [void](Read-Host 'Press Enter to close') }
 exit $Code

@@ -29,8 +29,8 @@ works without an internet connection.
 
 A run has three stages.
 
-**Collect.** Evidence is taken in order of volatility (RFC 3227): memory first, then processes, network state and
-sessions, then event logs, registry, file system and user activity. Among the sources are Prefetch, Amcache, SRUM,
+**Collect.** Evidence is taken in order of volatility, as NIST SP 800-86 and RFC 3227 advise: connections and signed-in
+sessions first, then memory, running programs, event logs, and last the disk with registry, files and user activity. Among the sources are Prefetch, Amcache, SRUM,
 `$MFT` and the USN journal, scheduled tasks, services, WMI subscriptions, browser history, USB history, Defender
 history, and Active Directory data on domain controllers.
 
@@ -97,6 +97,12 @@ It is not code-signed, so SmartScreen may warn. Check its hash before use.
 # Everything except the slow parts
 .\Run_IR_Collection.ps1 -Skip RAM_Dump,Loaded_DLLs,Browser
 
+# Collect again only what failed or is incomplete, into a new folder
+.\Run_IR_Collection.ps1 -Recollect E:\Evidence\CASE1
+
+# Also make an image of the whole disk at the end (hours, needs as much space as the disk)
+.\Run_IR_Collection.ps1 -OutputPath E:\Evidence\CASE1 -DiskImage PhysicalDrive0
+
 # Look back 90 days in the event logs instead of 30
 $env:DFIR_DAYS = "90"; .\Run_IR_Collection.ps1
 ```
@@ -119,9 +125,14 @@ All phases, environment variables and single scripts are described in the [refer
 
 ## Reading the results
 
+Start with the collection report. It lists every item the toolkit can collect with one of these states: collected,
+partly, failed, not started, skipped, or not on this computer. For each gap it gives the reason and what to do about
+it. A step that fails for no clear reason is tried a second time by itself.
+
 | File | Purpose |
 |---|---|
-| `SUMMARY_<case>.txt` | What was found, how certain it is and what to do next. Start here |
+| `COLLECTION_REPORT_<case>.html` | What was collected, what was not, why, and what to do. Start here |
+| `SUMMARY_<case>.txt` | What was found, how certain it is and what to do next |
 | `Report_<time>\IR_Report_*.html` | Full report with findings, evidence and ATT&CK mapping |
 | `Timeline_<time>\Timeline_*.html` and `.csv` | Events from all sources in one searchable timeline |
 | `Report_<time>\IOC_*.csv` | Hashes, addresses and domains, ready for a SIEM |
@@ -217,7 +228,8 @@ computer with two freshly formatted drives, one for the tools and one for the ev
 ```
 
 On the machine, run `START-WINDOWS.cmd`, or `sudo bash start-linux.sh` on Linux. The kit verifies its own files before
-and after the collection and does not run if any were changed, added or removed.
+and after the collection and does not run if any were changed, added or removed. Option 4 of its menu collects again
+what is missing from the last collection of that computer.
 
 After each job, check both drives from your own computer before opening anything:
 

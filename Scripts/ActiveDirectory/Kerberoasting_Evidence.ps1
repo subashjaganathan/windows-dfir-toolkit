@@ -49,7 +49,7 @@ try {
         # RC4 (0x17) encryption = Kerberoasting indicator
         $IsRC4       = ($TicketEnc -eq "0x17")
         # Skip computer accounts and krbtgt
-        $IsUserAcct  = ($ServiceName -and $ServiceName -notmatch "krbtgt|\$$" -and $ServiceID -notmatch "\$$")
+        $IsUserAcct  = ($ServiceName -and $ServiceName -notmatch 'krbtgt|\$$' -and $ServiceID -notmatch '\$$')
 
         if ($IsRC4 -and $IsUserAcct -and $FailCode -eq "0x0") {
             $KerberoastCandidates.Add([PSCustomObject]@{

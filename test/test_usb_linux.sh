@@ -19,9 +19,13 @@ is "... and nothing is made there" no "$([ -e "$W/disk" ] && echo yes || echo no
 bash "$S" --unattended --case C --investigator t --mode memory > "$W/log" 2>&1; c=$?
 [ "$(awk '/^MemTotal/ { print int($2 / 1048576) }' /proc/meminfo)" -lt 4 ] || is "memory copy on FAT32 is refused" 11 $c
 bash "$S" --unattended --case '2026/01 x' --investigator t --mode quick > "$W/log" 2>&1; is "quick collection from the stick" 0 $?
-is "evidence drive found by itself" 10 "$(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c '^COLLECTOR .*: OK')"
+is "evidence drive found by itself" 11 "$(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c '^COLLECTOR .*: OK')"
 is "the Linux toolkit accepts its own files" 1 "$(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c 'TOOLKIT VERIFY: PASS')"
 is "kit unchanged afterwards, on record" 1 "$(grep -c '"UnchangedAfter":true' "$W"/ev/Evidence/*.kit.json)"
+bash "$S" --unattended --mode again > "$W/log" 2>&1; is "option 4, nothing missing: nothing is done" "0 1" "$? $(grep -c 'Nothing is missing' "$W/log")"
+sed -i 's/^04	Collected	/04	Failed	/' "$W"/ev/Evidence/*/COLLECTION_ITEMS_*.tsv      # as if the users could not be read
+bash "$S" --unattended --mode again > "$W/log" 2>&1; is "option 4 collects the missing item" "0 1" "$? $(grep -c '1 item(s) of' "$W/log")"
+is "... and only that one" "2 1" "$(ls -d "$W"/ev/Evidence/*/ | wc -l | tr -d ' ') $(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c '^COLLECTOR 04: OK' | awk '{ print $1 - 1 }')"
 cp -r "$K" "$W/c"; chmod -R u+w "$W/c"
 bad() { bash "$W/c/start-linux.sh" --unattended --case C --investigator t --mode quick --evidence "$W/ev/Evidence" > "$W/log" 2>&1; }
 echo '#' >> "$W/c/Kit/Linux/collect.sh"; bad; is "changed file: nothing runs" "10 1" "$? $(grep -c 'CHANGED.*collect.sh' "$W/log")"

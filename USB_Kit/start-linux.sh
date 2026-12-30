@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts a collection from the USB kit:   sudo bash /path/to/stick/start-linux.sh
 # 1. Checks every file of the kit.  2. Finds the evidence drive.  3. Collects.  4. Checks again.
-# Options: --case ID --investigator NAME --mode quick|full|memory --evidence DIR --unattended --check-only
+# Options: --case ID --investigator NAME --mode quick|full|memory|again --evidence DIR --unattended --check-only
 # Exit codes: 0 done, 10 kit was changed, 11 no safe place for the evidence, 12 wrong input,
 # 13 the kit was changed during the collection, others from the toolkit.
 set -u
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
         *) die 12 "Unknown option: $1" ;;
     esac
 done
-case "$MODE" in ""|quick|full|memory) ;; *) die 12 "Mode must be quick, full or memory." ;; esac
+case "$MODE" in ""|quick|full|memory|again) ;; *) die 12 "Mode must be quick, full, memory or again." ;; esac
 
 say ""; say "  HAWK USB KIT - Linux"; say ""
 if [ "$(id -u)" != 0 ] && [ "$ONLY" = 0 ]; then
@@ -89,19 +89,39 @@ FS=$(stat -f -c %T "$EV")
 say "      $EV ($FS, $FREE GB free)"
 case "$EV" in "$ROOT"/*) say "      Tools and evidence share one drive. Two drives are safer: the tools can then stay write-protected." ;; esac
 
+if [ "$ASK" = 1 ] && [ -z "$MODE" ]; then
+    say "      1 = quick first look   2 = full   3 = full with a copy of the memory (slow, best for malware)"
+    say "      4 = collect again what is missing from the last collection of this computer"
+    while [ -z "$MODE" ]; do
+        read -r -p "      Choose 1, 2, 3 or 4: " p || die 12 "No input."
+        case "$p" in 1) MODE=quick ;; 2) MODE=full ;; 3) MODE=memory ;; 4) MODE=again ;; esac
+    done
+fi
+OLD=""; NEEDMEM=0; [ "$MODE" = memory ] && NEEDMEM=1
+if [ "$MODE" = again ]; then
+    . "$ROOT/Kit/Linux/Tools/collection_report.sh"
+    # Newest first. The time stamp in the first lines of the list decides, not the date of the copy.
+    NEW=""
+    for t in "$EV"/*/COLLECTION_ITEMS_*.tsv; do
+        [ -f "$t" ] || continue
+        [ "$(awk -F '\t' '$1 == "#host" { print $2; exit }' "$t")" = "$(hostname 2>/dev/null || uname -n)" ] || continue
+        b=$(awk -F '\t' '$1 == "#started" { print $2; exit }' "$t")
+        if [ -z "$NEW" ] || [ "$(printf '%s\n%s\n' "$NEW" "$b" | LC_ALL=C sort | tail -n 1)" = "$b" ]; then NEW="$b"; OLD=$(dirname "$t"); LIST="$t"; fi
+    done
+    [ -n "$OLD" ] || die 12 "There is no earlier collection of this computer in $EV. Choose 1, 2 or 3 first."
+    GAP=$(cr_gaps "$LIST" 0)
+    [ -n "$GAP" ] || { say "      Nothing is missing in $OLD that can be collected again."; exit 0; }
+    say "      $(printf '%s\n' "$GAP" | grep -c .) item(s) of $OLD are collected again."
+    printf '%s\n' "$GAP" | grep -qx RAM && NEEDMEM=1
+    CASE=$(awk -F '\t' '$1 == "#case" { print $2; exit }' "$LIST")
+    [ "$ASK" = 1 ] || [ -n "$INV" ] || INV=$(awk -F '\t' '$1 == "#investigator" { print $2; exit }' "$LIST")
+fi
 if [ "$ASK" = 1 ]; then
     while [ -z "$CASE" ]; do read -r -p "      Case number: " CASE || die 12 "No input."; done
     while [ -z "$INV" ];  do read -r -p "      Your name: " INV || die 12 "No input."; done
-    if [ -z "$MODE" ]; then
-        say "      1 = quick first look   2 = full   3 = full with a copy of the memory (slow, best for malware)"
-        while [ -z "$MODE" ]; do
-            read -r -p "      Choose 1, 2 or 3: " p || die 12 "No input."
-            case "$p" in 1) MODE=quick ;; 2) MODE=full ;; 3) MODE=memory ;; esac
-        done
-    fi
 fi
 [ -n "$CASE" ] && [ -n "$INV" ] && [ -n "$MODE" ] || die 12 "Case, investigator and mode are needed."
-if [ "$MODE" = memory ]; then
+if [ "$NEEDMEM" = 1 ]; then
     [ "$FS" = msdos ] && [ "$RAM" -ge 4 ] && die 11 "This drive is FAT32 and cannot hold files over 4 GB. Use an exFAT or NTFS evidence drive for the memory."
     [ "$FREE" -ge $((RAM + RAM / 10 + 2)) ] || die 11 "The memory needs about $((RAM + RAM / 10 + 2)) GB, only $FREE GB is free."
 fi
@@ -113,6 +133,7 @@ say "[3/4] Collecting ($MODE). Leave this window open..."
 set -- --case "$CASE" --investigator "$INV" --output "$OUT"
 [ "$MODE" = quick ] && set -- "$@" --profile triage
 [ "$MODE" = memory ] && set -- "$@" --full-memory
+[ "$MODE" = again ] && set -- "$@" --recollect "$OLD"
 bash "$ROOT/Kit/Linux/collect.sh" "$@"; CODE=$?
 sync
 
@@ -127,7 +148,8 @@ if [ "$SAME" = false ]; then
     die 13 "Something on this computer changed the kit while it ran. The evidence is in $OUT. Do not use this kit again: format it on a clean PC."
 fi
 say "      Unchanged."; say ""
-if [ "$CODE" = 0 ]; then say "  DONE."; else say "  DONE, but some parts failed (code $CODE). The report says which."; fi
+if [ "$CODE" = 0 ]; then say "  DONE."; else say "  DONE, but some parts are missing (code $CODE). The collection report says which, why and what to do."; fi
 say "  Evidence: $OUT"
+say "  Read first: the file COLLECTION_REPORT_... in that folder. Then you can start the kit again with option 4."
 say "  Next: unmount the drives. On your own PC, run Check-UsbKit.ps1 before you open anything."
 exit "$CODE"

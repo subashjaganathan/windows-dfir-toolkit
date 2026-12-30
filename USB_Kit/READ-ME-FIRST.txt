@@ -22,6 +22,11 @@ CHOOSE
   1  quick first look
   2  full
   3  full with a copy of the memory: best when malware may be running
+  4  collect again what is missing from the last collection of this computer
+
+BEFORE YOU LEAVE
+  Open COLLECTION_REPORT_... in the evidence folder. It says what is missing, why, and what to do.
+  Fix the cause and start the kit again with option 4.
 
 THE KIT ID
   It must be the same as on the label. If it differs, or the kit says it was changed, stop.

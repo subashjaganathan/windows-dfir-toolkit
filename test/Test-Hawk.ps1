@@ -194,6 +194,9 @@ try {
     $good = Run (Join-Path $Root 'Analyze-Evidence.ps1') '-EvidencePath', $copy
     Assert 'intact evidence is not reported as tampered' ($good -match 'RESULT: VERIFIED' -and $good -notmatch 'verification FAILED') $good
     Assert 'a changed copy fails verification' ([bool]$v -and [IO.File]::ReadAllText($v.FullName) -match 'MISMATCH')
+} catch {
+    # A crash is a failure too. Without this the summary below would say that all is well.
+    $fail++; Write-Host "  [FAIL] the test itself stopped: $_ ($($_.InvocationInfo.ScriptLineNumber))" -ForegroundColor Red
 } finally {
     foreach ($v in $saved.Keys) { [Environment]::SetEnvironmentVariable($v, $saved[$v]) }
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue

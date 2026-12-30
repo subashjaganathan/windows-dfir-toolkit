@@ -1,7 +1,21 @@
 # Changelog
 
-## v1.5 - deleted files and original evidence
+## v1.5 - deleted files, original evidence and a collection report
 
+- **New: collection report.** `COLLECTION_REPORT_<case>.html` lists every item, whether it was collected, partly
+  collected or not, the reason, and what to do. A failed step is tried a second time by itself.
+- **New: collect again.** `-Recollect <folder>` (option 4 of the USB kit) collects only what is missing, into a new
+  folder. The first evidence is not touched. Works after an interrupted run too.
+- New option `-DiskImage` makes a full image of a disk at the end of the collection.
+- **The order now follows NIST SP 800-86 and RFC 3227.** A new first step saves connections, sessions, neighbours and
+  routes within seconds. The memory copy, which takes minutes, comes next instead of before them.
+- **Fixed: on computers with two or more user profiles, `Raw_Artifacts` did not copy the users' own files**
+  (PowerShell history, jump lists, recent files, startup folders) and still reported success. `Forensic_Paths` had the
+  same fault.
+- **Fixed: the DCSync and Kerberoasting checks stopped with an error** as soon as there were events to check, so they
+  could not report either attack.
+- The coverage section of the IR report no longer shows a failed memory copy as collected.
+- Tests that stop in the middle now count as failed.
 - The AI assistant sees a fair choice of the evidence: many repeated alerts, or many from one source, no longer push the
   other findings out. What was left out is counted and named, and answers that cite an unknown finding get a warning.
 - Names, addresses and passwords are also masked inside URL and Base64 text before anything goes to an AI assistant.
