@@ -90,7 +90,9 @@ if ($LoggedOn.Count -eq 0) {
 }
 
 # Network adapters
-$Adapters = @(Get-NetIPConfiguration -ErrorAction SilentlyContinue | ForEach-Object {
+# Get-NetIPConfiguration of Windows can end with an error when two adapters share a number (virtual switches,
+# adapters that come and go). The rest of the system information must not be lost with it: then WMI answers.
+$Adapters = @(try { Get-NetIPConfiguration -ErrorAction Stop | ForEach-Object {
     [PSCustomObject]@{
         Alias       = $_.InterfaceAlias
         IPv4        = ($_.IPv4Address.IPAddress -join ", ")
@@ -98,7 +100,18 @@ $Adapters = @(Get-NetIPConfiguration -ErrorAction SilentlyContinue | ForEach-Obj
         IPv6        = ((@($_.IPv6Address.IPAddress) + @($_.IPv6LinkLocalAddress.IPAddress) | Where-Object { $_ }) -join ", ")
         Gateway     = $_.IPv4DefaultGateway.NextHop
         DNS         = ($_.DNSServer.ServerAddresses -join ", ")
-        MACAddress  = (Get-NetAdapter -Name $_.InterfaceAlias -ErrorAction SilentlyContinue).MacAddress
+        MACAddress  = (@(Get-NetAdapter -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue).MacAddress -join ", ")
+    }
+} } catch {
+    Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "IPEnabled = TRUE" -ErrorAction SilentlyContinue | ForEach-Object {
+        [PSCustomObject]@{
+            Alias       = $_.Description
+            IPv4        = (@($_.IPAddress | Where-Object { $_ -notmatch ":" }) -join ", ")
+            IPv6        = (@($_.IPAddress | Where-Object { $_ -match ":" }) -join ", ")
+            Gateway     = (@($_.DefaultIPGateway) -join ", ")
+            DNS         = (@($_.DNSServerSearchOrder) -join ", ")
+            MACAddress  = $_.MACAddress
+        }
     }
 })
 

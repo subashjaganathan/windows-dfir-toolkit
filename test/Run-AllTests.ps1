@@ -194,6 +194,15 @@ if (-not (Test-Path $smokeScript)) {
                 $fails++; Write-Host "  [FAIL] evidence JSON invalid or missing ChainOfCustody.ToolVersion" -ForegroundColor Red
             }
         }
+        # Windows' own Get-NetIPConfiguration ends with an error on some computers with virtual switches.
+        # The system information, with the adapters, must be there all the same.
+        Get-ChildItem $tmp | Remove-Item -Force
+        function global:Get-NetIPConfiguration { [CmdletBinding()] param($InterfaceIndex) throw 'Exception setting "NetAdapter"' }
+        try { & $smokeScript *> $null } finally { Remove-Item function:global:Get-NetIPConfiguration }
+        $json = @(Get-ChildItem $tmp -Filter 'System_Info_*.json' | Where-Object { $_.Name -notlike '*hash*' })
+        if ($json -and (Get-Content $json[0].FullName -Raw) -match '"MACAddress":\s*"[0-9A-Fa-f]{2}[:-]') {
+            Write-Host "  [PASS] system information and adapters survive an error of Get-NetIPConfiguration" -ForegroundColor Green
+        } else { $fails++; Write-Host "  [FAIL] system information is lost when Get-NetIPConfiguration ends with an error" -ForegroundColor Red }
     } catch {
         $fails++; Write-Host "  [FAIL] System_Info threw: $_" -ForegroundColor Red
     } finally {
