@@ -29,6 +29,23 @@ if ($Target) {
     if ($Bad) { Write-Host '[!] DO NOT USE THIS KIT. Format the stick and make it again.' -ForegroundColor Red }
     else { Write-Host "[+] Kit is exactly as made on $($Known[0].Made): $($K.Checked) files, nothing added." -ForegroundColor Green }
 }
+# The page OPEN-RESULT.html must be the page of this toolkit, byte by byte, and its data must be nothing but data.
+$PageHere = Join-Path (Split-Path $PSScriptRoot -Parent) 'Tools\hawk_view.html'
+$PageHash = if (Test-Path -LiteralPath $PageHere) { Get-Sha256 $PageHere } else { '' }
+function Test-ViewerData([string]$File) {
+    $R = New-Object IO.StreamReader $File
+    try {
+        $T = $R.ReadToEnd()
+        if ((Split-Path $File -Leaf) -ne 'index.hawk') { return [regex]::IsMatch($T, '\AHAWK_PART\("[a-z0-9_]+","[A-Za-z0-9+/=]*"\);\s*\z') }
+        if (-not ($T.StartsWith('HAWK_INDEX({') -and $T.TrimEnd().EndsWith('});'))) { return $false }
+        Add-Type -AssemblyName System.Web.Extensions
+        $J = New-Object Web.Script.Serialization.JavaScriptSerializer; $J.MaxJsonLength = [int]::MaxValue; $J.RecursionLimit = 20
+        $T = $T.TrimEnd(); $T = $T.Substring(11, $T.Length - 13)
+        # Strict JSON only: with every text taken out, no name or call may be left.
+        if ([regex]::Replace($T, '"(?:[^"\\]|\\.)*"', '') -match '[^\[\]{},:\s0-9.\-+eEtrufalsn]') { return $false }
+        [void]$J.DeserializeObject($T); return $true
+    } catch { return $false } finally { $R.Dispose() }
+}
 $Look = @()
 if ($EvidenceDrive) { $Look += [IO.Path]::GetFullPath($EvidenceDrive).TrimEnd('\') }
 if ($Target -and (Test-Path -LiteralPath "$Target\Evidence")) { $Look += $Target }
@@ -41,6 +58,8 @@ foreach ($Root in $Look | Select-Object -Unique) {
         $Why = ''
         if ($F.Kind -ne 'File') { $Why = $F.Kind.ToLowerInvariant() }
         elseif ($F.Rel -match '\.(exe|dll|sys|scr|com|pif|cpl|msi|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|url|inf|jar|reg|iso|img|vhdx?|chm|one|appref-ms)$') { $Why = 'can start something' }
+        elseif ($PageHash -and $F.Rel -match '(^|\\|/)OPEN-RESULT\.html$') { if ((Get-Sha256 $F.Full) -ne $PageHash) { $Why = 'is not the page of this version. Make it again: hawk.ps1 view' } }
+        elseif ($F.Rel -match '\.hawk$') { if (-not (Test-ViewerData $F.Full)) { $Why = 'is not plain data. Make the page again: hawk.ps1 view' } }
         else {
             try { $S = [IO.File]::Open($F.Full, 'Open', 'Read', 'ReadWrite'); try { if ($S.ReadByte() -eq 0x4D -and $S.ReadByte() -eq 0x5A) { $Why = 'is a Windows program with another name' } } finally { $S.Dispose() } }
             catch { $Why = 'cannot be read' }

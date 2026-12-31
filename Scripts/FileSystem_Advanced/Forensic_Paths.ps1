@@ -68,7 +68,8 @@ function Read-SharedText([string]$Path,[int]$Max=65536) {
         try {
             $start = [Math]::Max(0, $fs.Length - $Max)
             $bom = New-Object byte[] 2; [void]$fs.Read($bom,0,2)
-            $enc = if ($bom[0] -eq 0xFF -and $bom[1] -eq 0xFE) { [Text.Encoding]::Unicode } else { [Text.Encoding]::UTF8 }
+            $enc = if ($bom[0] -eq 0xFF -and $bom[1] -eq 0xFE -or ($bom[0] -and -not $bom[1])) {     # AnyDesk writes UTF-16 without the mark
+                [Text.Encoding]::Unicode } else { [Text.Encoding]::UTF8 }
             if ($enc -eq [Text.Encoding]::Unicode -and $start % 2) { $start++ }
             [void]$fs.Seek($start,'Begin')
             $sr = New-Object IO.StreamReader($fs,$enc,$true)

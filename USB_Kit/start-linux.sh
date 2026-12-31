@@ -12,8 +12,12 @@ unalias -a
 export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
 ROOT="$(cd "$(dirname "$0")" && pwd -P)"
 CASE=""; INV=""; MODE=""; EV=""; ASK=1; ONLY=0
+# Colours only on a real screen. NO_COLOR switches them off.
+B=""; D=""; G=""; Y=""; R=""; N=""; SCREEN=0
+if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then SCREEN=1; [ -n "${NO_COLOR:-}" ] || { B=$'\033[1;36m'; D=$'\033[2m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[1;31m'; N=$'\033[0m'; }; fi
 say() { printf '%s\n' "$*"; }
-die() { local c="$1"; shift; printf '\n[!] %s\n' "$*" >&2; exit "$c"; }
+head1() { printf '\n%s%s%s\n' "$B" "$*" "$N"; }
+die() { local c="$1"; shift; printf '\n%s[!] %s%s\n' "$R" "$*" "$N" >&2; exit "$c"; }
 val() { [ $# -ge 2 ] && [ -n "$2" ] || die 12 "$1 needs a value."; }
 ARGS=("$@")
 while [ $# -gt 0 ]; do
@@ -29,13 +33,42 @@ while [ $# -gt 0 ]; do
 done
 case "$MODE" in ""|quick|full|memory|again|everything) ;; *) die 12 "Mode must be quick, full, memory, again or everything." ;; esac
 
-say ""; say "  HAWK USB KIT - Linux"; say ""
+head1 "  HAWK USB KIT - Linux"; say "  ${D}$(uname -n), $(date -u "+%Y-%m-%d %H:%M") UTC$N"
 if [ "$(id -u)" != 0 ] && [ "$ONLY" = 0 ]; then
     command -v sudo >/dev/null 2>&1 || die 12 "Start this as root. Nothing was collected."
     say "  Administrator rights are needed. Enter your password if asked."
     exec sudo bash "$ROOT/start-linux.sh" ${ARGS[@]+"${ARGS[@]}"}
 fi
 command -v sha256sum >/dev/null 2>&1 || die 12 "sha256sum is missing on this machine, so the kit cannot be checked."
+
+# On a screen: one line for each step instead of the whole log. The full text is saved beside the evidence folder.
+show() {
+    local l r buf="" n=0 all="?" name="" t=0 s c
+    while :; do
+        if IFS= read -r -t 1 l; then l="$buf$l"; buf=""
+        else
+            r=$?; buf="$buf$l"
+            if [ "$r" -le 128 ]; then [ -z "$buf" ] || printf '%s\n' "$buf" >> "$OUT.log"; break; fi
+            [ -z "$name" ] || printf '\r      %s%2s/%s%s  %-9s  %-46.46s %5ss' "$D" "$n" "$all" "$N" "running" "$name" "$((SECONDS - t))"
+            continue
+        fi
+        printf '%s\n' "$l" >> "$OUT.log"
+        case "$l" in
+            *"] Steps: "*) all="${l##*Steps: }" ;;
+            *"] Running collector "*)
+                s="${l#*Running collector }"; c="${s%%:*}"; s="${s#*: }"; while IFS= read -r r; do case "$r" in "$c|"*) r="${r#*|*|}"; s="${r%%|*}"; break ;; esac; done < "$ROOT/Kit/Linux/Tools/collection_report.sh"
+                [ "$s" = "$name" ] || { n=$((n + 1)); t=$SECONDS; }; name="$s"
+                printf '\r      %s%2s/%s%s  %-9s  %-46.46s %5s ' "$D" "$n" "$all" "$N" "running" "$name" "" ;;
+            *"]   Result of "*)
+                s="${l##*: }"; case "$s" in Collected) c="$G" ;; Partly) c="$Y" ;; Failed) c="$R" ;; NotHere) c="$D"; s="not here" ;; *) c="" ;; esac
+                printf '\r      %s%2s/%s%s  %s%-9s%s  %-46.46s %5ss\n' "$D" "$n" "$all" "$N" "$c" "$s" "$N" "$name" "$((SECONDS - t))"; name="" ;;
+            *"[ERROR]   "*|*"[WARN ]   "*) ;;                # belongs to a step, its result says it
+            *"[ERROR] "*) printf '\r      %s%s%s%-20s\n' "$R" "${l#*] }" "$N" "" ;;
+            *"[WARN ] Missing on this computer"*) printf '\r      %s%s%s\n' "$Y" "${l#*] }" "$N" ;;
+            *"] Running IOC extraction"*|*"] Generating HTML"*|*"] Building master"*|*"] Making the page"*) printf '      %s%s%s\n' "$D" "${l#*] }" "$N" ;;
+        esac
+    done
+}
 
 # Prints CHANGED/MISSING/ADDED lines. No output means that everything is as it was made.
 check_kit() {
@@ -49,18 +82,18 @@ check_kit() {
 }
 kit_id() { sha256sum < "$ROOT/KIT-MANIFEST.sha256" | cut -c1-64; }
 
-say "[1/4] Checking the kit..."
+head1 "[1/4] Checking the kit..."
 BAD=$(check_kit)
 if [ -n "$BAD" ]; then
     printf '%s\n' "$BAD" | head -20
     die 10 "This kit is not as it was made. Nothing was run. Use another kit and check this one on your own PC."
 fi
 ID=$(kit_id)
-say "      $(grep -c . "$ROOT/KIT-MANIFEST.sha256") files are unchanged. Kit ID: $(printf '%s' "$ID" | cut -c1-16 | tr a-f A-F | sed 's/..../&-/g; s/-$//')"
+say "      $(grep -c . "$ROOT/KIT-MANIFEST.sha256") files are unchanged. Kit ID: $B$(printf '%s' "$ID" | cut -c1-16 | tr a-f A-F | sed 's/..../&-/g; s/-$//')$N"
 say "      Compare the ID with the one on your label. If it differs, stop."
 [ "$ONLY" = 1 ] && exit 0
 
-say "[2/4] Looking for a place for the evidence..."
+head1 "[2/4] Looking for a place for the evidence..."
 if [ -z "$EV" ]; then
     N=0
     while read -r _ m _; do
@@ -90,9 +123,12 @@ say "      $EV ($FS, $FREE GB free)"
 case "$EV" in "$ROOT"/*) say "      Tools and evidence share one drive. Two drives are safer: the tools can then stay write-protected." ;; esac
 
 if [ "$ASK" = 1 ] && [ -z "$MODE" ]; then
-    say "      1 = quick first look   2 = full   3 = full with a copy of the memory (slow, best for malware)"
-    say "      4 = collect again what is missing from the last collection of this computer"
-    say "      5 = everything: 3, plus large places such as mail folders and downloads (very slow)"
+    head1 "      What to collect"
+    say "      ${B}1$N  Quick first look      running state, logs, autostart, accounts, most important files"
+    say "      ${B}2$N  Full                  all items, without a copy of the memory"
+    say "      ${B}3$N  Full with memory      best when malware may be running (slow)"
+    say "      ${B}4$N  Missing items again   only what is missing in the last collection of this computer"
+    say "      ${B}5$N  Everything            3, plus large places such as mail folders and downloads (very slow)"
     while [ -z "$MODE" ]; do
         read -r -p "      Choose 1, 2, 3, 4 or 5: " p || die 12 "No input."
         case "$p" in 1) MODE=quick ;; 2) MODE=full ;; 3) MODE=memory ;; 4) MODE=again ;; 5) MODE=everything ;; esac
@@ -141,16 +177,18 @@ fi
 
 SAFE=$(printf '%s' "$CASE" | tr -c 'A-Za-z0-9_-' '_' | cut -c1-40)
 OUT="$EV/${SAFE}_$(uname -n | tr -c 'A-Za-z0-9._\n-' '_')_$(date -u +%Y%m%dT%H%M%SZ)"
-say "[3/4] Collecting ($MODE). Leave this window open..."
+head1 "[3/4] Collecting ($MODE). Leave this window open..."
 set -- --case "$CASE" --investigator "$INV" --output "$OUT"
 [ "$MODE" = quick ] && set -- "$@" --profile triage
 { [ "$MODE" = memory ] || [ "$MODE" = everything ]; } && set -- "$@" --full-memory
 [ "$MODE" = everything ] && set -- "$@" --profile everything
 [ "$MODE" = again ] && set -- "$@" --recollect "$OLD"
-bash "$ROOT/Kit/Linux/collect.sh" "$@"; CODE=$?
+if [ "$SCREEN" = 1 ]; then
+    bash "$ROOT/Kit/Linux/collect.sh" "$@" 2>&1 </dev/null | show; CODE=${PIPESTATUS[0]}
+else bash "$ROOT/Kit/Linux/collect.sh" "$@"; CODE=$?; fi
 sync
 
-say "[4/4] Checking the kit again..."
+head1 "[4/4] Checking the kit again..."
 BAD=$(check_kit); SAME=true
 { [ -z "$BAD" ] && [ "$(kit_id)" = "$ID" ]; } || SAME=false
 printf '{"Kit":"%s","UnchangedBefore":true,"UnchangedAfter":%s,"Mode":"%s","ExitCode":%s,"Finished":"%s"}\n' \
@@ -161,8 +199,9 @@ if [ "$SAME" = false ]; then
     die 13 "Something on this computer changed the kit while it ran. The evidence is in $OUT. Do not use this kit again: format it on a clean PC."
 fi
 say "      Unchanged."; say ""
-if [ "$CODE" = 0 ]; then say "  DONE."; else say "  DONE, but some parts are missing (code $CODE). The collection report says which, why and what to do."; fi
+if [ "$CODE" = 0 ]; then say "  ${G}DONE.$N"; else say "  ${Y}DONE$N, but some parts are missing (code $CODE). The collection report says which, why and what to do."; fi
 say "  Evidence: $OUT"
 say "  Read first: the file COLLECTION_REPORT_... in that folder. Then you can start the kit again with option 4."
+[ -s "$OUT/OPEN-RESULT.html" ] && say "  See everything: OPEN-RESULT.html in that folder. Open it on your own PC."
 say "  Next: unmount the drives. On your own PC, run Check-UsbKit.ps1 before you open anything."
 exit "$CODE"

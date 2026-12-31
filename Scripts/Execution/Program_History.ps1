@@ -178,6 +178,17 @@ if ($db -and (Test-Path -LiteralPath $db)) {
     finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 } else { Add-Source 'SRUM' $false 0 'not collected (needs administrator rights)' }
 
+# -- everything with a time ----------------------------------------------------------------------
+# The lists for the timeline. "hawk case" puts them together with logs, programs and browser history.
+$Times = Join-Path $BasePath "EventTimes_${Hostname}_$Timestamp"
+function Add-TimeList([string]$Name, [string]$Target, [string]$From, [scriptblock]$Work, [string]$Note) {
+    try {
+        New-Item -ItemType Directory -Path $Times -Force | Out-Null
+        $count = [int]@(& $Work $Target)[-1]
+        Add-Source $Name $true $count $Note $From
+    } catch { Add-Source $Name $false 0 "could not be written: $($_.Exception.GetBaseException().Message)" $From }
+}
+
 # -- $MFT and change journal ----------------------------------------------------------------------
 $Files = [System.Collections.Generic.List[object]]::new(); $Journal = [System.Collections.Generic.List[object]]::new(); $Bursts = [System.Collections.Generic.List[object]]::new()
 $MftDir = Get-RunFolder 'MFT_USN_*'; $since = [DateTime]::UtcNow.AddDays(-$DaysBack)
@@ -193,6 +204,9 @@ foreach ($m in $mfts) {
             $Files.Add([PSCustomObject]@{ Path = $drive + $r.Path; CreatedUtc = $r.NameCreated; ShownCreatedUtc = $r.Created; ModifiedUtc = $r.Modified; Deleted = $r.Deleted; Size = $r.Size; DownloadedFrom = $r.FromUrl; TimesDisagree = [bool]$odd })
         }
         Add-Source "File table $drive" $true $n.Files.Count "$($n.Records) records read. Listed: program files made in the last $DaysBack days in places any user can write, or deleted.$(if ($n.FilesFound -gt $n.Files.Count) { " $($n.FilesFound) matched; the newest 25 of each folder are listed." })" $m.FullName
+        Add-TimeList "All file times $drive" (Join-Path $Times "$($drive[0])_files.body.gz") $m.FullName {
+            param($to) $n.WriteTimes($m.FullName, $drive, $to); $n.Listed
+        } "Every file and folder in the file table, deleted ones too, with all four times.$(if ($n.Nameless) { " $($n.Nameless) entries have no name left." })"
         $j = $m.FullName -replace '_MFT$', '_UsnJrnl_J'
         if (Test-Path -LiteralPath $j) {
             $n.ReadJournal($j, $since, 3000)
@@ -202,10 +216,32 @@ foreach ($m in $mfts) {
                                                Example = $drive + $r.Example; NoteName = $r.NoteName; NoteFolders = $r.NoteFolders })
             }
             Add-Source "Change journal $drive" $true $n.JournalRecords "covers $($n.JournalFirst) to $($n.JournalLast)" $j
+            Add-TimeList "All file changes $drive" (Join-Path $Times "$($drive[0])_changes.tsv.gz") $j { param($to) $n.WriteJournal($j, $drive, $to); $n.ChangesListed } 'Every finished change in the journal.'
         } else { Add-Source "Change journal $drive" $false 0 'not collected' }
     } catch { Add-Source "File table $drive" $false 0 "could not be read: $($_.Exception.GetBaseException().Message)" $m.FullName }
 }
-if (-not $mfts) { Add-Source 'File table and change journal' $false 0 'not collected (needs administrator rights and a full run)' }
+if (-not $mfts) {
+    Add-Source 'File table and change journal' $false 0 'not collected (needs administrator rights and a full run)'
+    if (-not $Offline) {
+        $limit = if ($env:DFIR_WALK_SECONDS -match '^\d{1,5}$') { [int]$env:DFIR_WALK_SECONDS } else { 120 }; $stopped = ''
+        $drive = $env:SystemDrive
+        if ($limit) {
+            Add-TimeList "File times $drive" (Join-Path $Times "$($drive[0])_files.body.gz") $drive { param($to) [HawkParse.Ntfs]::Walk($drive, $to, $limit, [ref]$script:stopped) } `
+                'Read from the folders this user may open. Deleted files are missing: they are only in the file table.'
+            if ($script:stopped) { $Sources[$Sources.Count - 1].Note += " Stopped after $limit seconds at $script:stopped; the folders after it are missing." }
+        }
+    }
+}
+
+# -- registry: when each key was last changed --------------------------------------------------------
+$hiveFiles = @(if ($Hives) { Get-ChildItem -LiteralPath $Hives.FullName -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '(?i)^(SOFTWARE|SYSTEM|SAM|SECURITY|DEFAULT|Amcache\.hve)$|NTUSER|UsrClass' -and $_.Name -notmatch '(?i)\.(LOG\d?|json|blf|regtrans-ms)$' } })
+if ($hiveFiles) {
+    Add-TimeList 'All registry key times' (Join-Path $Times 'registry_keys.tsv.gz') $Hives.FullName {
+        param($to) $w = [HawkParse.Ntfs]::Packed($to); $count = 0
+        try { $w.Write("time`tkey`n"); foreach ($x in $hiveFiles) { try { $count += (New-Object HawkParse.Hive $x.FullName).WriteTimes($x.Name, $w) } catch { Write-Log "Key times of $($x.Name): $($_.Exception.GetBaseException().Message)" 'WARN' } } } finally { $w.Dispose() }
+        $count
+    } 'The last change of every key. Which value changed is not recorded by Windows.'
+}
 
 # -- output -------------------------------------------------------------------------------------
 [PSCustomObject]@{

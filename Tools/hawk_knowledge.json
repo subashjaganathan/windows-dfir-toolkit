@@ -449,6 +449,31 @@
    "Ask the owner whether this remote-control tool is approved. If not, remove it and check its connection log."
   ]
  },
+ "topics": [
+  {"name": "how it may have started", "ask": "get in\\b|got in\\b|entry|initial|came from|come from|infect|\\bdoor\\b|way in|start the attack|opened", "find": "winword|excel\\.exe|outlook|office application|turned on macros|attachment|phish|then a successful|followed by a successful|web ?shell|exploit", "tactics": ["initial-access"]},
+  {"name": "what keeps running after a restart", "ask": "persist|restart|reboot|startup|start up|autostart|com(e|es|ing) back|survive|\\bstay", "find": "persisted|run key|cron|autostart|starts? (at|with|after)|scheduled task|new service|ssh key", "tactics": ["persistence"]},
+  {"name": "password guessing", "ask": "guess|brute|spray|fail(ed)? (log|sign)|many times.*password", "find": "failed log|failed sign|guess|brute|spray", "tactics": []},
+  {"name": "new or changed accounts", "ask": "(account|user)s?\\b.*\\b(made|make|creat|add|new)|\\b(made|make|creat\\w*|add\\w*|new)\\b.*\\b(account|user)", "find": "account \\S+ (was )?created|new (user|account|local account)|useradd|added to (the )?admin", "tactics": []},
+  {"name": "accounts and passwords", "ask": "password|credential|account|\\buser|login|logon|logged|sign.?in", "find": "password|credential|log(in|on)\\b|account|lsass", "tactics": ["credential-access", "privilege-escalation"]},
+  {"name": "network activity", "ask": "network|connect|\\bip\\b|domain|\\bc2\\b|\\btalk|internet|\\baddress|firewall|contact", "find": "talking to|connected to|connection|\\bwent from\\b|public address", "tactics": ["command-and-control", "exfiltration"]},
+  {"name": "movement to other machines", "ask": "spread|other (machine|computer|server|system)|lateral|\\bmov(e|ed|ing)\\b|(get|got|go|went|jump|reach)\\w* .*\\bto\\b.*(machine|server|\\bpc\\b|computer|system)", "find": "other machine|login as|logon as|psexec|wmi on|remote desktop to|from this machine to", "tactics": ["lateral-movement"]},
+  {"name": "hiding", "ask": "\\bhide|hidden|stealth|disguis|conceal", "find": "hidden|hides|disguis|/var/tmp/\\.|/tmp/\\.", "tactics": ["stealth"]},
+  {"name": "security tools and logs", "ask": "disabl|switch\\w* off|turn\\w* off|antivirus|defender|clear(ed|ing)?\\b.*log|logs?\\b.*(clear|delet|wip)|anti-forensic", "find": "defender|antivirus|log clear|log cleared|switched off|disabled", "tactics": ["defense-impairment"]},
+  {"name": "backups", "ask": "backup|restore|shadow cop|snapshot|recover", "find": "backup|shadow cop|snapshot|recovery", "tactics": []},
+  {"name": "data theft", "ask": "steal|stole|theft|\\bdata\\b|leak|exfil|upload|transfer|taken|\\bleft\\b|\\bsent\\b", "find": "\\bwent from\\b|upload|exfil|data leaving|packed with a password|password theft", "tactics": ["exfiltration", "collection"]},
+  {"name": "damage", "ask": "ransom|encrypt|\\block|damage|destroy|miner|mining|\\bnote\\b|renam", "find": "ransom|encrypt|renamed|the (same )?note|files open in|miner", "tactics": ["impact"]},
+  {"name": "what ran", "alone": true, "ask": "\\brun|\\bran\\b|execut|\\bdoes\\b|\\bdo to\\b|capab|program|process|command", "find": "program|powershell|command|script|running|spawned", "tactics": ["execution"]}
+ ],
+ "glossary": [
+  ["entropy", "Entropy says how random the content of a file looks. Locked (encrypted) and packed files look random, so they score high. Pictures and zip files do too, so it is a hint and not proof."],
+  ["ransom note|\\bnote\\b.*(low|risk)|(low|risk).*\\bnote\\b", "A ransom note is only text and cannot do anything by itself, so a scan of the file gives a low level. The level says what this one file can do, not how bad the attack is."],
+  ["\\bc2\\b|command.and.control", "C2 (command and control) is the server from which attackers steer their program."],
+  ["lateral movement", "Lateral movement means going from one computer to the next inside the network."],
+  ["persisten", "Persistence means that a program or an access comes back after a restart or a new password."],
+  ["exfiltrat", "Exfiltration means that data was copied out of the network."],
+  ["lsass", "LSASS is the part of Windows that holds the passwords of signed-in people. A copy of its memory gives them away."]
+ ],
+ "stop": ["the", "a", "an", "is", "are", "was", "were", "did", "do", "does", "how", "what", "when", "where", "who", "why", "which", "it", "this", "that", "any", "there", "of", "in", "on", "to", "and", "or", "for", "with", "from", "by", "be", "been", "have", "has", "i", "we", "me", "my", "show", "tell", "about", "find", "found", "list", "all", "attacker", "attackers", "they", "them", "their", "many", "time", "times", "much", "file", "files", "happened", "suggests", "say", "says", "before", "after"],
  "memory": {
   "about": "What the memory analysis looks for. Regular expressions, upper and lower case treated alike. Kept outside the code so antivirus software does not mistake the code for the tools it looks for.",
   "parents": {

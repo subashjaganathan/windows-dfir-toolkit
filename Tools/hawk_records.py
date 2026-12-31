@@ -1,0 +1,1553 @@
+"""Read every file of a case once and keep each record with its source in one searchable store.
+
+Works on finished collections of the Windows and Linux toolkits and on logs from anywhere else (firewalls,
+proxies, web servers, exports). Archives are read without unpacking them to disk. The evidence is never
+changed: the result goes into its own folder. Every file is listed as read, read in part or not read, with
+the reason. Standard library only, Python 3.6 or newer.
+"""
+import bz2
+import csv
+import datetime
+import gzip
+import hashlib
+import io
+import ipaddress
+import json
+import lzma
+import os
+import re
+import shutil
+import sqlite3
+import struct
+import tarfile
+import tempfile
+import time
+import zipfile
+import zlib
+
+MAX_TEXT = 2000                         # characters kept of one record
+MAX_MEMBER = 512 * 1024 * 1024          # one file inside an archive
+MAX_ROWS = 12000000                     # records of one case
+DAYS = 30                               # file times: every file changed so many days before the collection ...
+PROGRAM_DAYS = 365                      # ... and new programs, scripts and archives so many
+VERSION = "2"                           # of the store. A store of an older version is read again.
+MAX_PARTS = 25                          # records of one text file without times
+OWN_FOLDERS = ("Hawk_Case", "Hawk_Notes", "Hawk_View")
+READ, PART, CLOSED = "read", "read in part", "not read"
+
+# ---- times ------------------------------------------------------------------
+
+_MONTH = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
+_ISO = re.compile(r"(\d{4})[-/](\d\d)[-/](\d\d)(?:T|,? )(\d\d):(\d\d)(?::(\d\d)(?:[.,]\d+)?)?\s?(Z|UTC|[+-]\d\d:?\d\d)?")
+_SYSLOG = re.compile(r"(?:<\d+>)?([A-Z][a-z]{2})\s+(\d{1,2}) (\d\d):(\d\d):(\d\d) ")
+_WEB = re.compile(r"\[(\d\d)/([A-Z][a-z]{2})/(\d{4}):(\d\d):(\d\d):(\d\d) ([+-]\d{4})\]")
+_US = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4}),? (\d{1,2}):(\d\d):(\d\d)(?: ([AP]M))?")
+
+
+_LAST_YEAR = str(datetime.date.today().year + 2)
+
+
+def _utc(parts, zone, shift):
+    """ISO text in UTC. `zone` is the one written in the log, `shift` the seconds to use when there is none."""
+    try:
+        t = datetime.datetime(*parts)
+        if zone in ("Z", "UTC"):
+            shift = 0
+        elif zone:
+            shift = (1 if zone[0] == "+" else -1) * (int(zone[1:3]) * 3600 + int(zone[-2:]) * 60)
+        return (t - datetime.timedelta(seconds=shift)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError):
+        return ""
+
+
+def _epoch(v):
+    try:
+        v = float(v)
+        while v > 1e11:                 # milliseconds, microseconds
+            v /= 1000
+        if not 3e8 < v < 4.2e9:
+            return ""
+        return (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=int(v))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, TypeError, OverflowError):
+        return ""
+
+
+def _filetime(v):
+    return _epoch(v / 1e7 - 11644473600) if v else ""
+
+
+class Clock:
+    """How to read the times of one source: the newest possible day, and the zone of times without one."""
+
+    def __init__(self, latest="", shift=0):
+        self.latest = latest or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.shift = shift
+
+    def find(self, line):
+        """(UTC time, True when the line itself names its zone) of the first time stamp near the start of a line."""
+        head = line[:220]
+        m = _ISO.search(head)
+        if m:
+            g = m.groups()
+            return _utc([int(x or 0) for x in g[:6]], g[6], self.shift), bool(g[6])
+        m = _WEB.search(line[:600])
+        if m:
+            d, mon, y, h, mi, s, z = m.groups()
+            return _utc([int(y), _MONTH.get(mon.lower(), 1), int(d), int(h), int(mi), int(s)], z, 0), True
+        m = _SYSLOG.match(head)
+        if m and m.group(1).lower() in _MONTH:
+            mon, d, h, mi, s = m.groups()
+            year = int(self.latest[:4])
+            t = _utc([year, _MONTH[mon.lower()], int(d), int(h), int(mi), int(s)], "", self.shift)
+            if t[:10] > self.latest[:10]:                     # December lines in a file of January
+                t = _utc([year - 1, _MONTH[mon.lower()], int(d), int(h), int(mi), int(s)], "", self.shift)
+            return t, False
+        m = _US.search(head)
+        if m:
+            mo, d, y, h, mi, s, half = m.groups()
+            h = int(h) % 12 + (12 if half == "PM" else 0) if half else int(h)
+            return _utc([int(y), int(mo), int(d), h, int(mi), int(s)], "", self.shift), False
+        m = re.match(r"\s*(\d{10}(?:\.\d+)?|\d{13})\b", head)
+        return (_epoch(m.group(1)), True) if m else ("", False)
+
+    def value(self, v):
+        """A time from a field of a table or JSON row."""
+        if isinstance(v, bool) or v is None:
+            return ""
+        if isinstance(v, (int, float)):
+            return _epoch(v)
+        v = str(v).strip()
+        m = re.match(r"/Date\((\d+)", v)
+        if m or re.match(r"\d{10}(\.\d+)?$|\d{13}$", v):
+            return _epoch(m.group(1) if m else v)
+        return self.find(v)[0]
+
+
+# ---- network records ----------------------------------------------------------
+
+_IP = r"(\d{1,3}(?:\.\d{1,3}){3})"
+_ARROW = re.compile(_IP + r"[:/](\d{1,5})\s*(?:->|=>|→)\s*" + _IP + r"[:/](\d{1,5})")
+_ASA = re.compile(r"(?:Teardown|Built) .*? for \S+?:" + _IP + r"/(\d+).*? to \S+?:" + _IP + r"/(\d+).*?bytes (\d+)")
+_KV = re.compile(r"""([A-Za-z][\w.\-]*)=("[^"]*"|\S*)""")
+_FIELD = {
+    "src": "src srcip src_ip src-ip source_ip source_address source-address sourceip sourceaddress id.orig_h c-ip client_ip source local_address".split(),
+    "dst": "dst dstip dst_ip dst-ip dest_ip destination_ip destination_address destination-address destinationip destinationaddress destip id.resp_h s-ip destination remote_address".split(),
+    "sport": "spt srcport src_port src-port sport source_port sourceport id.orig_p".split(),
+    "dport": "dpt dstport dst_port dst-port dport dest_port destination_port destinationport destport id.resp_p".split(),
+    "out": "sentbyte bytes_sent sent_bytes bytes_out out_bytes orig_bytes orig_ip_bytes bytessent sentbytes cs-bytes".split(),
+    "in": "rcvdbyte bytes_received received_bytes bytes_in in_bytes resp_bytes bytesreceived receivedbytes sc-bytes".split(),
+    "all": "bytes totalbytes total_bytes".split(),
+    "do": "action act disposition".split()}
+_ALIAS = {name: k for k, names in _FIELD.items() for name in names}
+
+
+def _ip(v):
+    try:
+        return str(ipaddress.ip_address(str(v).strip().strip('"[]')))
+    except ValueError:
+        return ""
+
+
+def flow_of(fields):
+    """Source, target and sizes when a row describes a network connection, otherwise None."""
+    f = {}
+    for k, v in fields.items():
+        name = _ALIAS.get(re.sub(r"\s+", "_", str(k).strip().lower()))
+        if name and name not in f and v not in (None, "", "-"):
+            f[name] = str(v).strip().strip('"')
+    a, b = _ip(f.get("src", "")), _ip(f.get("dst", ""))
+    if not a or not b:
+        return None
+    num = lambda k: int(f[k]) if str(f.get(k, "")).isdigit() else 0
+    return {"src": a, "dst": b, "sport": num("sport"), "dport": num("dport"), "out": num("out"), "in": num("in"), "all": num("all"), "do": f.get("do", "")}
+
+
+def flow_in(line):
+    """The same, from one line of text."""
+    m = _ARROW.search(line)
+    if m:
+        a, sp, b, dp = m.groups()
+        kv = {k.lower(): v for k, v in _KV.findall(line)}
+        kv.update(src=a, spt=sp, dst=b, dpt=dp)
+        word = re.search(r"\b(allow|accept|permit|deny|drop|block|reject)\w*\b", line, re.I)
+        kv.setdefault("action", word.group(1) if word else "")
+        return flow_of(kv)
+    m = _ASA.search(line)
+    if m:
+        out, dp, ins, sp, n = m.groups()
+        return flow_of({"src": ins, "spt": sp, "dst": out, "dpt": dp, "bytes": n})
+    if re.search(r"\b(?:src|srcip|source_ip)=", line, re.I):
+        return flow_of(dict(_KV.findall(line)))
+    return None
+
+
+# ---- small binary formats --------------------------------------------------------
+
+def _huffman(src, size):
+    """Unpack XPRESS Huffman data (packed prefetch files). Pure Python, so only for small files."""
+    out, pos = bytearray(), 0
+    while len(out) < size:
+        if pos + 256 > len(src):
+            raise ValueError("cut off")
+        lengths = []
+        for b in src[pos:pos + 256]:
+            lengths += (b & 15, b >> 4)
+        pos += 256
+        table, code = {}, 0
+        for n in range(1, 16):
+            for sym, k in enumerate(lengths):
+                if k == n:
+                    table[(n, code)] = sym
+                    code += 1
+            code <<= 1
+        nxt = struct.unpack_from("<HH", src + b"\0\0\0\0", pos)
+        bits, have, pos = (nxt[0] << 16) | nxt[1], 32, pos + 4
+        goal = min(size, len(out) + 65536)
+
+        def drop(n):
+            nonlocal bits, have, pos
+            bits = (bits << n) & 0xFFFFFFFF
+            have -= n
+            if have < 16:
+                bits |= (struct.unpack_from("<H", src, pos)[0] if pos + 2 <= len(src) else 0) << (16 - have)
+                have += 16
+                pos += 2
+
+        while len(out) < goal:
+            for n in range(1, 16):
+                sym = table.get((n, bits >> (32 - n)))
+                if sym is not None:
+                    break
+            else:
+                raise ValueError("damaged")
+            drop(n)
+            if sym < 256:
+                out.append(sym)
+                continue
+            sym -= 256
+            length, shift = sym & 15, sym >> 4
+            if length == 15:
+                length = src[pos] + 15
+                pos += 1
+                if length == 270:
+                    length = struct.unpack_from("<H", src, pos)[0]
+                    pos += 2
+            dist = (1 << shift) + (bits >> (32 - shift) if shift else 0)
+            if shift:
+                drop(shift)
+            if dist > len(out):
+                raise ValueError("damaged")
+            for _ in range(length + 3):
+                out.append(out[-dist])
+    return bytes(out[:size])
+
+
+def read_prefetch(data):
+    """Program name, run count, last run times and the folder it ran from."""
+    if data[:3] == b"MAM":
+        data = _huffman(data[8:], struct.unpack_from("<I", data, 4)[0])
+    if data[4:8] != b"SCCA":
+        raise ValueError("not a prefetch file")
+    version = struct.unpack_from("<I", data)[0]
+    name = data[16:76].decode("utf-16-le", "replace").split("\0")[0]
+    noff, nsize = struct.unpack_from("<II", data, 100)
+    files = [x for x in data[noff:noff + nsize].decode("utf-16-le", "replace").split("\0") if x]
+    if version >= 26:
+        times = [_filetime(t) for t in struct.unpack_from("<8Q", data, 128) if t]
+        count = struct.unpack_from("<I", data, 200 if version >= 30 and struct.unpack_from("<I", data, 84)[0] == 296 else 208)[0]
+    else:
+        times = [_filetime(struct.unpack_from("<Q", data, 128 if version == 23 else 120)[0])]
+        count = struct.unpack_from("<I", data, 152 if version == 23 else 144)[0]
+    path = next((x for x in files if x.lower().endswith("\\" + name.lower())), name)
+    return name, path, count, [t for t in times if t], files
+
+
+class Hive:
+    """A small reader for saved registry files."""
+
+    def __init__(self, data):
+        if data[:4] != b"regf":
+            raise ValueError("not a registry file")
+        self.d = data
+        self.root = struct.unpack_from("<I", data, 36)[0]
+        self.unsaved = struct.unpack_from("<I", data, 4)[0] != struct.unpack_from("<I", data, 8)[0]
+
+    def key(self, off):
+        d, p = self.d, off + 4096 + 4
+        if d[p:p + 2] != b"nk":
+            raise ValueError("damaged")
+        flags, when = struct.unpack_from("<HQ", d, p + 2)
+        subs, _, lst, _, vals, vlst = struct.unpack_from("<6I", d, p + 20)
+        n = struct.unpack_from("<H", d, p + 72)[0]
+        name = d[p + 76:p + 76 + n].decode("latin-1" if flags & 0x20 else "utf-16-le", "replace")
+        return {"name": name, "time": _filetime(when), "subs": subs, "list": lst, "vals": min(vals, 20000), "vlist": vlst}
+
+    def children(self, key, depth=0):
+        if not key["subs"] or key["list"] == 0xFFFFFFFF:
+            return
+        todo = [key["list"]]
+        while todo and depth < 5000:
+            depth += 1
+            p = todo.pop(0) + 4096 + 4
+            sig, n = self.d[p:p + 2], struct.unpack_from("<H", self.d, p + 2)[0]
+            if sig == b"ri":
+                todo += struct.unpack_from("<%dI" % n, self.d, p + 4)
+            elif sig in (b"lf", b"lh", b"li"):
+                step = 4 if sig == b"li" else 8
+                for i in range(n):
+                    try:
+                        yield self.key(struct.unpack_from("<I", self.d, p + 4 + i * step)[0])
+                    except (ValueError, struct.error):
+                        continue
+
+    def values(self, key):
+        d = self.d
+        if not key["vals"] or key["vlist"] == 0xFFFFFFFF:
+            return
+        for off in struct.unpack_from("<%dI" % key["vals"], d, key["vlist"] + 4096 + 4):
+            p = off + 4096 + 4
+            if d[p:p + 2] != b"vk":
+                continue
+            n, size, at, kind, flags = struct.unpack_from("<HIIIH", d, p + 2)
+            name = d[p + 20:p + 20 + n].decode("latin-1" if flags & 1 else "utf-16-le", "replace") or "(default)"
+            raw = d[p + 8:p + 8 + (size & 7)] if size & 0x80000000 else d[at + 4100:at + 4100 + min(size, 16344)]
+            if kind in (1, 2, 7):
+                text = raw.decode("utf-16-le", "replace").rstrip("\0").replace("\0", " | ")
+            elif kind == 4 and len(raw) >= 4:
+                text = str(struct.unpack_from("<I", raw)[0])
+            elif kind == 11 and len(raw) >= 8:
+                text = str(struct.unpack_from("<Q", raw)[0])
+            else:
+                text = "(%d bytes)" % len(raw)
+            yield name, text
+
+    def find(self, path):
+        """The keys at a path. `*` stands for every key at that level."""
+        found = [("", self.key(self.root))]
+        for part in path.split("\\"):
+            nxt = []
+            for where, k in found:
+                for c in self.children(k):
+                    if part == "*" or c["name"].lower() == part.lower():
+                        nxt.append((where + "\\" + c["name"], c))
+            found = nxt
+        return found
+
+
+# What to read from a saved registry file: places where programs start by themselves or where use leaves traces.
+HIVE_KEYS = {
+    "SOFTWARE": [r"Microsoft\Windows\CurrentVersion\Run", r"Microsoft\Windows\CurrentVersion\RunOnce", r"Microsoft\Windows\CurrentVersion\RunServices",
+                 r"WOW6432Node\Microsoft\Windows\CurrentVersion\Run", r"WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
+                 r"Microsoft\Windows NT\CurrentVersion\Winlogon", r"Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
+                 r"Microsoft\Windows NT\CurrentVersion\Image File Execution Options\*", r"Microsoft\Windows NT\CurrentVersion\SilentProcessExit\*",
+                 r"Microsoft\Windows NT\CurrentVersion\Windows", r"Microsoft\Active Setup\Installed Components\*", r"Policies\Microsoft\Windows Defender",
+                 r"Policies\Microsoft\Windows Defender\Real-Time Protection", r"Microsoft\Windows Defender\Exclusions\*",
+                 r"Microsoft\Windows\CurrentVersion\Uninstall\*", r"Microsoft\Windows NT\CurrentVersion\ProfileList\*", r"Microsoft\Windows NT\CurrentVersion"],
+    "SYSTEM": [r"*\Services\*", r"*\Services\*\Parameters", r"*\Control\TimeZoneInformation", r"*\Control\ComputerName\ComputerName", r"*\Control\Lsa",
+               r"*\Control\Session Manager", r"*\Control\Terminal Server", r"*\Enum\USBSTOR\*\*", r"*\Services\Tcpip\Parameters\Interfaces\*"],
+    "NTUSER": [r"Software\Microsoft\Windows\CurrentVersion\Run", r"Software\Microsoft\Windows\CurrentVersion\RunOnce",
+               r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run", r"Software\Microsoft\Windows NT\CurrentVersion\Windows",
+               r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", r"Environment", r"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU",
+               r"Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths", r"Software\Microsoft\Terminal Server Client\Default",
+               r"Software\Microsoft\Terminal Server Client\Servers\*", r"Software\Microsoft\Office\*\*\Security\Trusted Documents\TrustRecords",
+               r"Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2\*", r"Software\SimonTatham\PuTTY\SshHostKeys", r"Software\WinRAR\ArcHistory"]}
+
+_UT_TYPE = {1: "run level", 2: "start of the computer", 6: "login prompt", 7: "logon", 8: "logoff"}
+
+
+def read_utmp(data):
+    """Rows of wtmp and btmp: (time, what, user, line, from)."""
+    for p in range(0, len(data) - 383, 384):
+        kind, _, _, line, _, user, host = struct.unpack_from("<hhi32s4s32s256s", data, p)
+        sec = struct.unpack_from("<i", data, p + 340)[0]
+        t = lambda b: b.split(b"\0")[0].decode("utf-8", "replace")
+        if kind in _UT_TYPE and kind != 6 and _epoch(sec):
+            yield _epoch(sec), _UT_TYPE[kind], t(user), t(line), t(host)
+
+
+# ---- what a file is ----------------------------------------------------------------
+
+_SECRET = re.compile(r"(?i)(^|[\\/])(g?shadow-?|sam|security|id_(rsa|dsa|ecdsa|ed25519)|login data( .*|-journal)?|key[34]\.db|logins\.json|cookies(\.sqlite|\.db|-journal)?|ntds\.dit|.*\.(pem|key|pfx|p12|kdbx|ppk))$")
+_HISTORY = re.compile(r"(?i)(\.|_)(bash|zsh|sh|ash|python|mysql|psql|sqlite|node_repl|lesshst)_?hist(ory)?$|fish_history$|(consolehost|ps)_?history.*\.txt$|(^|[\\/_.])history$")
+_LOGNAME = re.compile(r"(?i)\.(log|err|out|trace)([.\-]\d+)*$|log\.txt$|[\\/]log[\\/]|(^|[\\/_])(auth|secure|syslog|messages|cron|maillog|daemon|kern|dmesg|user|debug|boot)[^\\/]*$")
+_LINES = re.compile(r"(?i)crontab|[\\/]cron[^\\/]*[\\/]|[\\/]spool[\\/]cron|authorized_keys|known_hosts|sudoers|ld\.so\.preload|[\\/](passwd|group|hosts|fstab|resolv\.conf|environment|rc\.local|sshd?_config|profile|bashrc)$"
+                    r"|\.(bashrc|profile|bash_profile|zshrc|bash_logout)$|\.(service|timer|socket|path|rules|desktop)$|[\\/](profile|init|modules-load|xinetd|pam|modprobe)\.d[\\/]")
+# What the toolkits write themselves at the top of an evidence folder. Read as evidence it would count twice.
+_OWN = re.compile(r"(?i)^(OPEN-RESULT|Report_\d|Timeline_|SUMMARY_|COLLECTION_|PATHS_|IOC_|IndicatorMatch|EvidenceVerification|Collector_Footprint|MasterRun_|Ransomware_|ir_report_)|_Execution\.log$|_log\.log$")
+_LNK = b"L\0\0\0\x01\x14\x02\0"
+_PROGRAM = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"\xcf\xfa\xed\xfe", b"dex\n")
+
+
+_WHO = re.compile(r"(?i)(?:\b(?:failed|accepted) \S+ for (?:invalid user |illegal user )?|\b(?:invalid|for) user |\buser(?:name)?=|\bacct=|\bnew user: name=|\blogon as |\bsudo(?:\[\d+\])?:\s+(?=\S+ : ))\"?"
+                  r"([A-Za-z_][\w.\\@$\-]*)")
+
+
+def _hive_kind(name):
+    n = os.path.basename(name.replace("\\", "/")).upper()
+    for k in ("NTUSER", "SOFTWARE", "SYSTEM"):
+        if k in n:
+            return k
+    return "NTUSER" if n.startswith("NTUSER") else ""
+
+
+_IP_PORT = re.compile(r"^\[?(?:::ffff:)?([0-9a-fA-F.:*]+?)(?:%[\w.\-]+)?\]?:(\d+|\*)$")
+
+
+def _wide(head):
+    """Two bytes for each character, without the mark at the start (AnyDesk writes such logs)."""
+    return len(head) >= 8 and head[1::2].count(0) > len(head) * 0.45 and head[::2].count(0) == 0
+
+
+def _is_text(head):
+    if not head:
+        return False
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff") or _wide(head):
+        return True
+    if head.count(0) > len(head) / 100 or b"\0" in head[:64]:
+        return False
+    return sum(1 for b in head if b < 9 or 13 < b < 32) < len(head) / 50 + 1
+
+
+def _decode(head):
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return "utf-16"
+    return "utf-16-le" if _wide(head) else "utf-8-sig"
+
+
+_CARRIER = re.compile(r"(?i)\.(exe|dll|sys|scr|com|pif|cpl|ps1|psm1|bat|cmd|vbs|vbe|js|jse|wsf|hta|msi|lnk|iso|img|jar|docm|xlsm|zip|7z|rar|sh|py|pl|php|jsp|jspx|asp|aspx|ashx|so|ko|elf|cgi|service|timer)$")
+_HOME = re.compile(r"(?i)^(?:[a-z]:)?[\\/](?:users|home)[\\/]([^\\/]+)[\\/]")
+_SHA = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])")
+# Clean Windows programs that attackers use to do their work. Their hash says nothing about what they did.
+_TOOLS = re.compile(r"(?i)\b(powershell|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32|msbuild|installutil|certutil|bitsadmin|wmic|psexec\w*|schtasks|reg|net1?|sc|vssadmin|bcdedit|wevtutil|python\w*|perl|bash|sh|dash|zsh|curl|wget|nc|ncat|socat|busybox)(\.exe)?\b")
+
+
+def _owner_of(path):
+    m = _HOME.match(path)
+    return m.group(1) if m and m.group(1).lower() not in ("public", "default", "default user", "all users") else ""
+
+
+def _pid(v):
+    try:
+        return int(str(v), 0)
+    except ValueError:
+        return 0
+
+
+def _flat(v, limit=MAX_TEXT):
+    """One row of a table as readable text: name: value; name: value."""
+    out, left = [], limit
+    todo = list(v.items()) if isinstance(v, dict) else [("", v)]
+    while todo and left > 0:
+        k, x = todo.pop(0)
+        if x in (None, "", [], {}, "-"):
+            continue
+        if isinstance(x, dict):
+            todo = [("%s.%s" % (k, a) if k else str(a), b) for a, b in x.items()] + todo
+            continue
+        if isinstance(x, list):
+            x = ", ".join(str(i) if not isinstance(i, (dict, list)) else json.dumps(i, ensure_ascii=False) for i in x[:50])
+        s = re.sub(r"[\r\n\t]+", " ", str(x))[:left]
+        out.append("%s: %s" % (k, s) if k else s)
+        left -= len(out[-1]) + 2
+    return "; ".join(out)[:limit]
+
+
+_TIME_KEYS = re.compile(r"(?i)(time|date|when|created|stamp|start|last|first|modified|seen)")
+_BEST_TIME = ("event_time", "_time", "TimeCreated", "TimeGenerated", "StartTime", "CreationTime", "CreationDate", "FirstSeenUtc", "timestamp", "@timestamp", "ts", "time", "Date", "date")
+_USER_KEYS = ("TargetUserName", "SubjectUserName", "User", "UserName", "user", "username", "Owner", "acct", "account", "Username", "suser")
+
+
+def _row_time(row, clock):
+    for k in _BEST_TIME:
+        if row.get(k):
+            t = clock.value(row[k])
+            if t:
+                return t
+    if row.get("date") and row.get("time"):
+        return clock.value("%s %s" % (row["date"], row["time"]))
+    for k, v in row.items():
+        if v and isinstance(v, str) and _TIME_KEYS.search(str(k)) and not re.search(r"(?i)collect|scan", str(k)):
+            t = clock.value(v)
+            if t:
+                return t
+    return ""
+
+
+def _row_user(row):
+    for k in _USER_KEYS:
+        v = row.get(k)
+        if isinstance(v, str) and v and v != "-" and len(v) < 120:
+            return v
+    return ""
+
+
+# ---- the store ------------------------------------------------------------------------
+
+_TABLE = """
+CREATE TABLE records(id INTEGER PRIMARY KEY, host TEXT, time TEXT, kind TEXT, user TEXT, file INTEGER, pos TEXT, text TEXT, src TEXT, dst TEXT, dport INTEGER, sport INTEGER, sent INTEGER, sure INTEGER, label TEXT, sha TEXT);
+CREATE TABLE programs(record INTEGER, host TEXT, seen TEXT, pid INTEGER, parent INTEGER, parent_name TEXT, name TEXT, path TEXT, command TEXT, user TEXT, started TEXT, sha TEXT, signed TEXT);
+CREATE TABLE sockets(record INTEGER, host TEXT, pid INTEGER, name TEXT, time TEXT, src TEXT, sport INTEGER, dst TEXT, dport INTEGER, state TEXT);
+CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT, host TEXT, size INTEGER, sha256 TEXT, kind TEXT, status TEXT, records INTEGER, reason TEXT);
+CREATE TABLE about(name TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+class Reader:
+    """Reads the files of a case into `db`. `hunt` also gets every log event, for the community attack rules."""
+
+    def __init__(self, db, logs, hunt=None, say=lambda s: None, days=DAYS):
+        self.db, self.logs, self.hunt, self.say, self.days = db, logs, hunt, say, days
+        self.programs, self.sockets = [], []
+        self.rows, self.count, self.full = [], 0, False
+        self.host, self.clock, self.file, self.n = "", Clock(), 0, 0
+        self.known_hosts = {}
+        self.done_by_tool = set()
+
+    # -- output
+    def add(self, kind, text, time="", user="", pos="", flow=None, host=None, sure=True, label="", sha=""):
+        """One record. `label`: the kind of thing within its kind, to fold equal ones. `sha`: set when the record is about a file and nothing else."""
+        if self.count >= MAX_ROWS:
+            self.full = True
+            return
+        self.count += 1
+        self.n += 1
+        if user.isdigit() or user[:1] == "{":                   # a number or an ID, no name
+            user = ""
+        if time and not "1990" <= time[:4] <= _LAST_YEAR:       # an empty field, or a number that is no time
+            time = ""
+        f = flow or {}
+        self.rows.append((self.count, self.host if host is None else host, time, kind, user[:120], self.file, str(pos), text[:MAX_TEXT],
+                          f.get("src", ""), f.get("dst", ""), f.get("dport", 0), f.get("sport", 0), f.get("out") or f.get("all") or 0, int(sure), label[:80], sha.lower()))
+        if len(self.rows) >= 5000:
+            self.flush()
+
+    def flush(self):
+        self.db.executemany("INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", self.rows)
+        self.db.executemany("INSERT INTO programs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", self.programs)
+        self.db.executemany("INSERT INTO sockets VALUES(?,?,?,?,?,?,?,?,?,?)", self.sockets)
+        self.rows, self.programs, self.sockets = [], [], []
+
+    def program(self, seen, pid, parent, name, path="", command="", user="", started="", sha="", signed="", parent_name="", host=None):
+        """A program that ran, belonging to the record added last. `seen`: "running" at the collection, or "started" for a log entry."""
+        if pid and name:
+            self.programs.append((self.count, self.host if host is None else host, seen, pid, parent, parent_name, name, path, command[:MAX_TEXT], user, started, sha.lower(), signed))
+
+    def socket(self, pid, name, time, src, sport, dst, dport, state="", host=None):
+        if pid:
+            self.sockets.append((self.count, self.host if host is None else host, pid, name, time, src, sport, dst, dport, state))
+
+    # -- walking
+    def folder(self, path, base, host, clock, skip=()):
+        """Read every file below `path` as evidence of `host`."""
+        for root, dirs, files in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if d not in OWN_FOLDERS and os.path.join(root, d) not in skip and not os.path.islink(os.path.join(root, d)))
+            for n in sorted(files):
+                full = os.path.join(root, n)
+                inner = os.path.relpath(full, path).split(os.sep)
+                if host and re.match(r"(?i)Evidence_Package_.*\.zip$", n) and len(inner) == 1:
+                    self.listed(os.path.relpath(full, base).replace(os.sep, "/"), host, os.path.getsize(full), "", "sealed copy", READ, 0, "The sealed copy of this folder. The same files are read from the folder itself.")
+                    continue
+                if host and _OWN.search(inner[0]) and not re.search(r"(?i)\.body(\.gz)?$", n):
+                    self.listed(os.path.relpath(full, base).replace(os.sep, "/"), host, os.path.getsize(full), "", "result of the tool", READ, 0, "A report or log of the tool itself, not evidence.")
+                    continue
+                self.disk(full, os.path.relpath(full, base).replace(os.sep, "/"), host, clock)
+
+    def disk(self, full, shown, host, clock):
+        if os.path.islink(full) or not os.path.isfile(full):
+            self.listed(shown, host, 0, "", "link or pipe", CLOSED, 0, "A link or pipe in an evidence folder is not followed.")
+            return
+        size = os.path.getsize(full)
+        try:
+            with open(full, "rb") as fh:
+                self.one(fh, shown, size, host, clock, os.path.getmtime(full), 0, full)
+        except OSError as exc:
+            self.listed(shown, host, size, "", "", CLOSED, 0, "Could not be opened: %s" % exc.strerror)
+
+    def listed(self, shown, host, size, sha, kind, status, records, reason):
+        self.db.execute("INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)", (self.file or None, shown, host, size, sha, kind, status, records, reason))
+        self.file = 0
+
+    def one(self, fh, shown, size, host, clock, mtime, depth, full=""):
+        """Read one file, on disk or in an archive, and write down what happened to it."""
+        low = shown.lower()
+        name = low.rsplit("/", 1)[-1]
+        if name.endswith((".hash.json", ".sha256")) or name.startswith(("evidence_manifest", "sha256sums", "manifest")) or name in ("_collection_progress.state",):
+            self.listed(shown, host, size, "", "checksum list", READ, 0, "Used to prove that files did not change. It holds no evidence.")
+            return
+        if _SECRET.search(shown):
+            self.listed(shown, host, size, "", "passwords or keys", CLOSED, 0, "Holds passwords or keys. It is left closed on purpose.")
+            return
+        head = fh.read(4096)
+        fh.seek(0)
+        if not size or not head:
+            self.listed(shown, host, size, "", "", READ, 0, "The file is empty.")
+            return
+        # Archives: their files are read one by one.
+        if depth < 3 and self.archive(fh, head, shown, size, host, clock, depth):
+            return
+        packed = None
+        if head[:2] == b"\x1f\x8b" and re.search(r"\.(body|tsv)\.gz$", name):       # long lists are read line by line
+            fh = gzip.GzipFile(fileobj=fh)
+            head = fh.read(4096)
+            fh.seek(0)
+        elif head[:2] == b"\x1f\x8b":
+            packed = gzip.GzipFile(fileobj=fh)
+        elif head[:3] == b"BZh":
+            packed = bz2.BZ2File(fh)
+        elif head[:6] == b"\xfd7zXZ\0":
+            packed = lzma.LZMAFile(fh)
+        if packed is not None and depth < 3:
+            try:
+                data = packed.read(MAX_MEMBER)
+            except (OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
+                self.listed(shown, host, size, "", "packed file", CLOSED, 0, "Damaged: %s" % exc)
+                return
+            self.one(io.BytesIO(data), re.sub(r"(?i)\.(gz|bz2|xz)$", "", shown), len(data), host, clock, mtime, depth + 1)
+            return
+        self.file = self.db.execute("SELECT coalesce(max(id),0)+1 FROM files").fetchone()[0]
+        self.host, self.n = host, 0
+        self.clock = Clock(min(clock.latest, _epoch(mtime) or clock.latest), clock.shift)
+        status, reason, kind = READ, "", ""
+        try:
+            kind, status, reason = self.content(fh, head, shown, size, full)
+        except (ValueError, KeyError, IndexError, TypeError, struct.error, RecursionError, OSError, EOFError, sqlite3.Error, self.logs.LogError) as exc:
+            status, reason = (PART if self.n else CLOSED), "Stopped at damaged or unexpected content (%s)." % (str(exc)[:120] or type(exc).__name__)
+        if self.full:
+            status, reason = PART, "The limit of %d records for one case was reached." % MAX_ROWS
+        self.listed(shown, host, size, "", kind or "unknown", status, self.n, reason)
+
+    def archive(self, fh, head, shown, size, host, clock, depth):
+        """True when this was an archive and its files were read."""
+        n = bad = 0
+        try:
+            if head[:4] == b"PK\x03\x04" and not re.search(r"(?i)\.(docx|xlsx|pptx|docm|xlsm|jar|apk|odt|ods|xpi|crx)$", shown):
+                with zipfile.ZipFile(fh) as z:
+                    for i in z.infolist():
+                        if i.is_dir():
+                            continue
+                        n += 1
+                        if i.flag_bits & 1:
+                            self.listed(shown + "!" + i.filename, host, i.file_size, "", "", CLOSED, 0, "Protected with a password.")
+                            continue
+                        if i.file_size > MAX_MEMBER:
+                            self.listed(shown + "!" + i.filename, host, i.file_size, "", "", CLOSED, 0, "Larger than 512 MB inside an archive. Unpack it and run again.")
+                            continue
+                        when = _utc(list(i.date_time), "Z", 0) if i.date_time[0] > 1980 else ""
+                        self.one(io.BytesIO(z.read(i)), shown + "!" + i.filename, i.file_size, host, clock, _seconds(when), depth + 1)
+                self.listed(shown, host, size, "", "archive", READ, 0, "%d files inside, listed one by one." % n)
+                return True
+            packed = head[:2] == b"\x1f\x8b" or head[:3] == b"BZh" or head[:6] == b"\xfd7zXZ\0"
+            if not (head[257:262] == b"ustar" or packed and re.search(r"(?i)\.(tar\.\w+|tgz|tbz2?|txz)$", shown)):
+                return False
+            with tarfile.open(fileobj=fh, mode="r|*") as t:
+                for m in t:
+                    if not m.isfile():
+                        continue
+                    n += 1
+                    if m.size > MAX_MEMBER:
+                        self.listed(shown + "!" + m.name, host, m.size, "", "", CLOSED, 0, "Larger than 512 MB inside an archive. Unpack it and run again.")
+                        continue
+                    src = t.extractfile(m)
+                    self.one(io.BytesIO(src.read() if src else b""), shown + "!" + m.name, m.size, host, clock, m.mtime, depth + 1)
+        except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError, zlib.error, lzma.LZMAError, RuntimeError, NotImplementedError) as exc:
+            self.listed(shown, host, size, "", "archive", PART if n else CLOSED, 0, "Damaged or unknown packing after %d files: %s" % (n, str(exc)[:120]))
+            return True
+        self.listed(shown, host, size, "", "archive", READ, 0, "%d files inside, listed one by one." % n)
+        return True
+
+    # -- one kind of content after the other
+    def content(self, fh, head, shown, size, full):
+        low = shown.lower()
+        name = low.rsplit("/", 1)[-1]
+        if head[:8] == b"ElfFile\0":
+            return self.evtx(fh)
+        if re.search(r"\.(dat|hve|hiv)\.log\d$", name):
+            return "registry journal", CLOSED, "Registry changes that Windows had not written back yet. No reader for them."
+        if head[:4] == b"regf":
+            kind = _hive_kind(name)
+            if not kind:
+                return "registry", CLOSED, "This part of the registry holds nothing this reader looks for."
+            return self.hive(Hive(fh.read(MAX_MEMBER)), kind)
+        if head[:3] == b"MAM" or head[4:8] == b"SCCA":
+            program, path, count, times, files = read_prefetch(fh.read(32 * 1024 * 1024))
+            for t in times or [""]:
+                self.add("program start", "%s started, %d starts in all; path: %s" % (program, count, path), t, pos="prefetch")
+            return "program starts (prefetch)", READ, ""
+        if head[:16] == b"SQLite format 3\0":
+            return self.browser(fh, name, full)
+        if head[:8] == _LNK:
+            return self.shortcut(fh.read(1 << 20), shown)
+        if name.endswith((".customdestinations-ms", ".automaticdestinations-ms")):
+            return self.jump_list(fh.read(1 << 26), shown)
+        if name.startswith("$i") and "$recycle.bin" in low and head[0] in (1, 2):
+            version, old, gone = struct.unpack_from("<QQQ", head)
+            path = head[28:] if version == 2 else head[24:]
+            self.add("deleted file", "deleted: %s (%s), kept as %s" % (path.decode("utf-16-le", "replace").split("\0")[0], size_text(old), shown.rsplit("/", 1)[-1].replace("$I", "$R")), _filetime(gone))
+            return "recycle bin entry", READ, ""
+        if "/cryptneturlcache/metadata/" in low and len(head) > 118:
+            self.add("web page", "downloaded by Windows (certificates, or certutil): " + head[116:].decode("utf-16-le", "replace").split("\0")[0], _filetime(struct.unpack_from("<Q", head, 16)[0]))
+            return "download record", READ, ""
+        if "/cryptneturlcache/content/" in low:
+            return "downloaded content", CLOSED, "Its address and time are in the MetaData folder, which is read."
+        if head[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"%PDF"):
+            return "document or package", CLOSED, "Check it with the malware scanner."
+        if name.endswith((".png", ".jpg", ".jpeg", ".gif", ".ico", ".mp4", ".mov", ".mp3", ".wav", ".webp", ".heic")):
+            return "picture, film or sound", CLOSED, "Not read. Its name and size are in the list."
+        if re.search(r"(^|[/_])[wb]tmp([.\-_]\d*)?$", low) and size % 384 == 0:
+            failed = "btmp" in name
+            for i, (t, what, user, line, src) in enumerate(read_utmp(fh.read(MAX_MEMBER))):
+                self.add("logon", "%s user %s on %s%s" % ("Failed logon," if failed else what.capitalize() + ",", user or "-", line, " from " + src if src else ""), t, user, i + 1,
+                         {"src": _ip(src)} if _ip(src) else None)
+            return "logons (%s)" % ("btmp" if failed else "wtmp"), READ, ""
+        if head[:8] == b"LPKSHHRH":
+            return "system journal", CLOSED, "Binary journal. The collector exports it as text (journal_export), and that is read."
+        if head[:4] in (b"FILE", b"BAAD") or "usnjrnl" in low:
+            return "file table", CLOSED, "Read during the collection; the result is in Program_History." if self.has("ProgramHistory") else "Run Analyze-Evidence.ps1 on Windows to read it."
+        if head[:4] in _PROGRAM or head[:2] == b"MZ":
+            return "program", CLOSED, "A program file. Check it with the malware scanner."
+        if re.search(r"\.(raw|dmp|mem|vmem|lime|aff4)$", low):
+            return "memory copy", CLOSED, "Use: hawk memory FILE"
+        if re.search(r"\.(img|dd|e01|vhdx?|vmdk|qcow2)$", low):
+            return "disk image", CLOSED, "Mount the image read-only and give the folder."
+        if not _is_text(head):
+            return "other binary file", CLOSED, "No reader for this kind of file."
+        code = _decode(head)
+        if re.search(r"\.body(\.gz)?$", name) or re.match(rb"[0-9a-f]+\|[^|\n]+\|[^|]*\|[^|]*\|\d+\|\d+\|\d+\|-?\d+\|-?\d+\|-?\d+\|-?\d+\r?\n", head):
+            return self.file_times(io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="\n"))
+        if head.startswith(b"time\twhat\tpath\tpath_before"):
+            return self.file_changes(io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="\n"))
+        if head.startswith(b"time\tkey\n"):
+            return self.key_times(io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="\n"))
+        if name.endswith((".json", ".jsonl", ".ndjson")) or head.lstrip()[:1] in (b"{", b"["):
+            try:
+                return self.json(fh, code, size, name)
+            except ValueError:
+                fh.seek(0)
+                self.n = 0
+        text = io.TextIOWrapper(fh, encoding=code, errors="replace", newline=None)
+        try:
+            return self.text(text, head.decode(code, "replace"), low, name, size)
+        finally:
+            text.detach()
+
+    # -- the long lists with a time for everything
+    def since(self, days):
+        return _seconds(self.clock.latest) - days * 86400
+
+    def file_times(self, lines):
+        """A list of files with their times (body format of The Sleuth Kit). Everything stays in the list; the
+        records are the files that changed shortly before the collection, and new programs of a longer time."""
+        total = kept = bad = 0
+        near, far, newest = self.since(self.days), self.since(max(self.days, PROGRAM_DAYS)), _seconds(self.clock.latest) + 86400
+        for line in lines:
+            p = line.rstrip("\n").split("|")
+            if len(p) != 11:
+                if len(p) < 11:
+                    bad += 1
+                    continue
+                p = [p[0], "|".join(p[1:-9])] + p[-9:]
+            total += 1
+            try:
+                written, changed, made = int(p[8]), int(p[9]), int(p[10])
+            except ValueError:
+                bad += 1
+                continue
+            if written < far and changed < far and made < far:
+                continue
+            path, folder = p[1], p[3][:1] == "d"
+            gone = path.endswith(" (deleted)")
+            if gone:
+                path = path[:-10]
+            second = path.endswith(" ($FILE_NAME)")
+            if second:
+                path = path[:-13]
+            when = {}
+            if folder or second:                        # a folder changes with every file in it; the second dates only matter for the creation
+                if near <= made <= newest:
+                    when[made] = ["created (second date of the file table)" if second else "created"]
+            else:
+                if near <= made <= newest or far <= made <= newest and _CARRIER.search(path):
+                    when[made] = ["created"]
+                if near <= written <= newest:
+                    when.setdefault(written, []).append("written")
+                if not when and near <= changed <= newest:
+                    when[changed] = ["details changed"]
+            for t, what in when.items():
+                what = ", ".join(what)
+                kept += 1
+                self.add("file time", "%s: %s%s%s" % (what, path, " (folder)" if folder else " (%s)" % size_text(int(p[6])) if p[6].isdigit() else "", ", now deleted" if gone else ""),
+                         _epoch(t), _owner_of(path), "entry " + p[2], label=what + (", now deleted" if gone else ""))
+            if self.full:
+                break
+        return "file list", PART if self.full else READ, "%s files and folders are in the list. In the timeline: changes of the last %d days and new programs, scripts and archives of the last %d days.%s" % (
+            format(total, ","), self.days, max(self.days, PROGRAM_DAYS), " %d lines have another form." % bad if bad else "")
+
+    def file_changes(self, lines):
+        next(lines)
+        near = _epoch(self.since(self.days))
+        for i, line in enumerate(lines):
+            p = line.rstrip("\n").split("\t")
+            if len(p) == 4 and p[0] >= near:
+                self.add("file change", "%s: %s%s" % (p[1], p[2], ", before: " + p[3] if p[3] else ""), p[0][:19] + "Z", _owner_of(p[2]), "line %d" % (i + 2), label=p[1])
+        return "list of file changes", READ, "From the change journal of Windows."
+
+    def key_times(self, lines):
+        next(lines)
+        near, total = _epoch(self.since(self.days)), 0
+        for i, line in enumerate(lines):
+            t, _, key = line.rstrip("\n").partition("\t")
+            total += 1
+            if t >= near and not key.startswith("Amcache"):
+                self.add("registry key", "changed: " + key, t[:19] + "Z", pos="line %d" % (i + 2), label=key.split("\\")[0])
+        return "list of registry keys", READ, "%s keys are in the list. In the timeline: changes of the last %d days. Which value changed is not recorded by Windows." % (format(total, ","), self.days)
+
+    def has(self, kind):
+        return (self.host, kind) in self.done_by_tool
+
+    def evtx(self, fh):
+        problems = {}
+        for f in self.logs.read_evtx(fh, problems):
+            t = self.clock.value(f.get("_time"))
+            eid, channel = f.get("EventID", ""), f.get("Channel", "")
+            host = f.get("Computer") or self.host
+            skip = ("EventID", "Channel", "Computer", "Provider_Name", "Version", "Level", "Task", "Opcode", "Keywords", "EventRecordID", "UserID")
+            text = _flat({k: v for k, v in f.items() if k[0] != "_" and k not in skip and not str(v).startswith("%%")})
+            flow = None
+            src = _ip(f.get("IpAddress") or f.get("SourceIp") or f.get("SourceAddress") or f.get("Source Network Address") or "")
+            dst = _ip(f.get("DestinationIp") or f.get("DestAddress") or "")
+            if src or dst:
+                num = lambda *k: next((int(f[x]) for x in k if str(f.get(x, "")).isdigit()), 0)
+                flow = {"src": src, "dst": dst, "sport": num("IpPort", "SourcePort"), "dport": num("DestinationPort", "DestPort")}
+            host = self.same_host(host)
+            label = "%s event %s" % (channel or "Windows", eid)
+            self.add("event", "%s: %s" % (label, text), t, _row_user(f), f.get("EventRecordID", ""), flow, host, label=label)
+            if eid == "4688" and channel == "Security":
+                path = str(f.get("NewProcessName") or "")
+                self.program("started", _pid(f.get("NewProcessId", 0)), _pid(f.get("ProcessId", 0)), re.split(r"[\\/]", path)[-1], path, str(f.get("CommandLine") or ""), _row_user(f), t,
+                             parent_name=re.split(r"[\\/]", str(f.get("ParentProcessName") or ""))[-1], host=host)
+            elif channel.endswith("Sysmon/Operational") and eid == "1":
+                path, sha = str(f.get("Image") or ""), _SHA.search(str(f.get("Hashes") or ""))
+                self.program("started", _pid(f.get("ProcessId", 0)), _pid(f.get("ParentProcessId", 0)), re.split(r"[\\/]", path)[-1], path, str(f.get("CommandLine") or ""), str(f.get("User") or ""), t,
+                             sha.group() if sha else "", parent_name=re.split(r"[\\/]", str(f.get("ParentImage") or ""))[-1], host=host)
+            elif channel.endswith("Sysmon/Operational") and eid == "3" and flow:
+                self.socket(_pid(f.get("ProcessId", 0)), re.split(r"[\\/]", str(f.get("Image") or ""))[-1], t, flow["src"], flow["sport"], flow["dst"], flow["dport"], "event", host)
+            if self.hunt:
+                self.hunt.event([channel], self.logs.same_names(self.logs._defender(f)), "windows")
+        n = problems.get("damaged records", 0)
+        return "Windows event log", PART if n else READ, "%d damaged records were left out." % n if n else ""
+
+    def same_host(self, name):
+        """PC1.corp.local, pc1 and PC1 are one computer when one was collected as PC1."""
+        short = name.split(".")[0].lower()
+        return self.known_hosts.get(short) or self.known_hosts.setdefault(short, name)
+
+    def hive(self, h, kind):
+        seen = set()
+        for path in HIVE_KEYS[kind]:
+            for where, key in h.find(path):
+                if where in seen:
+                    continue
+                seen.add(where)
+                vals = list(h.values(key))
+                if where.lower().count("\\services\\") and not where.lower().endswith("parameters"):
+                    vals = [v for v in vals if v[0].lower() in ("imagepath", "start", "objectname", "displayname", "servicedll")]
+                if "uninstall" in where.lower() or "profilelist" in where.lower():
+                    vals = [v for v in vals if v[0].lower() in ("displayname", "installdate", "publisher", "profileimagepath", "installlocation")]
+                for i in range(0, len(vals), 12):
+                    self.add("registry", "%s%s: %s" % (kind, where, "; ".join("%s = %s" % v for v in vals[i:i + 12])), key["time"], pos=where)
+        return "registry (%s)" % kind, READ, ("Written to while it was copied: the newest changes can be missing. " if h.unsaved else "") + "Start places, services and traces of use were read, not every key."
+
+    def browser(self, fh, name, full):
+        """History and downloads of Chrome, Edge and Firefox."""
+        tmp = tempfile.mkdtemp(prefix="hawk-")
+        try:
+            path = os.path.join(tmp, "h.db")
+            with open(path, "wb") as out:
+                shutil.copyfileobj(fh, out)
+            for end in ("-wal",):                        # the newest pages can still be in the side file
+                if full and os.path.isfile(full + end):
+                    shutil.copyfile(full + end, path + end)
+            db = sqlite3.connect(path)
+            db.text_factory = lambda b: b.decode("utf-8", "replace")
+            try:
+                tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                chrome = lambda v: _epoch(v / 1e6 - 11644473600) if v else ""
+                if {"urls", "visits"} <= tables:
+                    for i, (t, url, title) in enumerate(db.execute("SELECT v.visit_time, u.url, u.title FROM visits v JOIN urls u ON u.id = v.url ORDER BY v.visit_time")):
+                        self.add("web page", "%s; title: %s" % (url[:1500], title), chrome(t), pos="visit %d" % (i + 1))
+                    if "downloads" in tables:
+                        for i, (t, target, url, n) in enumerate(db.execute("SELECT start_time, target_path, tab_url, total_bytes FROM downloads ORDER BY start_time")):
+                            self.add("download", "%s; from: %s; %s bytes" % (target, url[:1200], n), chrome(t), pos="download %d" % (i + 1))
+                    return "browser history", READ, ""
+                if "moz_places" in tables:
+                    for i, (t, url, title) in enumerate(db.execute("SELECT v.visit_date, p.url, p.title FROM moz_historyvisits v JOIN moz_places p ON p.id = v.place_id ORDER BY v.visit_date")):
+                        self.add("web page", "%s; title: %s" % (url[:1500], title), _epoch((t or 0) / 1e6), pos="visit %d" % (i + 1))
+                    if "moz_annos" in tables:
+                        for i, (t, url, what) in enumerate(db.execute("SELECT a.dateAdded, p.url, a.content FROM moz_annos a JOIN moz_places p ON p.id = a.place_id WHERE a.content LIKE 'file:%'")):
+                            self.add("download", "%s; from: %s" % (what, url[:1200]), _epoch((t or 0) / 1e6), pos="download %d" % (i + 1))
+                    return "browser history", READ, ""
+                return "database", CLOSED, "A program's own database. No reader for: %s" % ", ".join(sorted(tables)[:5])
+            finally:
+                db.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def shortcut(self, d, shown):
+        flags = struct.unpack_from("<I", d, 20)[0]
+        times = [_filetime(t) for t in struct.unpack_from("<3Q", d, 28)]
+        pos, target, names = 76, "", []
+        if flags & 1:
+            size = struct.unpack_from("<H", d, pos)[0]
+            names = [m.group().decode("utf-16-le") for m in re.finditer(b"(?:[\\x20-\\x7e]\\0){3,}", d[pos + 2:pos + 2 + size])]
+            pos += 2 + size
+        if flags & 2:
+            size, _, what = struct.unpack_from("<III", d, pos)
+            if what & 1:
+                target = d[pos + struct.unpack_from("<I", d, pos + 16)[0]:].split(b"\0")[0].decode("cp1252", "replace")
+            pos += size
+        parts = []
+        for bit in (4, 8, 16, 32):
+            if flags & bit:
+                n = struct.unpack_from("<H", d, pos)[0]
+                w = 2 if flags & 128 else 1
+                parts.append(d[pos + 2:pos + 2 + n * w].decode("utf-16-le" if w == 2 else "cp1252", "replace"))
+                pos += 2 + n * w
+        self.add("shortcut", "%s opens %s; %s" % (shown.rsplit("/", 1)[-1], target or "\\".join(names) or "(no path)", "; ".join(p for p in parts if p)), times[2] or times[0], pos="target written")
+        return "shortcut", READ, ""
+
+    def jump_list(self, d, shown):
+        """Files a program opened lately. Every entry is a shortcut; they are found by their first bytes."""
+        at, lost = d.find(_LNK), 0
+        while at >= 0:
+            end = d.find(_LNK, at + 8)
+            try:
+                self.shortcut(d[at:end if end > 0 else None], shown)
+            except (struct.error, IndexError, ValueError):
+                lost += 1
+            at = end
+        return "jump list", PART if lost else READ, "%d entries are cut into pieces and were left out." % lost if lost else ""
+
+    def json(self, fh, code, size, name):
+        if size > 200 * 1024 * 1024 and not name.endswith((".jsonl", ".ndjson")):
+            return "JSON", CLOSED, "Larger than 200 MB."
+        raw = fh.read(MAX_MEMBER).decode(code, "replace")
+        try:
+            doc = json.loads(raw, strict=False)
+        except ValueError:
+            doc = [json.loads(line, strict=False) for line in raw.splitlines() if line.strip()]
+        if isinstance(doc, dict) and doc.get("ArtifactType") in ANALYSIS or isinstance(doc, dict) and doc.get("report_type"):
+            return "result of the tool", READ, "Its findings are used directly."
+        if isinstance(doc, dict) and "verdict" in doc and "findings" in doc:
+            return "malware scan", READ, "Its findings are used directly."
+        what = str(doc.get("ArtifactType") or doc.get("collector") or "") if isinstance(doc, dict) else ""
+        if isinstance(doc, dict) and "collector" in doc and isinstance(doc.get("findings"), list):
+            for i, f in enumerate(doc["findings"]):
+                if isinstance(f, dict):
+                    self.linux_row(f, i, what)
+            return "collected: " + what, READ, ""
+        rows = [("", doc)] if isinstance(doc, list) else [(k, v) for k, v in doc.items() if k not in ("ChainOfCustody",)] if isinstance(doc, dict) else []
+        single = {}
+        for k, v in rows:
+            if isinstance(v, list):
+                for i, r in enumerate(v):
+                    self.table_row(r, "%s[%d]" % (k, i), what or k)
+            elif isinstance(v, dict):
+                self.table_row(v, k, what or k)
+            else:
+                single[k] = v
+        if single:
+            self.table_row(single, "header", what)
+        return ("collected: " + what) if what else "JSON", READ, ""
+
+    def table_row(self, r, pos, what):
+        if not isinstance(r, dict):
+            if r not in (None, ""):
+                self.add("collected", "%s: %s" % (what, _flat(r)) if what else _flat(r), pos=pos)
+            return
+        flow = flow_of(r)
+        if not flow and _ip(r.get("RemoteAddress", "")):
+            num = lambda k: int(r[k]) if str(r.get(k, "")).isdigit() else 0
+            flow = {"src": _ip(r.get("LocalAddress", "")), "dst": _ip(r["RemoteAddress"]), "sport": num("LocalPort"), "dport": num("RemotePort")}
+        text, t = "%s: %s" % (what, _flat(r)) if what else _flat(r), _row_time(r, self.clock)
+        self.add("network" if flow and not what else "collected", text, t, _row_user(r), pos, flow, label=what, sha=self.only_file(r, text))
+        name = str(r.get("ProcessName") or "")
+        if what == "RunningProcesses" and name:
+            self.program("running", _pid(r.get("PID", 0)), _pid(r.get("ParentPID", 0)) if r.get("ParentIsStale") is not True else 0, name, str(r.get("ExecutablePath") or ""), str(r.get("CommandLine") or ""),
+                         str(r.get("Owner") or ""), t, str(r.get("SHA256") or ""), str(r.get("SignatureStatus") or ""), str(r.get("ParentName") or ""))
+        elif what == "NetworkConnections" and r.get("PID"):
+            num = lambda k: int(r[k]) if str(r.get(k, "")).isdigit() else 0
+            self.socket(_pid(r["PID"]), name, t, str(r.get("LocalAddress") or ""), num("LocalPort"), str(r.get("RemoteAddress") or ""), num("RemotePort"), str(r.get("State") or ""))
+
+    @staticmethod
+    def only_file(r, text):
+        """The SHA-256 when a row describes a file and nothing it did. A clean PowerShell with a bad command must never look clean."""
+        found = _SHA.findall(text)
+        if len(set(found)) != 1:
+            return ""
+        command = str(r.get("CommandLine") or r.get("cmdline") or "").strip()
+        path = str(r.get("ExecutablePath") or r.get("Path") or r.get("exe") or r.get("path") or "")
+        rest = re.sub(r'^"[^"]*"\s*', "", command) if command.startswith('"') else command[len(path):].strip() if path and command.lower().startswith(path.lower()) else command
+        name = re.split(r"[\\/]", path)[-1] or str(r.get("ProcessName") or "")
+        if rest.strip() and rest.strip().lower() != name.lower() or _TOOLS.search(name):
+            return ""
+        return found[0]
+
+    def linux_row(self, f, i, what):
+        data = f.get("data")
+        title = "%s: %s" % (what, f.get("description") or f.get("subcategory") or "")
+        t = self.clock.value(f.get("event_time"))
+        small = {}
+        for k, v in (data.items() if isinstance(data, dict) else [("", data)]):
+            if isinstance(v, str) and v.count("\n") > 2:
+                heads = []
+                for n, line in enumerate(v.splitlines()):
+                    if line.strip():
+                        flow, words = flow_in(line), line.split()
+                        self.add("collected", "%s / %s: %s" % (what, k, line.strip()), self.clock.find(line)[0], pos="findings[%d].%s line %d" % (i, k, n + 1), flow=flow, label="%s / %s" % (what, k))
+                        if k == "ps_elf":
+                            if "PPID" in words and "CMD" in words:
+                                heads = words
+                            elif heads:
+                                p = line.split(None, len(heads) - 1)
+                                if len(p) == len(heads):
+                                    row = dict(zip(heads, p))
+                                    path = row["CMD"].split(" ")[0]
+                                    self.program("running", _pid(row.get("PID", 0)), _pid(row["PPID"]), path.strip("[]").rsplit("/", 1)[-1] or path, path if path[:1] == "/" else "", row["CMD"], row.get("UID", ""))
+                        for m in re.finditer(r'\("([^"]*)",pid=(\d+)', line):
+                            a, b = ([_IP_PORT.search(w) for w in words if _IP_PORT.search(w)] + [None, None])[:2]
+                            if a:
+                                self.socket(int(m.group(2)), m.group(1), "", a.group(1), _pid(a.group(2)), b.group(1) if b else "", _pid(b.group(2)) if b else 0, next((w for w in words[:3] if w.isupper()), ""))
+            else:
+                small[k] = v
+        text = ("%s; %s" % (title, _flat(small)))[:MAX_TEXT]
+        self.add("collected", text, t, _row_user(small), "findings[%d]" % i, label=str(f.get("subcategory") or what), sha=self.only_file(small, text))
+
+    def text(self, fh, head, low, name, size):
+        if size > 2 * 1024 * 1024 * 1024:
+            return "text", CLOSED, "Larger than 2 GB. Split the file and run again."
+        lines = (line.rstrip("\r\n")[:20000] for line in fh)
+        first = [x for x in head.splitlines()[:-1] or head.splitlines() if x.strip()][:40]
+        if _HISTORY.search(low):
+            return self.history(lines, bool(re.match(r"consolehost|ps_?history", name)))
+        if re.search(r"(^|[_\-/.])audit\.log([.\-]\d+)?$", low) or first and re.search(r"type=\S+ msg=audit\(", first[0]):
+            return self.audit(lines)
+        head_line = next((x for x in first if x.startswith(("#Fields:", "#fields"))), "")
+        if head_line:
+            return self.columns(lines)
+        if first and self.looks_like_table(first):
+            return self.table(lines, first[0])
+        stamps = sum(1 for x in first if self.clock.find(x)[0])
+        if stamps and stamps * 2 >= len(first) or _LOGNAME.search(low) and stamps:
+            return self.log(lines, low)
+        if _LINES.search(low):
+            for i, line in enumerate(lines):
+                if line.strip() and not (line.lstrip().startswith("#") and not line.startswith("#!")):
+                    m = re.match(r"([^:\s]+):[^:]*:[1-9]\d{3,}:", line) if name == "passwd" else None
+                    self.add("setting", "%s: %s" % (name, line.strip()), user=m.group(1) if m else "", pos="line %d" % (i + 1))
+            return "settings", READ, ""
+        part, start, used, parts = [], 1, 0, 0
+        for i, line in enumerate(lines):
+            line = re.sub(r"\s+", " ", line).strip()
+            if used + len(line) > MAX_TEXT - 200 and part:
+                self.add("text file", "%s: %s" % (name, " ".join(part)), pos="line %d" % start)
+                part, used, parts = [], 0, parts + 1
+                if parts >= MAX_PARTS:
+                    return "text", PART, "A long text without times: only its beginning is kept. The full file is in the evidence."
+            if line:
+                start = start if part else i + 1
+                part.append(line[:MAX_TEXT])
+                used += len(line) + 1
+        if part:
+            self.add("text file", "%s: %s" % (name, " ".join(part)), pos="line %d" % start)
+        return "text", READ, ""
+
+    def history(self, lines, windows):
+        t, n = "", 0
+        for i, line in enumerate(lines):
+            m = re.match(r"#(\d{10})$", line) or re.match(r": (\d{10}):\d+;(.*)$", line) or re.match(r"\s+when: (\d{10})$", line)
+            if m:
+                t = _epoch(m.group(1))
+                if m.lastindex == 1:
+                    continue
+                line = m.group(2)
+            line = re.sub(r"^- cmd: ", "", line)
+            if not line.strip():
+                continue
+            n += 1
+            self.add("command", line, t, pos="line %d" % (i + 1))
+            if self.hunt:
+                f = {"CommandLine": line, "Image": line.split(" ")[0], "ScriptBlockText": line, "Computer": self.host, "_time": t, "EventID": "4104",
+                     "Channel": "typed commands", "EventRecordID": "line %d" % (i + 1)}
+                self.hunt.event(["Microsoft-Windows-PowerShell/Operational"] if windows else ["linux:process_creation"], f, "windows" if windows else "linux")
+            t = "" if not windows else t
+        return "typed commands", READ, "" if n else "No commands in it."
+
+    def audit(self, lines):
+        for what, f in self.logs.read_audit(lines):
+            if what != "auditd" or f.get("type") in ("USER_LOGIN", "USER_AUTH", "USER_ACCT", "USER_CMD", "ADD_USER", "DEL_USER", "ADD_GROUP", "USER_CHAUTHTOK", "SERVICE_START", "SERVICE_STOP", "CONFIG_CHANGE", "ANOM_PROMISCUOUS", "AVC"):
+                src = _ip(f.get("addr", ""))
+                label = f.get("type") or what
+                self.add("audit", ("%s: " % label) + _flat({k: v for k, v in f.items() if k[0] != "_"}), f.get("_time", ""), str(f.get("acct") or f.get("User") or ""),
+                         flow={"src": src} if src else None, label=label)
+                if what == "process_creation":
+                    path = str(f.get("Image") or "")
+                    self.program("started", _pid(f.get("ProcessId", 0)), _pid(f.get("ParentProcessId", 0)), path.rsplit("/", 1)[-1], path, str(f.get("CommandLine") or ""), str(f.get("User") or ""), f.get("_time", ""))
+            if self.hunt:
+                g = dict(f, Computer=f.get("Computer") or self.host)
+                self.hunt.event(["linux:" + what] + (["linux:any"] if what == "auditd" else []), g, "linux")
+        return "audit log", READ, "Program starts, new files, logons and account changes are kept as records; every line was checked against the rules."
+
+    def log(self, lines, low):
+        unsure = False
+        hunt = self.hunt if re.search(r"(auth|secure|syslog|messages|cron|sudo|journal)", low) else None
+        for i, line in enumerate(lines):
+            if not line.strip():
+                continue
+            # A list of timers starts with the next run, which is a plan. The time that counts is the last run.
+            t, sure = self.clock.find(line if not low.endswith("commands/timers.txt") else re.sub(r"^\s*[A-Z][a-z]{2} \d{4}-\d\d-\d\d \S+( [A-Z]+)?", "", line))
+            unsure = unsure or bool(t) and not sure and not self.clock.shift
+            flow = flow_in(line)
+            host = self.host
+            m = re.match(r"(?:<\d+>)?(?:[A-Z][a-z]{2}\s+\d{1,2} [\d:]{8}|\d{4}-\d\d-\d\dT\S+) ([\w.\-]+) (?:([\w./@\-]+)(?:\(\w+\))?(?:\[\d+\])?:)?", line)
+            if m and not self.host:
+                host = self.same_host(m.group(1))
+            who = _WHO.search(line)
+            src = None
+            if not flow:
+                f = re.search(r"\bfrom[= ]\"?" + _IP, line)
+                p = re.search(r"\bport (\d+)", line)
+                src = {"src": f.group(1), "sport": int(p.group(1)) if p else 0} if f and _ip(f.group(1)) else None
+            self.add("network" if flow else "log", line, t, who.group(1).rstrip(".") if who else "", "line %d" % (i + 1), flow or src, host, sure or bool(self.clock.shift), label=(m.group(2) or "") if m else "")
+            if hunt:
+                for kinds, f in self.logs.read_text([line], int((t or self.clock.latest)[:4])):
+                    f["Computer"], f["_time"] = host, t
+                    hunt.event(["linux:" + k for k in kinds], f, "linux")
+        return "log", READ, "Its times name no zone. They were read as UTC." if unsure else ""
+
+    def looks_like_table(self, first):
+        """A header with names, and rows with the same number of columns."""
+        for sep in (",", "\t", ";", "|"):
+            n = first[0].count(sep)
+            if n >= 2 and len(first) > 1 and not re.search(r"\d{4}-\d\d-\d\d|\d+\.\d+\.\d+\.\d+", first[0]):
+                rows = list(csv.reader(first[:10], delimiter=sep))
+                if all(len(r) == len(rows[0]) for r in rows):
+                    self.sep = sep
+                    return True
+        return False
+
+    def table(self, lines, header):
+        rows = csv.reader(lines, delimiter=self.sep)
+        names = next(rows)
+        while not any(names):
+            names = next(rows)
+        for i, r in enumerate(rows):
+            if any(r):
+                row = dict(zip(names, r))
+                flow = flow_of(row)
+                self.add("network" if flow else "table row", _flat(row), _row_time(row, self.clock), _row_user(row), "row %d" % (i + 2), flow)
+        return "table (CSV)", READ, ""
+
+    def columns(self, lines):
+        """W3C logs (IIS, Windows firewall) and Zeek logs: the names stand in a #Fields line."""
+        names, sep = [], None
+        for i, line in enumerate(lines):
+            if line.startswith("#"):
+                if line.lower().startswith("#fields"):
+                    names = line.split(None, 1)[1].split("\t" if "\t" in line else None) if len(line.split(None, 1)) > 1 else []
+                    sep = "\t" if "\t" in line else None
+                continue
+            row = dict(zip(names, line.split(sep)))
+            row = {k: v for k, v in row.items() if v not in ("-", "(empty)")}
+            flow = flow_of(row)
+            self.add("network" if flow and "cs-method" not in row else "web request" if "cs-method" in row else "log", _flat(row), _row_time(row, self.clock), str(row.get("cs-username", "")),
+                     "line %d" % (i + 1), flow)
+        return "log with columns", READ, ""
+
+
+ANALYSIS = {"RiskFindings", "CorrelationFindings", "LogRuleFindings", "IOC_Matches", "IOC_ThreatIntel", "ForensicTimeline"}
+
+
+def _seconds(iso):
+    try:
+        return (datetime.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ") - datetime.datetime(1970, 1, 1)).total_seconds()
+    except ValueError:
+        return 0
+
+
+# ---- what the records show ----------------------------------------------------------------
+
+def _number(prefix, text):
+    """The same short ID for the same thing in every run."""
+    return "%s-%04d" % (prefix, int(hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:8], 16) % 10000)
+
+
+def size_text(n):
+    for unit, step in (("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
+        if n >= step:
+            v = "%.1f" % (float(n) / step)
+            return (v[:-2] if v.endswith(".0") else v) + " " + unit
+    return "%d bytes" % n
+
+
+def _inside(ip):
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    # The three example networks of RFC 5737 stand for the internet in training cases.
+    return a.is_private and not ip.startswith(("192.0.2.", "198.51.100.", "203.0.113."))
+
+
+def _outside(ip):
+    if ip.startswith(("192.0.2.", "198.51.100.", "203.0.113.")):
+        return True
+    try:
+        return ipaddress.ip_address(ip).is_global
+    except ValueError:
+        return False
+
+
+def judge(db, owner, bad, unplaced=()):
+    """Findings from the records alone. `owner`: address -> computer. `bad`: address -> IDs of findings that name it.
+    `unplaced`: collected computers whose own address is not in the evidence."""
+    out = []
+
+    def add(prefix, key, host, title, severity, detail, tech, category, when, ids):
+        out.append({"id": _number(prefix, key), "host": host, "title": title, "severity": severity, "detail": detail, "tech": tech,
+                    "category": category, "time": when, "records": list(ids)[:20]})
+
+    name = lambda ip: owner.get(ip) or ip
+    # 1. Much data to one address on the internet
+    big = {}
+    for rid, t, a, b, port, sent, text in db.execute("SELECT id, time, src, dst, dport, sent, text FROM records WHERE sent > 0 AND src != '' AND dst != '' AND kind = 'network'"):
+        if _inside(a) and _outside(b) and not re.search(r"(?i)\b(deny|denied|drop|block|reject)", text):
+            r = big.setdefault((a, b), {"n": 0, "sum": 0, "first": t, "last": t, "ids": [], "port": port, "way": bool(re.search(r"(?i)sent|bytes_?out|out_?bytes|orig_", text))})
+            r["n"] += 1
+            r["sum"] += sent
+            r["first"], r["last"] = min(r["first"], t), max(r["last"], t)
+            r["ids"].append((sent, rid))
+    for (a, b), r in sorted(big.items()):
+        known = bad.get(b)
+        if r["sum"] >= (50 << 20 if known else 1 << 30):
+            ids = [i for _, i in sorted(r["ids"], reverse=True)]
+            detail = "%s (%s) to %s port %s: %s in %d connection(s), %s to %s UTC." % (name(a), a, b, r["port"], size_text(r["sum"]), r["n"], r["first"], r["last"])
+            detail += " The address is also in: %s." % ", ".join(known[:6]) if known else " The address is in no other finding."
+            detail += " What was in it cannot be seen in this log." + ("" if r["way"] else " The log gives one size for both directions.")
+            add("FLOW", a + b, name(a), "%s went from %s to %s%s" % (size_text(r["sum"]), name(a), b, ", an address in other serious findings" if known else ""),
+                "critical" if known else "medium", detail, ["T1041" if known else "T1048"], "exfiltration", r["first"], ids)
+    # 2. Computers that talked to a bad address
+    talk = {}
+    for rid, t, a, b in db.execute("SELECT id, time, src, dst FROM records WHERE kind = 'network' AND src != '' AND dst != ''"):
+        if b in bad and _inside(a):
+            r = talk.setdefault((a, b), [t, 0, []])
+            r[0], r[1] = min(r[0], t), r[1] + 1
+            r[2].append(rid)
+    for (a, b), (t, n, ids) in sorted(talk.items()):
+        if a not in owner:
+            what, do = "a computer that was not collected", "Collect evidence from this computer."
+            if unplaced:
+                what, do = "an address of no known computer", "It can belong to %s: the evidence does not show the address of %s. If not, collect evidence from it." % (
+                    " or ".join(unplaced[:4]), "that computer" if len(unplaced) == 1 else "those computers")
+            add("TALK", a + b, a, "%s, %s, also talked to %s" % (a, what, b), "high",
+                "%d connection(s) from %s to %s. The address is in: %s. %s" % (n, a, b, ", ".join(bad[b][:6]), do), ["T1071"], "command-and-control", t, ids)
+    # 3. Password guessing in text logs, and whether it worked
+    fails, wins = {}, {}
+    for rid, host, t, src, user, text in db.execute("SELECT id, host, time, src, user, text FROM records WHERE src != '' AND (kind IN ('log','logon') AND "
+                                                    "(text LIKE '%fail%' OR text LIKE '%accepted %' OR text LIKE '%4624%' OR text LIKE '%4625%' OR text LIKE 'Logon%') OR "
+                                                    "kind = 'event' AND (text LIKE 'Security event 4624:%' OR text LIKE 'Security event 4625:%')) ORDER BY time"):
+        low = text.lower()
+        if low.startswith("security event "):
+            who = re.search(r"TargetUserName: ([^;]+)", text)
+            user, low = who.group(1) if who else user, low[:20]
+        if "failed password" in low or "failed logon" in low or "4625" in low or "authentication failure" in low:
+            fails.setdefault((host, src), []).append((t, rid, user))
+        elif "accepted " in low or "4624" in low or low.startswith("logon,"):
+            wins.setdefault((host, src), []).append((t, rid, user))
+    for (host, src), f in sorted(fails.items()):
+        if len(f) < 8:
+            continue
+        ok = [w for w in wins.get((host, src), []) if w[0] >= f[7][0]]
+        users = sorted({u for _, _, u in f if u})
+        title = "%d failed logons from %s" % (len(f), src) + (", then a successful logon as %s" % (ok[0][2] or "?") if ok else "")
+        add("GUESS", host + src, host, title, "critical" if ok and _outside(src) else "high" if ok else "medium",
+            "Accounts tried: %s. First %s, last %s UTC.%s" % (", ".join(users[:8]) or "?", f[0][0], f[-1][0], " Successful logon at %s UTC." % ok[0][0] if ok else " No successful logon from this address was seen after them."),
+            ["T1110", "T1078"] if ok else ["T1110"], "credential-access", ok[0][0] if ok else f[0][0], ([ok[0][1]] if ok else []) + [i for _, i, _ in f])
+    # 4. Many files renamed to the same new ending
+    ends = {}
+    for rid, host, t, text in db.execute("SELECT id, host, time, text FROM records WHERE kind = 'log' AND text LIKE '%rename%' ORDER BY time"):
+        m = re.search(r"rename\w*\W+(?:\S*\|)*(\S+?)(?:\s*->\s*|\s+to\s+|\|)(\S+)", text)
+        if m and m.group(2).startswith(m.group(1) + ".") and "/" not in m.group(2)[len(m.group(1)):]:
+            ends.setdefault((host, m.group(2)[len(m.group(1)):].strip("'\",")), []).append((t, rid))
+    for (host, end), r in sorted(ends.items()):
+        if len(r) >= 20 and not re.match(r"(?i)\.(\d+|\d{4}-?\d\d-?\d\d.*|gz|xz|bz2|zst|zip|bak|old|orig|tmp|part)$", end):      # log rotation, backups
+            add("RENAME", host + end, host, "%d files were renamed to end in %s (log of the file server)" % (len(r), end), "critical",
+                "First %s, last %s UTC. Files that all get the same new ending within minutes are the main sign of ransomware." % (r[0][0], r[-1][0]), ["T1486"], "impact", r[0][0], [i for _, i in r])
+    return out
+
+
+def clock_differences(db):
+    """The same connection seen by two computers: the difference between their clocks, in seconds."""
+    seen, pairs = {}, {}
+    for rid, host, t, src, sport, text in db.execute("SELECT id, host, time, src, sport, text FROM records WHERE sport > 1023 AND src != '' AND time != ''"):
+        seen.setdefault((src, sport), []).append((host, t, rid, text))
+    for rows in seen.values():
+        first = {}
+        for host, t, rid, _ in sorted(rows, key=lambda r: r[1]):
+            first.setdefault(host, (t, rid))
+        hosts = sorted(first)
+        for i, a in enumerate(hosts):
+            for b in hosts[i + 1:]:
+                d = _seconds(first[b][0]) - _seconds(first[a][0])
+                if abs(d) < 86400:
+                    pairs.setdefault((a, b), []).append((d, first[a][1], first[b][1]))
+    out = []
+    for (a, b), r in sorted(pairs.items()):
+        r.sort()
+        mid = r[len(r) // 2]
+        out.append({"a": a, "b": b, "seconds": int(mid[0]), "connections": len(r), "records": [mid[1], mid[2]]})
+    return out
+
+
+# ---- the whole case -------------------------------------------------------------------------
+
+def build(root, out, evidence, logs, sigma=True, shifts=None, say=lambda s: None, days=DAYS, check=True):
+    """Read everything below `root` into `out`/records.db and return what was found.
+    `evidence`: list of dicts with folder, host, collected_at, addresses, findings, kinds, shift."""
+    os.makedirs(out, exist_ok=True)
+    target = os.path.join(out, "records.db")
+    temp = target + ".new"
+    if os.path.exists(temp):
+        os.remove(temp)
+    db = sqlite3.connect(temp)
+    db.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + _TABLE)
+    hunt = logs.Hunt(logs.Rules(least="low")) if sigma else None
+    rd = Reader(db, logs, hunt, say, days)
+    owner, bad, latest = {}, {}, ""
+    shifts = {k.lower(): v for k, v in (shifts or {}).items()}
+    for e in evidence:
+        rd.known_hosts.setdefault(e["host"].split(".")[0].lower(), e["host"])
+        rd.done_by_tool |= {(e["host"], k) for k in e["kinds"]}
+        latest = max(latest, e["collected_at"][:19] + "Z" if e["collected_at"] else "")
+        for ip in e["addresses"]:
+            owner[ip] = e["host"] if owner.get(ip, e["host"]) == e["host"] else "%s or %s" % (owner[ip], e["host"])
+        for f in e["findings"]:
+            for ip in set(re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", f["text"])):
+                if _outside(ip):
+                    bad.setdefault(ip, []).append(f["id"])
+    folders = [e["folder"] for e in evidence]
+    for e in evidence:
+        say("Reading %s" % e["host"])
+        shift = shifts.get(e["host"].lower(), e.get("shift") or 0)
+        rd.folder(e["folder"], root, e["host"], Clock(e["collected_at"][:19] + "Z" if e["collected_at"] else "", shift), [f for f in folders if f != e["folder"]])
+        rd.flush()
+    if os.path.realpath(root) not in {os.path.realpath(f) for f in folders}:     # the case can be one collection: it was read already
+        say("Reading other logs")
+        rd.folder(root, root, "", Clock(latest), folders)
+        rd.flush()
+    db.executescript("CREATE INDEX t ON records(time); CREATE INDEX h ON records(host, kind); CREATE INDEX f ON records(file); CREATE INDEX p ON programs(host, pid); CREATE INDEX s ON sockets(host, pid);")
+    say("Judging %d records" % rd.count)
+    placed = {e["host"] for e in evidence if e["addresses"]}
+    found = [] if not check else judge(db, owner, bad, sorted({e["host"] for e in evidence} - placed))
+    clocks = clock_differences(db) if check else []
+    rules = []
+    if hunt:
+        for host, doc in logs.documents(hunt):
+            rules.append((rd.same_host(host) if host else "", doc))
+    files = [dict(zip(("path", "host", "size", "kind", "status", "records", "reason"), r)) for r in db.execute("SELECT path, host, size, kind, status, records, reason FROM files ORDER BY id")]
+    db.executemany("INSERT INTO about VALUES(?,?)", [("version", VERSION), ("days", str(days))])
+    db.commit()
+    db.close()
+    os.replace(temp, target)
+    return {"findings": found, "clocks": clocks, "rules": rules, "files": files, "records": rd.count, "full": rd.full}
+
+
+# ---- reading the store --------------------------------------------------------------------------
+
+_SHOW = "SELECT r.id, r.host, r.time, r.kind, r.user, f.path, r.pos, r.text, r.sure FROM records r LEFT JOIN files f ON f.id = r.file"
+
+
+def pattern(text):
+    """A regular expression of the analyst, or an error in plain words. Some patterns would run for hours; those are refused."""
+    if len(text) > 300:
+        raise ValueError("The pattern is longer than 300 characters.")
+    plain = re.sub(r"\\.|\[(?:\\.|[^\]\\])*\]", "x", text)
+    if re.search(r"\([^()]*[*+}|][^()]*\)\s*(?:[*+]|\{\d*,)", plain) or len(re.findall(r"[*+]|\{\d*,\d*\}", plain)) > 3:
+        raise ValueError("This pattern could run for hours. Use at most three of * and +, and no repeat of a group that holds a choice or another repeat.")
+    try:
+        return re.compile(text, re.I)
+    except (re.error, OverflowError, RecursionError) as exc:
+        raise ValueError("This is no valid pattern: %s" % exc)
+
+
+class Store:
+    """Read-only access to the records of a case. `good`: a list of known files, to leave their records out."""
+    SECONDS = 25                                        # longest search with a pattern
+
+    def __init__(self, path, good=""):
+        if not os.path.isfile(path):
+            raise ValueError("The case has not been analysed yet.")
+        self.path, self.good = path, good if good and os.path.isfile(good) else ""
+        try:
+            old = self._all("SELECT value FROM about WHERE name = 'version'") != [(VERSION,)]
+        except sqlite3.Error:
+            old = True
+        if old:
+            raise ValueError("The case was read by an older version.")
+
+    def _all(self, sql, args=(), match=None):
+        db = sqlite3.connect("file:%s?mode=ro" % _url(self.path), uri=True)
+        try:
+            if self.good:
+                db.execute("ATTACH ? AS known", ("file:%s?mode=ro" % _url(self.good),))
+            if match:
+                end = time.monotonic() + self.SECONDS
+
+                def rx(text):
+                    if time.monotonic() > end:
+                        raise ValueError("late")
+                    return 1 if match.search(text or "") else 0
+                db.create_function("rx", 1, rx)
+            return db.execute(sql, args).fetchall()
+        except sqlite3.OperationalError as exc:
+            if match and "user-defined" in str(exc):
+                raise ValueError("The search with this pattern took longer than %d seconds. Choose a computer, a kind or a time as well." % self.SECONDS)
+            raise
+        finally:
+            db.close()
+
+    @staticmethod
+    def _row(r):
+        out = dict(zip(("record", "host", "time", "kind", "user", "file", "place", "text"), r[:8]))
+        out["record"] = "R%d" % r[0]
+        if not r[8]:
+            out["time_note"] = "The log names no time zone. Read as UTC."
+        return out
+
+    def _where(self, words=(), host="", kind="", after="", before="", user="", match=None, hide=False, like=0, numbers=None):
+        where, args = [], []
+        for w in words:
+            where.append("(r.text LIKE ? ESCAPE '\\' OR f.path LIKE ? ESCAPE '\\')")
+            args += ["%" + re.sub(r"([%_\\])", r"\\\1", w) + "%"] * 2
+        for col, v, op in (("r.host", host, "= ? COLLATE NOCASE"), ("r.kind", kind, "= ?"), ("r.time", after, ">= ?"), ("r.time", before, "<= ?")):
+            if v:
+                where.append("%s %s" % (col, op))
+                args.append(v)
+        if before and not after:
+            where.append("r.time != ''")
+        if user:
+            where.append("r.user LIKE ? ESCAPE '\\'")
+            args.append("%" + re.sub(r"([%_\\])", r"\\\1", user) + "%")
+        if numbers is not None:
+            where.append("r.id IN (%s)" % ",".join(str(int(n)) for n in numbers))
+        if like:                                        # the records folded into one line with this one
+            row = self._all("SELECT host, kind, label, file, substr(time,1,16) FROM records WHERE id = ?", [like])
+            if not row:
+                raise ValueError("There is no such record.")
+            where += ["r.host = ?", "r.kind = ?", "r.label = ?", "(r.label != '' OR r.file = ?)", "substr(r.time,1,16) = ?"]
+            args += list(row[0])
+            if row[0][4]:                               # the index on time finds them at once
+                where.append("r.time BETWEEN ? AND ?")
+                args += [row[0][4], row[0][4] + "~"]
+        if hide and self.good:
+            where.append("NOT (r.sha != '' AND r.sha IN (SELECT sha FROM known.good))")
+        if match:                                       # last: everything else is quicker
+            where.append("rx(r.text)")
+        return " WHERE " + " AND ".join(where) if where else "", args
+
+    def search(self, words=(), host="", kind="", after="", before="", limit=50, skip=0, **more):
+        """(number of hits, rows in order of time)"""
+        cond, args = self._where(words, host, kind, after, before, **more)
+        match = more.get("match")
+        total = self._all("SELECT count(*) FROM records r LEFT JOIN files f ON f.id = r.file" + cond, args, match)[0][0]
+        order = " ORDER BY r.time = '', r.time, r.id LIMIT ? OFFSET ?"
+        return total, [self._row(r) for r in self._all(_SHOW + cond + order, args + [limit, skip], match)]
+
+    def folded(self, words=(), host="", kind="", after="", before="", limit=50, skip=0, **more):
+        """Records of the same kind in the same minute as one line: (lines, records, rows). Each row says how many it stands for."""
+        cond, args = self._where(words, host, kind, after, before, **more)
+        match = more.get("match")
+        group = (" FROM records r LEFT JOIN files f ON f.id = r.file" + cond +
+                 " GROUP BY r.host, r.kind, r.label, CASE r.label WHEN '' THEN r.file ELSE 0 END, substr(r.time,1,16)")
+        lines, total = self._all("SELECT count(*), coalesce(sum(n), 0) FROM (SELECT count(*) AS n%s)" % group, args, match)[0]
+        rows = self._all("SELECT min(r.id), count(*), min(r.time), max(r.time), r.label%s ORDER BY min(r.time) = '', min(r.time), min(r.id) LIMIT ? OFFSET ?" % group, args + [limit, skip], match)
+        full = {r["record"]: r for r in self.get([r[0] for r in rows])}
+        out = []
+        for i, n, first, last, label in rows:
+            out.append(dict(full["R%d" % i], count=n, time=first, last=last, label=label))
+        return lines, total, out
+
+    def hidden(self, **what):
+        """How many records of known files a search leaves out."""
+        if not self.good:
+            return 0
+        what = {k: v for k, v in what.items() if k not in ("hide", "limit", "skip")}
+        cond, args = self._where(**what)
+        cond += (" AND " if cond else " WHERE ") + "r.sha != '' AND r.sha IN (SELECT sha FROM known.good)"
+        return self._all("SELECT count(*) FROM records r LEFT JOIN files f ON f.id = r.file" + cond, args, what.get("match"))[0][0]
+
+    def programs(self, host):
+        names = ("record", "seen", "pid", "parent", "parent_name", "name", "path", "command", "user", "started", "sha", "signed", "file")
+        return [dict(zip(names, r)) for r in self._all("SELECT p.record, p.seen, p.pid, p.parent, p.parent_name, p.name, p.path, p.command, p.user, p.started, p.sha, p.signed, f.path FROM programs p "
+                                                       "JOIN records r ON r.id = p.record LEFT JOIN files f ON f.id = r.file WHERE p.host = ? COLLATE NOCASE ORDER BY p.started, p.record", [host])]
+
+    def program_hosts(self):
+        return [r[0] for r in self._all("SELECT DISTINCT host FROM programs WHERE host != '' ORDER BY host")]
+
+    def sockets(self, host):
+        names = ("record", "pid", "name", "time", "src", "sport", "dst", "dport", "state", "file")
+        return [dict(zip(names, r)) for r in self._all("SELECT s.record, s.pid, s.name, s.time, s.src, s.sport, s.dst, s.dport, s.state, f.path FROM sockets s JOIN records r ON r.id = s.record LEFT JOIN files f ON f.id = r.file "
+                                                       "WHERE s.host = ? COLLATE NOCASE ORDER BY s.record", [host])]
+
+    def each(self):
+        """Every record once: (number, host, time, kind, text). For checks that look at everything."""
+        db = sqlite3.connect("file:%s?mode=ro" % _url(self.path), uri=True)
+        try:
+            for r in db.execute("SELECT id, host, time, kind, text FROM records"):
+                yield r
+        finally:
+            db.close()
+
+    def get(self, numbers, around=0):
+        """Records by number, with their neighbours in the same file when asked."""
+        out = []
+        for n in numbers:
+            row = self._all(_SHOW + " WHERE r.id = ?", [n])
+            if not row:
+                continue
+            if around:
+                f = self._all("SELECT file FROM records WHERE id = ?", [n])[0][0]
+                out += [self._row(r) for r in self._all(_SHOW + " WHERE r.file = ? AND r.id BETWEEN ? AND ? ORDER BY r.id", [f, n - around, n + around])]
+            else:
+                out.append(self._row(row[0]))
+        return out
+
+    def people(self):
+        """Every account name in the records, without the machine or domain in front of it."""
+        out = set()
+        for (u,) in self._all("SELECT DISTINCT user FROM records WHERE user != ''"):
+            name = u.split("\\")[-1].split("@")[0].strip()
+            if len(name) > 2 and re.search(r"[^\W\d]", name) and not re.match(r"S-1-\d|(LOCAL|NETWORK) SERVICE$|(DWM|UMFD)-\d+$", name):
+                out.add(name)
+        return out
+
+    def at(self, path, place, time=""):
+        """The records at one place of a file. With their time it is found at once, also in a file with a million lines."""
+        ids = self._all("SELECT id FROM files WHERE path = ?", [path])
+        if not ids:
+            return []
+        if time:
+            return [self._row(r) for r in self._all(_SHOW + " WHERE r.time = ? AND +r.file = ? AND r.pos = ?", [time, ids[0][0], place])]
+        return [self._row(r) for r in self._all(_SHOW + " WHERE r.file = ? AND r.pos = ?", [ids[0][0], place])]
+
+    def files(self, status=""):
+        return [dict(zip(("path", "host", "size", "kind", "status", "records", "reason"), r)) for r in self._all(
+            "SELECT path, host, size, kind, status, records, reason FROM files" + (" WHERE status = ?" if status else "") + " ORDER BY id", [status] if status else [])]
+
+    def kinds(self):
+        return [{"host": h, "kind": k, "records": n, "first": a or "", "last": b or ""} for h, k, n, a, b in self._all(
+            "SELECT host, kind, count(*), min(nullif(time,'')), max(nullif(time,'')) FROM records GROUP BY host, kind ORDER BY host, count(*) DESC")]
+
+
+def _url(path):
+    from urllib.request import pathname2url
+    return pathname2url(os.path.abspath(path))

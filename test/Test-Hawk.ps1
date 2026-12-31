@@ -39,7 +39,7 @@ try {
 
     Import-Module (Join-Path $Root 'Scripts\Infrastructure\Hawk_Analyst.psm1') -Force
     $native = @{ s1 = Get-HawkSummary $old; s2 = Get-HawkSummary $new; c = Compare-HawkCase $old $new }
-    $questions = 'What starts after a restart?', 'What should I do next?', 'Is it serious?', 'Which NIST controls?', 'When did it begin?', 'Tell me about lsass', 'Is there ransomware?', 'zzz unknown'
+    $questions = 'What starts after a restart?', 'What should I do next?', 'Is it serious?', 'Which NIST controls?', 'When did it begin?', 'Tell me about lsass', 'Is there ransomware?', 'zzz unknown', 'What was done to the backups, and when?', 'Which account was made?', 'What left the network, and where did it connect to?', 'Why is the entropy high?', 'Which machine is clean?', 'What does LSASS mean?', 'Which program comes back?'
     foreach ($q in $questions) { $native["q:$q"] = Get-HawkAnswer $q $new }
     Assert 'summary names the attack' ($native.s2 -match 'strong signs of an attack') $native.s2
     Assert 'the date is that of the collection, not of the analysis' ($native.c -match '2026-12-01T10' -and $native.c -notmatch '2026-12-09')
@@ -65,6 +65,16 @@ try {
         $rpc = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"case_summary","arguments":{"path":"new"}}}'
         $mcp = ($rpc | & $py -I $core mcp --root $tmp) -join "`n"
         Assert 'MCP server answers with masked data' ($mcp -match 'next_steps' -and -not $mcp.Contains('REPORT-IOC-PC')) $mcp
+        $caseDir = Join-Path $tmp 'whole-case'
+        $null = New-Item -ItemType Directory $caseDir
+        Set-Content (Join-Path $caseDir 'firewall.log') 'Dec  1 09:00:00 fw01 ALLOW TCP 10.20.30.40:44120 -> 203.0.113.50:443 bytes=2147483000' -Encoding ascii
+        $read = (& $py -I $core case $caseDir --no-rules) -join "`n"
+        Assert 'a case is read and the large transfer is found' ($read -match '2 GB went from 10\.20\.30\.40' -and $read -match '(FLOW-\d+)') $read
+        $id = [regex]::Match($read, 'FLOW-\d+').Value
+        $none = (& $py -I $core result $caseDir) -join "`n"
+        $null = & $py -I $core review $caseDir --approve $id --by 'Test Analyst'
+        $one = (& $py -I $core result $caseDir) -join "`n"
+        Assert 'only an approved finding is in the case result' ($none -match 'Nothing has been approved yet' -and $one.Contains($id) -and $one -match 'Test Analyst') $one
     } else { Write-Host '  [SKIP] Python not found: agreement, AI preview and MCP not tested' -ForegroundColor Yellow }
 
     # Reports: right computer, evidence kept when its name contains "report"/"ioc", HTML escaped.

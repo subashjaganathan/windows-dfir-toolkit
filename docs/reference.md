@@ -308,7 +308,7 @@ Uses `netsh trace start capture=yes` with no explicit ETW providers. Specifying 
 | Running_Processes | All processes with parent PID, command line, hash, signature | Identify malicious processes, masquerading | Process injection, hollow processes, C2 agents |
 | Collect_Prefetch | All prefetch files with timestamps and hash | Prove execution of deleted files | Anti-forensics, deleted tool execution |
 | SRUM_PowerShell_History | SRUM database, PS command history, Windows Timeline | Long-term execution and network activity reconstruction | Slow and low attacks, historical C2 activity |
-| Program_History | Reads what other scripts copied: Amcache, ShimCache, SRUM network use, jump lists, the file table and the change journal | Prove that a program was there and what it sent, also after it was deleted | Deleted tools, large uploads, mass encryption |
+| Program_History | Reads what other scripts copied: Amcache, ShimCache, SRUM network use, jump lists, the file table and the change journal. Saves the times of all files, file changes and registry keys in `EventTimes_*` | Prove that a program was there and what it sent, also after it was deleted | Deleted tools, large uploads, mass encryption |
 | PS_Transcript_Collection | Full PowerShell session transcripts if transcription enabled | Complete record of every PS command during attack | All PS-based attacks with full output |
 
 ### File System (6 scripts)
@@ -1028,7 +1028,7 @@ and one for the evidence. Format both first as exFAT or NTFS. The script never f
 Write the Kit ID it shows on a label. `-GetMemoryTools` downloads WinPmem and AVML from their makers on your PC and
 accepts only the versions with the known SHA-256.
 
-**Use it.** Windows: double-click `START-WINDOWS.cmd`. Linux: `sudo bash /path/to/stick/start-linux.sh`.
+**Use it.** Windows: double-click `START-WINDOWS.cmd` (a window; `-Text` asks in the console). Linux: `sudo bash /path/to/stick/start-linux.sh`.
 The kit checks every one of its files, finds the evidence drive, asks for case, name and depth, collects, and checks
 itself again. It refuses to run when a file was changed, added or removed, and it refuses to save to a disk of the machine.
 

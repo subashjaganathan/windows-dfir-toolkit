@@ -11,6 +11,7 @@ The [README](../README.md) has the short version.
 - [Reading the results](#reading-the-results)
 - [Working with finished cases](#working-with-finished-cases)
 - [Community log rules](#community-log-rules)
+- [Collection window](#collection-window)
 - [USB kit](#usb-kit)
 - [Evidence handling](#evidence-handling)
 - [Limitations](#limitations)
@@ -161,6 +162,60 @@ The same commands read evidence from the [Linux DFIR Toolkit](https://github.com
 and reports from [Hawk Malware Scan](https://github.com/subashjaganathan/hawk-malware-scan), so a case with several
 kinds of machine can be handled in one place.
 
+### One case from many machines and logs
+
+Put everything that belongs to the case into one folder: the collections, and next to them logs from other systems such
+as a firewall, proxy, web server or mail gateway.
+
+```powershell
+.\hawk.ps1 case D:\Cases                            # 1. read every file once
+.\hawk.ps1 ui D:\Cases                              # 2. review the findings on a local page
+.\hawk.ps1 result D:\Cases -o result.docx           # 3. the case result, .html, .docx or .txt
+```
+
+**1. Read.** `case` opens the collections, the files they copied (also inside `.zip` and `.tar.gz`), and the other logs.
+It never changes the evidence. Everything it reads goes into the folder `Hawk_Case`: one searchable store of records,
+each with its file and place. It then says how many files it read and why the others were not read. From the records it
+looks for large transfers to the internet, machines that nobody collected, password guessing that worked, mass renaming
+of files, and attack patterns from the community rules. When two computers recorded the same connection, it compares
+their clocks. Add `--files` to list every file that was not read, `--zone fw01=+05:30` for a log without a time zone,
+`--clock fw01=+120` when a clock ran ahead, and `--days 90` for file times further back than 30 days.
+
+**2. Review.** Every finding waits until a person approves or rejects it. The page shows the source of each, takes your
+own findings, and searches the records. Without the page, use
+`.\hawk.ps1 review D:\Cases --approve C1,NET-001 --by "Your Name"`. Rejecting needs a reason.
+
+**Look for yourself.** The findings are only a start. The page, and the commands below, also help to look through
+everything by hand:
+
+| On the page | Command | What it does |
+|---|---|---|
+| Search records | `.\hawk.ps1 search D:\Cases powershell --host PC1` | Words, computer, kind, user, time and pattern. Records of one kind in the same minute can stand in one line |
+| A record, then "5 min around" | `.\hawk.ps1 search D:\Cases --around R12 --minutes 5` | Everything around that time, on every computer |
+| Program tree | `.\hawk.ps1 tree D:\Cases PC1` | Each program below the one that started it, with its connections |
+| Marks | `.\hawk.ps1 mark D:\Cases R12 --as report --note "..." --by "Your Name"` | Follow up, for the report, or normal, with a comment. "For the report" quotes the record in the case result |
+| Marks, "Read marks from a collection" | `.\hawk.ps1 mark D:\Cases --read Hawk_marks_PC1.json --by "Your Name"` | Takes over the marks that were saved in `OPEN-RESULT.html` |
+| Indicator check | `.\hawk.ps1 indicators D:\Cases --add list.txt` | Compares all records and the lists of all files with addresses, names, file names and hashes. Text, CSV or STIX 2 |
+| Known good files | `.\hawk.ps1 known D:\Cases --add clean-pc.csv` | A list of SHA-256 values that searches can leave out. Nothing is deleted, and the number of hidden records is shown |
+
+The indicator check has three answers: found, not found, and could not be checked. The third means that too little was
+collected to say so, for example when no list of all files exists. `--csv FILE` writes the result of a search, of the
+marks or of the check into a table.
+
+**3. Result.** Only approved findings go in, and the records you marked for the report. It answers four questions: how did they get in, are they still inside, what
+left the network, and from which date is it safe to restore. Then come the story in order of time, the computers, the
+clocks and what is not known. Each point has a label that is set by fixed rules, not by a person or an AI:
+
+| Label | Meaning |
+|---|---|
+| Confirmed | A record of the event itself, such as a log entry or a running program |
+| Likely | Several independent signs agree, or strong signs without a record of the event |
+| Possible | One indirect sign |
+| Not visible | The evidence that would show it is missing. No conclusion is drawn |
+
+`Hawk_Case` holds the content of the evidence in readable form. Protect it like the evidence. Your decisions are in
+`Hawk_Notes`; keep both with the case.
+
 ### Online features
 
 Nothing leaves the computer by default. These features do, and each has to be switched on:
@@ -176,9 +231,12 @@ so read the preview before using it on a sensitive case.
 
 ### Connecting an AI assistant (MCP)
 
-The toolkits include a read-only [MCP](https://modelcontextprotocol.io/) server. An assistant can list cases, read
-summaries and findings, compare collections and check logs against the rules. It cannot start a collection or change
-evidence. Add this to the configuration of your MCP client:
+The toolkits include an [MCP](https://modelcontextprotocol.io/) server. An assistant can list cases, read summaries and
+findings, compare collections and check logs against the rules. After `case` it can also search the single records, see
+the program tree, your marks and the result of the indicator check, and hand in suggestions. Each suggestion must quote its record word for word. The server checks the quote and refuses
+anything that is not in the evidence. What it accepts waits for your approval like any other finding. The assistant cannot
+start a collection, change evidence or approve anything. With `--read-only` it cannot hand in suggestions either. Add
+this to the configuration of your MCP client:
 
 ```json
 {
@@ -216,6 +274,21 @@ against 202), so run it as well when a case depends on event logs.
 
 Rules can only match what Windows recorded. Without process auditing or Sysmon, most of them have nothing to read.
 
+## Collection window
+
+`START-COLLECTION.cmd` (toolkit folder) and `START-WINDOWS.cmd` (USB kit) open the same window. It has three pages:
+
+1. **Set up.** Case number, your name, what to collect, where to save. The Windows drive and network drives are not
+   offered. The window warns if the disk belongs to the computer or is too small, and if rights are missing.
+2. **Collect.** The step that is running, the time, and the result of each finished step. "Stop after this step" ends
+   the collection in order: what was saved stays, and reports, evidence list and package are still written.
+3. **Result.** What was collected, what was not, why, and what to do. "Collect missing items" starts the second run.
+
+The window is part of Windows PowerShell (WPF). It installs nothing, needs no internet and only starts the collection,
+which runs in a second process. Like every program it changes the computer slightly; the collection log records that the
+window was used. The window needs a desktop. Over SSH, in a service or on Windows Server Core the same questions are asked
+as text. `-Text` always does that.
+
 ## USB kit
 
 The kit puts this toolkit and the memory tools on one stick for use on site. Prepare it on a clean
@@ -225,7 +298,7 @@ computer with two freshly formatted drives, one for the tools and one for the ev
 .\USB_Kit\Make-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\ -GetMemoryTools
 ```
 
-On the machine, run `START-WINDOWS.cmd`. The kit verifies its own files before
+On the machine, run `START-WINDOWS.cmd`. It opens a [window](#collection-window). The kit verifies its own files before
 and after the collection and does not run if any were changed, added or removed. Option 4 of its menu collects again
 what is missing from the last collection of that computer.
 

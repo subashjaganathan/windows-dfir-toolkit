@@ -18,8 +18,8 @@ connection is required.
 | Stage | What happens |
 |---|---|
 | 1. Collect | Evidence is taken in order of volatility, following NIST SP 800-86 and RFC 3227: connections, memory, running programs, event logs, then the disk. Locked files are read through a shadow copy |
-| 2. Analyse | Event logs are checked against more than 2,700 Sigma rules, and findings from different sources are linked and mapped to MITRE ATT&CK |
-| 3. Report | A collection report, an analysis report, a timeline and a list of indicators. Every evidence file has a SHA-256 value |
+| 2. Analyse | Event logs are checked against more than 2,700 Sigma rules, and findings from different sources are linked and mapped to MITRE ATT&CK. You approve what counts |
+| 3. Report | A collection report, an analysis report, a timeline and a list of indicators. Every evidence file has a SHA-256 value. `.\hawk.ps1 case` and `.\hawk.ps1 result` turn several machines and logs into [one story](docs/guide.md#one-case-from-many-machines-and-logs) |
 
 ## Requirements
 
@@ -31,7 +31,10 @@ Allow 2 GB of free space, or the size of the memory plus 10 GB for a memory imag
 1. Download the zip and `SHA256SUMS.txt` from the
    [releases page](https://github.com/subashjaganathan/windows-dfir-toolkit/releases) and compare the hash.
 2. Extract it to an external drive.
-3. Open PowerShell as administrator in that folder:
+3. Double-click `START-COLLECTION.cmd` and click Yes. A window asks for the case number, your name, what to collect
+   and where to save, then shows the progress and the result.
+
+   Or use the command line. Open PowerShell as administrator in that folder:
 
    ```powershell
    Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -39,7 +42,7 @@ Allow 2 GB of free space, or the size of the memory plus 10 GB for a memory imag
    .\Run_IR_Collection.ps1 -OutputPath "E:\IR-2026-001"
    ```
 
-4. Read `COLLECTION_REPORT_IR-2026-001.html` first, then `SUMMARY_IR-2026-001.txt`.
+4. Read `COLLECTION_REPORT_IR-2026-001.html` first, then open `OPEN-RESULT.html` to look at everything.
 
 ## Collection modes
 
@@ -57,6 +60,21 @@ Add `-DiskImage PhysicalDrive0` for an image of the whole disk.
 Each item is marked collected, partly, failed, skipped or not on this computer. For every gap the report gives the
 reason and what to do about it. If you supply [your own list of paths](Paths/README.md), each path gets a result too.
 
+## Look at everything that was collected
+
+When the collection is done, the evidence folder holds `OPEN-RESULT.html`. Double-click it. It opens in Edge, Chrome,
+Firefox or Safari, without internet, installation or server, and shows the facts as they were collected:
+
+- a timeline of everything that has a time: events, programs, files, registry keys, web pages, shortcuts
+- the programs that were running, each below the one that started it, with its connections
+- one page for each topic, such as users, services, autostart, network and all files, also deleted ones
+- a search over everything, and "what else happened" 1, 5 or 30 minutes around any line
+
+You can mark lines, write comments and save them. [The analysis](docs/guide.md#one-case-from-many-machines-and-logs)
+reads them in. The page and its folder `Hawk_View` belong together. They are made after the evidence was hashed and
+never change it. Open them on your own computer rather than on the one under investigation. Leave the page out with
+`-NoViewer` and make it later with `.\Build-Viewer.ps1 <folder>`.
+
 ## Files with passwords
 
 Files that hold passwords or keys, such as the SAM registry file or saved browser logins, are named in the report but
@@ -71,7 +89,7 @@ To work from a USB drive, prepare two empty drives on a clean computer: `E:` for
 .\USB_Kit\Make-UsbKit.ps1 -Target E:\ -EvidenceDrive F:\ -GetMemoryTools
 ```
 
-On the computer to be examined, start `START-WINDOWS.cmd`. The kit checks its own files before and after each
+On the computer to be examined, start `START-WINDOWS.cmd`. It opens the same window. The kit checks its own files before and after each
 collection. See the [guide](docs/guide.md#usb-kit).
 
 ## Limitations

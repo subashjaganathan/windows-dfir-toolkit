@@ -95,6 +95,16 @@ public class Hive {
         } else { if (d + (long)len > b.Length) return new byte[0]; Buffer.BlockCopy(b, d, r, 0, len); }
         return r;
     }
+    // Every key with the time of its last change. A key has one time, whatever value in it changed.
+    public int WriteTimes(string hive, StreamWriter w) {
+        int n = 0; var todo = new Stack<KeyValuePair<int, string>>(); todo.Push(new KeyValuePair<int, string>(Root, hive));
+        while (todo.Count > 0 && n < 5000000) {
+            var k = todo.Pop(); if (!IsKey(k.Key) || k.Value.Length > 4000) continue;
+            w.Write(LastWrite(k.Key) + "\t" + k.Value.Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ').Replace('\0', ' ') + "\n"); n++;
+            foreach (int s in SubKeys(k.Key)) todo.Push(new KeyValuePair<int, string>(s, k.Value + "\\" + Name(s)));
+        }
+        return n;
+    }
     public Dictionary<string, object> Values(int k) {
         var r = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         if (!IsKey(k)) return r;
@@ -258,7 +268,7 @@ public class Ntfs {
     void One(byte[] r, int rs, uint no, long since) {
         int uo = B.U16(r, 4), un = B.U16(r, 6);                       // put the saved sector ends back
         for (int i = 1; i < un && i * 512 <= rs; i++) { r[i * 512 - 2] = r[uo + 2 * i]; r[i * 512 - 1] = r[uo + 2 * i + 1]; }
-        if (B.I64(r, 32) != 0) return;                                // continuation of another record
+        if (B.I64(r, 32) != 0) { Continued(r, rs); return; }          // continuation of another record
         int flags = B.U16(r, 22); string name = null, url = null; uint parent = 0; byte space = 2;
         long sc = 0, sm = 0, nc = 0, size = 0;
         for (int o = B.U16(r, 20); o + 24 <= rs;) {
@@ -281,6 +291,131 @@ public class Ntfs {
         if ((flags & 2) != 0) { dirs[no] = new KeyValuePair<string, uint>(name, parent); return; }
         if (Math.Max(sc, nc) < since || Files.Count > 1000000 || !(Exec.Contains(Ext(name)) || Known.IsMatch(name))) return;
         Files.Add(new FileRow { Name = name, Parent = parent, Created = B.Time(sc), Modified = B.Time(sm), NameCreated = B.Time(nc), Deleted = (flags & 1) == 0, Size = size, FromUrl = url });
+    }
+
+    // ---- everything with a time, for the timeline ------------------------------------------
+    // Files in the "body" format of The Sleuth Kit, which mactime, Plaso and Hawk read:
+    //   0|name|number|kind|0|0|size|read|written|record changed|created   (seconds since 1970, UTC)
+    // Two dates of creation are kept by NTFS. Programs can set the first one freely; when the second
+    // one differs, it gets a line of its own with ($FILE_NAME) behind the name.
+    static long Unix(long ft) { return ft <= 116444736000000000L || ft > 200000000000000000L ? 0 : ft / 10000000L - 11644473600L; }
+    public static StreamWriter Packed(string path) { return new StreamWriter(new System.IO.Compression.GZipStream(new FileStream(path, FileMode.Create), System.IO.Compression.CompressionMode.Compress), new UTF8Encoding(false), 1 << 16); }
+    static string Line(string s) { return s.Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ').Replace('|', '/'); }
+    public int Listed, Nameless;
+    // After ReadMft, which learned the names of all folders.
+    public void WriteTimes(string mft, string drive, string target) {
+        using (var w = Packed(target))
+        using (var fs = new FileStream(mft, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20, FileOptions.SequentialScan)) {
+            byte[] head = new byte[64]; if (fs.Read(head, 0, 64) < 64) return;
+            int rs = (int)B.U32(head, 28); if (rs != 1024 && rs != 4096) rs = 1024;
+            fs.Position = 0; byte[] r = new byte[rs];
+            for (uint no = 0; ; no++) {
+                int got = 0; while (got < rs) { int n = fs.Read(r, got, rs - got); if (n <= 0) break; got += n; }
+                if (got < rs) break;
+                if (B.U32(r, 0) != 0x454C4946) continue;
+                try { TimesOf(r, rs, no, drive, w); } catch (ArgumentException) { } catch (IndexOutOfRangeException) { }
+            }
+        }
+    }
+    void TimesOf(byte[] r, int rs, uint no, string drive, StreamWriter w) {
+        int uo = B.U16(r, 4), un = B.U16(r, 6);
+        for (int i = 1; i < un && i * 512 <= rs; i++) { r[i * 512 - 2] = r[uo + 2 * i]; r[i * 512 - 1] = r[uo + 2 * i + 1]; }
+        if (B.I64(r, 32) != 0) return;
+        int flags = B.U16(r, 22); string name = null; uint parent = 0; byte space = 2; long size = 0; long[] a = new long[4], f = new long[4];
+        for (int o = B.U16(r, 20); o + 24 <= rs;) {
+            uint type = B.U32(r, o); int len = (int)B.U32(r, o + 4); if (type == 0xFFFFFFFF || len < 24 || o + len > rs) break;
+            bool resident = r[o + 8] == 0; int c = resident ? o + B.U16(r, o + 20) : 0;
+            if (type == 0x10 && resident) for (int i = 0; i < 4; i++) a[i] = Unix(B.I64(r, c + 8 * i));       // created, written, record changed, read
+            else if (type == 0x30 && resident) {
+                byte ns = r[c + 65];
+                if (name == null || (space == 2 && ns != 2)) {
+                    space = ns; name = Encoding.Unicode.GetString(r, c + 66, r[c + 64] * 2); parent = B.U32(r, c);
+                    for (int i = 0; i < 4; i++) f[i] = Unix(B.I64(r, c + 8 + 8 * i));
+                }
+            } else if (type == 0x80 && r[o + 9] == 0 && (resident || B.I64(r, o + 16) == 0)) size = resident ? B.U32(r, o + 16) : B.I64(r, o + 48);
+            o += len;
+        }
+        KeyValuePair<string, uint> more; long bytes; if (name == null && names.TryGetValue(no, out more)) { name = more.Key; parent = more.Value; }
+        if (name == null) { Nameless++; return; }
+        if (size == 0 && sizes.TryGetValue(no, out bytes)) size = bytes;
+        string full = Line(drive + Full(parent, name)), gone = (flags & 1) == 0 ? " (deleted)" : "", kind = (flags & 2) != 0 ? "d/d" : "r/r";
+        w.Write("0|" + full + gone + "|" + no + "|" + kind + "|0|0|" + size + "|" + a[3] + "|" + a[1] + "|" + a[2] + "|" + a[0] + "\n"); Listed++;
+        if (f[0] != 0 && Math.Abs(f[0] - a[0]) > 2) w.Write("0|" + full + " ($FILE_NAME)" + gone + "|" + no + "|" + kind + "|0|0|" + size + "|" + f[3] + "|" + f[1] + "|" + f[2] + "|" + f[0] + "\n");
+    }
+    // Every finished change in the journal: time, what, name, and the name before a rename.
+    public int ChangesListed;
+    public void WriteJournal(string path, string drive, string target) {
+        var old = new Dictionary<long, string>();
+        using (var w = Packed(target))
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20, FileOptions.SequentialScan)) {
+            w.Write("time\twhat\tpath\tpath_before\n");
+            byte[] b = new byte[4 << 20]; int have = 0, o = 0; bool end = false;
+            while (true) {
+                if (!end && have - o < 66000) {
+                    Buffer.BlockCopy(b, o, b, 0, have - o); have -= o; o = 0;
+                    while (have < b.Length) { int n = fs.Read(b, have, b.Length - have); if (n <= 0) { end = true; break; } have += n; }
+                }
+                if (o + 64 > have) break;
+                uint len = B.U32(b, o); int major = B.U16(b, o + 4);
+                if (len < 60 || len > 65536 || (major != 2 && major != 3) || o + len > have) { o += 8; continue; }
+                int x = major == 2 ? 0 : 16; long id = B.I64(b, o + 8), t = B.I64(b, o + 32 + x);
+                uint parent = B.U32(b, o + (major == 2 ? 16 : 24)), why = B.U32(b, o + 40 + x); int nl = B.U16(b, o + 56 + x), no = B.U16(b, o + 58 + x);
+                if (no + nl > len) { o += 8; continue; }
+                string name = Encoding.Unicode.GetString(b, o + no, nl); o += (int)((len + 7) & ~7u);
+                if ((why & 0x1000) != 0 && (why & 0x2000) == 0) { if (old.Count > 500000) old.Clear(); old[id] = Full(parent, name); }
+                if ((why & 0x80000000) == 0) continue;
+                var what = new List<string>(); string was = null;
+                if ((why & 0x100) != 0) what.Add("created");
+                if ((why & 0x2000) != 0 && old.TryGetValue(id, out was)) { what.Add("renamed"); old.Remove(id); } else if ((why & 0x2000) != 0) what.Add("renamed");
+                if ((why & 0x7) != 0) what.Add("written");
+                if ((why & 0x70) != 0) what.Add("extra stream written");
+                if ((why & 0x800) != 0) what.Add("permissions changed");
+                if ((why & 0x8000) != 0) what.Add("times or attributes changed");
+                if ((why & 0x200) != 0) what.Add("deleted");
+                if (what.Count == 0) continue;
+                w.Write(B.Time(t) + "\t" + string.Join(", ", what.ToArray()) + "\t" + Line(drive + Full(parent, name)) + "\t" + (was == null ? "" : Line(drive + was)) + "\n"); ChangesListed++;
+            }
+        }
+    }
+    // Without administrator rights there is no file table. Then the folders are walked the ordinary way, the
+    // places an attacker can write to first, until the time is over. Reading a folder changes no file.
+    public static int Walk(string drive, string target, int seconds, out string stopped) {
+        var clock = System.Diagnostics.Stopwatch.StartNew(); int n = 0; stopped = ""; var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        DateTime zero = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        using (var w = Packed(target)) {
+            foreach (string first in new[] { "\\Users", "\\ProgramData", "\\Windows\\Temp", "\\Windows\\Tasks", "\\Windows\\System32", "\\Program Files", "\\Program Files (x86)", "\\" }) {
+                var todo = new Stack<string>(); todo.Push(drive + first);
+                while (todo.Count > 0) {
+                    string dir = todo.Pop(); if (!done.Add(dir)) continue;
+                    if (clock.Elapsed.TotalSeconds > seconds) { stopped = dir; return n; }
+                    try {
+                        foreach (FileSystemInfo i in new DirectoryInfo(dir).EnumerateFileSystemInfos()) {
+                            bool folder = (i.Attributes & FileAttributes.Directory) != 0, link = (i.Attributes & FileAttributes.ReparsePoint) != 0;
+                            var f = i as FileInfo; string full = i.FullName;
+                            w.Write("0|" + Line(full) + "|0|" + (folder ? "d/d" : "r/r") + "|0|0|" + (f == null ? 0 : f.Length) + "|" + (long)(i.LastAccessTimeUtc - zero).TotalSeconds + "|" + (long)(i.LastWriteTimeUtc - zero).TotalSeconds + "|0|" + (long)(i.CreationTimeUtc - zero).TotalSeconds + "\n"); n++;
+                            if (folder && !link) todo.Push(full);
+                        }
+                    } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (System.Security.SecurityException) { } catch (ArgumentException) { }
+                }
+            }
+        }
+        return n;
+    }
+
+    // A file with many parts has its size or its name in a second record.
+    readonly Dictionary<uint, long> sizes = new Dictionary<uint, long>(); readonly Dictionary<uint, KeyValuePair<string, uint>> names = new Dictionary<uint, KeyValuePair<string, uint>>();
+    void Continued(byte[] r, int rs) {
+        uint owner = B.U32(r, 32);
+        for (int o = B.U16(r, 20); o + 24 <= rs;) {
+            uint type = B.U32(r, o); int len = (int)B.U32(r, o + 4); if (type == 0xFFFFFFFF || len < 24 || o + len > rs) break;
+            bool resident = r[o + 8] == 0; int c = resident ? o + B.U16(r, o + 20) : 0;
+            if (type == 0x80 && r[o + 9] == 0) { if (resident) sizes[owner] = B.U32(r, o + 16); else if (B.I64(r, o + 16) == 0) sizes[owner] = B.I64(r, o + 48); }
+            else if (type == 0x30 && resident && (r[c + 65] != 2 || !names.ContainsKey(owner))) {
+                var n = new KeyValuePair<string, uint>(Encoding.Unicode.GetString(r, c + 66, r[c + 64] * 2), B.U32(r, c)); names[owner] = n;
+                if ((B.U32(r, c + 56) & 0x10000000) != 0 && !dirs.ContainsKey(owner)) dirs[owner] = n;
+            }
+            o += len;
+        }
     }
 
     class Ren { public long T; public string Kind; public uint Parent; public string Name; }

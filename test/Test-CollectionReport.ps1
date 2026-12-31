@@ -76,6 +76,10 @@ try {
     Assert 'what was fine is not collected again' (($q.Items | Where-Object Id -eq 'DNS_Cache').From -eq 'first collection')
     Assert 'the case number is kept' ($q.ChainOfCustody.CaseNumber -eq $r.ChainOfCustody.CaseNumber) "($($q.ChainOfCustody.CaseNumber))"
     Assert 'the first evidence is unchanged' ((@(Get-ChildItem "$work\one" -File | Get-FileHash | ForEach-Object Hash) -join '') -eq $before)
+    New-Item -ItemType Directory -Force "$work\halt" | Out-Null; [IO.File]::WriteAllText("$work\halt\_stop", 'x')
+    $c = Run @('-OutputPath', "$work\halt", '-Phase', 'Network', '-CaseNumber', 'CASE 1')
+    $h = Read-CollectionReport "$work\halt"
+    Assert 'a stop on request is recorded and sealed' ($c -eq 2 -and (State $h 'DNS_Cache') -eq 'NotStarted' -and @(Get-ChildItem "$work\halt" -Filter 'Evidence_Manifest_*.json').Count -and -not (Test-Path "$work\halt\_stop")) "(exit $c, $(State $h 'DNS_Cache'))"
     Assert 'collecting into the sealed folder is refused' ((Run @('-Recollect', "$work\one", '-OutputPath', "$work\one")) -eq 1)
     Assert 'a folder without a report is refused' ((Run @('-Recollect', "$work\kit")) -eq 1)
     $other = (Get-ChildItem "$work\one" -Filter 'Collection_Report_*.json' | Where-Object Name -notlike '*.hash.json')[0]

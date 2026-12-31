@@ -202,7 +202,7 @@ function New-CollectionReport {
     $R = [PSCustomObject]@{
         BasePath = $BasePath; Case = $Case; Investigator = $Investigator; Mode = $Mode; Stamp = $Stamp; IsAdmin = $IsAdmin
         Started = [DateTime]::UtcNow; Items = [ordered]@{}; Progress = "$BasePath\_collection_progress.state"
-        Previous = $Previous; Facts = $null; Html = $null; Json = $null
+        Previous = $Previous; Facts = $null; Html = $null; Json = $null; Current = ''
     }
     $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
     $R.Facts = @{
@@ -231,6 +231,7 @@ function Get-TopNames([string]$Base) {
 function Start-CollectionStep {
     param($Report, [string]$Script)
     $i = $Report.Items[$Script]; $i.StartedUtc = [DateTime]::UtcNow.ToString('o'); $i.Attempts++
+    $Report.Current = $Script; Save-CollectionProgress $Report
     $global:Error.Clear()
     [PSCustomObject]@{ Item = $i; Before = Get-TopNames $Report.BasePath; Watch = [Diagnostics.Stopwatch]::StartNew() }
 }
@@ -312,7 +313,7 @@ function Stop-CollectionStep {
         'SQL_Server_Artifacts'      { if (-not $f.Sql) { 'SQL Server is not installed.' } }
     }
     if ($absent -and $i.Status -ne 'Failed') { $i.Status = 'NotHere'; $i.Reasons = @(New-Reason 'here' $absent '') }
-    Save-CollectionProgress $Report
+    $Report.Current = ''; Save-CollectionProgress $Report
     $i
 }
 
@@ -336,6 +337,7 @@ function ConvertTo-ReportObject($Report, [bool]$Complete) {
         ChainOfCustody = [PSCustomObject]@{ CaseNumber = $Report.Case; Investigator = $Report.Investigator; Hostname = $env:COMPUTERNAME; CollectedAt = $Report.Started.ToString('o'); ToolVersion = $Global:DFIR_ToolVersion; IsAdmin = $Report.IsAdmin }
         ArtifactType = 'CollectionReport'; Complete = $Complete; Mode = $Report.Mode
         FinishedAt = [DateTime]::UtcNow.ToString('o'); EarlierCollection = $(if ($Report.Previous) { $Report.Previous.Folder } else { $null })
+        Current = $Report.Current      # the step that runs now, for the start window
         Counts = $n; Limits = @($gaps | ForEach-Object { "Not collected: $($_.Name). $(@($_.Reasons | Where-Object { $_.Kind -eq 'fail' } | Select-Object -First 1).Text)" })
         Items = $items
     }
@@ -497,5 +499,5 @@ function Show-CollectionReport($Doc) {
     }
 }
 
-Export-ModuleMember -Function New-CollectionReport, Add-CollectionItem, Start-CollectionStep, Stop-CollectionStep, Test-CollectionRetry,
+Export-ModuleMember -Function New-CollectionReport, Add-CollectionItem, Start-CollectionStep, Stop-CollectionStep, Test-CollectionRetry, Save-CollectionProgress,
     Read-CollectionReport, Get-CollectionGap, Write-CollectionReport, Show-CollectionReport, Get-LogMeaning, Get-ArtifactReason, Get-CollectionStage

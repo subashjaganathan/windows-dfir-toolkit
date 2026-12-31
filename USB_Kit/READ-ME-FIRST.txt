@@ -6,7 +6,9 @@ BEFORE YOU START
   - Connect the tools stick with write protection ON, and the evidence drive.
 
 WINDOWS
-  Double-click START-WINDOWS.cmd and click Yes.
+  Double-click START-WINDOWS.cmd and click Yes. A window opens. Enter the case number and your
+  name, choose what to collect and where to save, and click "Start collection".
+  Without a desktop, or if you prefer text:  START-WINDOWS.cmd -Text
 
 LINUX
   Open a terminal and type (use the path where the stick appears):
@@ -18,7 +20,7 @@ LINUX
       sudo mount /dev/sdY1 /mnt/evidence
       sudo bash /mnt/kit/start-linux.sh
 
-CHOOSE
+CHOOSE (the window has the same five choices)
   1  quick first look
   2  full
   3  full with a copy of the memory: best when malware may be running
@@ -29,12 +31,13 @@ CHOOSE
 
 BEFORE YOU LEAVE
   Open COLLECTION_REPORT_... in the evidence folder. It says what is missing, why, and what to do.
-  Fix the cause and start the kit again with option 4.
+  The last page of the window shows the same. Fix the cause and collect the missing items (option 4).
 
 THE KIT ID
   It must be the same as on the label. If it differs, or the kit says it was changed, stop.
 
 AFTERWARDS, ON YOUR OWN PC
   1  Run Check-UsbKit.ps1 from your own copy of the toolkit, not from the stick.
-  2  Open evidence only after that, best in a virtual machine.
+  2  Open evidence only after that, best in a virtual machine. OPEN-RESULT.html in the evidence
+     folder shows everything that was collected. It needs no internet and no installation.
   3  Format the stick and make the kit again before the next client.

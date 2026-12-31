@@ -386,7 +386,7 @@ def read_audit(lines):
             args = [ex[k] for k in sorted((k for k in ex if re.fullmatch(r"a\d+", k)), key=lambda k: int(k[1:]))]
             out.append(("process_creation", {"CommandLine": " ".join(args), "Image": (sc or {}).get("exe") or (args[0] if args else ""),
                                              "User": (sc or {}).get("UID", "") or (sc or {}).get("uid", ""), "CurrentDirectory": group.get("CWD", {}).get("cwd", ""),
-                                             "LogonId": (sc or {}).get("auid", ""), "_time": ex["_time"], "Computer": ex.get("node", "")}))
+                                             "LogonId": (sc or {}).get("auid", ""), "ProcessId": (sc or {}).get("pid", ""), "ParentProcessId": (sc or {}).get("ppid", ""), "_time": ex["_time"], "Computer": ex.get("node", "")}))
         for p in group.get("PATHS", []):
             if p.get("nametype") == "CREATE":
                 out.append(("file_event", {"TargetFilename": p.get("name", ""), "Image": (sc or {}).get("exe", ""), "_time": p["_time"], "Computer": p.get("node", "")}))

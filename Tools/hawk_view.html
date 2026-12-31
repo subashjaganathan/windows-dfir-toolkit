@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'sha256-Ku31SRBycrcWONYzEsc+J/SEocta2AQPWwxzPPUIvMU='; style-src 'sha256-SLAtZUBOHRqPyvfwRaqUhj0DLHQBPA968Yt0vhW9Nk8='; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hawk collection</title>
+<style>
+:root{color-scheme:light;--bg:#f3f5f9;--panel:#fff;--soft:#f7f9fc;--ink:#14213a;--mut:#526078;--line:#dde3ec;--firm:#c3ccda;--go:#0b5cad;--goink:#fff;--pick:#e5effa;--rail:#0a1731;--railon:#1b3057;--shade:#0a173133;
+--critical:#b3261e;--high:#b14a08;--medium:#806000;--low:#3a6b16;--info:#526078;--criticalbg:#b3261e;--highbg:#e0701a;--mediumbg:#f3c944;--lowbg:#a9cf85;--infobg:#c9d2df;--criticalfg:#fff;--pillfg:#1c1405;--ok:#2c6a14}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0b1324;--panel:#131e34;--soft:#182540;--ink:#e8eef9;--mut:#a3b1c9;--line:#263553;--firm:#3b4d72;--go:#6bbcff;--goink:#08152c;--pick:#1b3158;--rail:#070e1d;--railon:#1b2e52;--shade:#0009;
+--critical:#ff9c90;--high:#ffb27a;--medium:#f5d469;--low:#a8d983;--info:#a3b1c9;--criticalbg:#d5433a;--highbg:#ee8636;--ok:#9fdc7d}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0b1324;--panel:#131e34;--soft:#182540;--ink:#e8eef9;--mut:#a3b1c9;--line:#263553;--firm:#3b4d72;--go:#6bbcff;--goink:#08152c;--pick:#1b3158;--rail:#070e1d;--railon:#1b2e52;--shade:#0009;
+--critical:#ff9c90;--high:#ffb27a;--medium:#f5d469;--low:#a8d983;--info:#a3b1c9;--criticalbg:#d5433a;--highbg:#ee8636;--ok:#9fdc7d}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Roboto,sans-serif}
+.num,td,.mono{font-variant-numeric:tabular-nums}.mono,code{font-family:"Cascadia Mono",Consolas,ui-monospace,"DejaVu Sans Mono",monospace;font-size:12.5px}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+a{color:var(--go)}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+
+/* frame */
+#bar{position:fixed;inset:0 0 auto 0;height:52px;z-index:5;background:var(--rail);color:#eef3fc;display:flex;align-items:center;gap:14px;padding:0 16px}
+#bar .brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:16px;width:208px;color:inherit;text-decoration:none}#bar .brand svg{width:26px;height:26px;stroke:none;fill:#5cb8ff}
+#bar form{flex:1 1 200px;max-width:560px;position:relative}#bar form svg{position:absolute;left:10px;top:7px;color:#a9b8d3;width:18px;height:18px}
+#bar input{height:32px;width:100%;border:1px solid #33486f;border-radius:4px;background:#14254a;color:#eef3fc;padding:0 10px}#bar form input{padding-left:36px}#bar input::placeholder{color:#a9b8d3}
+#bar .who{width:210px;margin-left:auto}#bar button{background:none;border:0;color:inherit;padding:6px;min-height:32px;display:flex;gap:6px;align-items:center;border-radius:4px}#bar button:hover{background:#1b3057}#menu{display:none!important}
+#rail{position:fixed;inset:52px auto 0 0;width:224px;background:var(--rail);color:#c5d1e6;overflow-y:auto;padding:10px 8px;display:flex;flex-direction:column;gap:2px;z-index:4}
+#rail h2{font-size:12px;font-weight:600;color:#8fa2c4;margin:16px 10px 4px}#rail h2:first-child{margin-top:4px}
+#rail a{display:flex;align-items:center;gap:11px;color:inherit;text-decoration:none;padding:7px 10px;border-radius:4px;min-height:36px}#rail a:hover{background:#13254a;color:#fff}#rail a[aria-current=page]{background:var(--railon);color:#fff;font-weight:600}
+#rail a[aria-current=page] svg{color:#6bbcff}#rail i{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;background:#2b4371;color:#fff;border-radius:9px;padding:0 7px;line-height:18px}
+#rail p{margin:auto 10px 4px;padding-top:18px;font-size:12px;color:#8fa2c4;overflow-wrap:anywhere;width:auto;align-self:stretch}
+main{margin:52px 0 0 224px;padding:20px 24px 60px;max-width:1640px}
+#msg{position:fixed;left:50%;transform:translateX(-50%);top:62px;z-index:20;max-width:min(680px,92vw);background:#14213a;color:#f3f6fc;border:1px solid #3b4d72;padding:10px 16px;border-radius:6px;box-shadow:0 8px 30px var(--shade)}
+
+/* text and controls */
+h1{font-size:22px;line-height:1.3;font-weight:600;margin:0;text-wrap:balance}h2{font-size:16px;font-weight:600;margin:0}h3{font-size:14px;font-weight:600;margin:0 0 4px}
+p{margin:0 0 8px;max-width:80ch}.mut{color:var(--mut)}.small{font-size:12.5px}
+.head{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-start;margin-bottom:16px}.head>div:first-child{flex:1 1 380px}.head p{margin:3px 0 0}.crumb{font-size:12.5px;margin-bottom:4px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--firm);border-radius:4px;min-height:32px;padding:4px 14px;cursor:pointer;font-weight:600}button:hover{border-color:var(--go);color:var(--go)}
+button.main{background:var(--go);border-color:var(--go);color:var(--goink)}button.main:hover{filter:brightness(1.1);color:var(--goink)}button.plain{border-color:transparent;background:none;color:var(--go);padding:4px 8px}button:disabled{opacity:.5;cursor:default}
+main select,main input[type=text],main input[type=search],main textarea,#side select,#side input,#side textarea{background:var(--panel);border:1px solid var(--firm);border-radius:4px;min-height:32px;padding:4px 10px;width:100%}
+textarea{min-height:72px;resize:vertical}input[type=checkbox]{width:16px!important;height:16px;min-height:0!important;margin:0;vertical-align:-3px;accent-color:var(--go)}
+label{display:block;margin:10px 0;font-weight:600}label>input,label>select,label>textarea{font-weight:400;margin-top:4px}label.in{display:flex;align-items:center;gap:7px;margin:0;font-weight:400;white-space:nowrap}label.in>input{margin:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.grow{flex:1 1 220px}.push{margin-left:auto}
+ol,ul{padding-left:22px;margin:6px 0 10px}li{margin:5px 0;max-width:90ch;overflow-wrap:anywhere}
+
+/* panels */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;margin-bottom:16px}.panel>.cap{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}.panel>.cap h2{margin-right:auto}.pad{padding:14px 16px}
+.cols{display:grid;gap:16px;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start}.two{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.two>.panel{margin:0}
+.tiles{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));background:var(--panel);border:1px solid var(--line);border-radius:6px;margin-bottom:16px;overflow:hidden}
+.tiles button{display:block;border:0;border-right:1px solid var(--line);border-radius:0;text-align:left;padding:12px 16px;font-weight:400;background:none;color:var(--ink)}.tiles button:last-child{border-right:0}.tiles button:hover{background:var(--soft);color:var(--ink)}.tiles b{display:block;font-size:28px;line-height:1.2;font-weight:600}.tiles .critical b{color:var(--critical)}.tiles .high b{color:var(--high)}.tiles .medium b{color:var(--medium)}.tiles .low b{color:var(--low)}
+.pill{display:inline-block;min-width:62px;text-align:center;border-radius:3px;font-size:12px;font-weight:600;line-height:20px;padding:0 8px;color:var(--pillfg);white-space:nowrap}
+.pill.critical{background:var(--criticalbg);color:var(--criticalfg)}.pill.high{background:var(--highbg)}.pill.medium{background:var(--mediumbg)}.pill.low{background:var(--lowbg)}.pill.info{background:var(--infobg)}
+.tag{display:inline-flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap}.tag::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}.tag.approved,.tag.read{color:var(--ok)}.tag.waiting,.tag.part{color:var(--medium)}
+
+/* tables */
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th{position:sticky;top:0;text-align:left;font-size:12.5px;font-weight:600;color:var(--mut);background:var(--soft);border-bottom:1px solid var(--line);padding:0 12px;height:34px;white-space:nowrap}th button{border:0;background:none;padding:0;min-height:30px;color:inherit;font-size:inherit}th[aria-sort] button::after{content:" \2193"}th[aria-sort=ascending] button::after{content:" \2191"}
+td{border-bottom:1px solid var(--line);padding:8px 12px;vertical-align:top;overflow-wrap:anywhere}tr:last-child td{border-bottom:0}tbody tr.go{cursor:pointer}tbody tr.go:hover{background:var(--soft)}tbody tr.on{background:var(--pick)}
+td.fit,th.fit{width:1%;white-space:nowrap;overflow-wrap:normal}td .link{border:0;background:none;padding:0;min-height:0;text-align:left;color:inherit;font-weight:600}td .link:hover{color:var(--go);text-decoration:underline}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{font-weight:400;border-radius:4px;padding:3px 11px}.chips button[aria-pressed=true]{background:var(--pick);border-color:var(--go);color:var(--ink);font-weight:600}
+.bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--pick);padding:8px 16px;border-bottom:1px solid var(--line)}
+.none{padding:34px 16px;text-align:center;color:var(--mut)}.none p{margin:0 auto 10px}
+
+/* tabs */
+.tabs{display:flex;flex-wrap:wrap;gap:0 4px;border-bottom:1px solid var(--line);margin:0 0 16px}.tabs button{border:0;background:none;border-radius:0;padding:8px 12px;font-weight:400;border-bottom:3px solid transparent;margin-bottom:-1px}.tabs button[aria-selected=true]{font-weight:600;border-bottom-color:var(--go);color:var(--ink)}
+
+
+
+/* side panel */
+#side{position:fixed;inset:52px 0 0 auto;width:min(620px,100vw);background:var(--panel);border-left:1px solid var(--firm);box-shadow:-10px 0 34px var(--shade);z-index:6;display:flex;flex-direction:column}#side header{padding:14px 18px 12px;border-bottom:1px solid var(--line)}#side header h2{font-size:17px;line-height:1.35;margin-top:8px;overflow-wrap:anywhere}#side .body{overflow-y:auto;padding:14px 18px;flex:1}#side footer{border-top:1px solid var(--line);padding:12px 18px;background:var(--soft)}#side .body section{margin-bottom:18px}
+#side header button,.icon{padding:4px 7px;min-height:30px}
+dl{display:grid;grid-template-columns:120px minmax(0,1fr);gap:5px 12px;margin:0}dt{color:var(--mut)}dd{margin:0;overflow-wrap:anywhere}
+.src{border:1px solid var(--line);border-radius:4px;margin:8px 0;background:var(--soft)}.src p{margin:0;padding:6px 10px;max-width:none}.src pre{margin:0;border-top:1px solid var(--line);border-radius:0;padding:8px 10px;background:none;max-height:180px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:12px 14px;margin:10px 0;font:inherit;max-height:70vh;overflow-y:auto}pre.code,.src pre{font:12.5px/1.5 "Cascadia Mono",Consolas,ui-monospace,monospace}.src pre{border-width:1px 0 0}
+@media(max-width:1180px){.cols{grid-template-columns:minmax(0,1fr)}.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}.tiles button{border-bottom:1px solid var(--line)}.tiles button:last-child{grid-column:span 2}}
+@media(max-width:900px){#menu{display:flex!important}#rail{display:none}#rail.open{display:flex;box-shadow:12px 0 30px var(--shade)}main{margin-left:0;padding:16px 14px 60px}#bar{gap:8px;padding:0 8px}#bar .brand{width:auto}#bar .brand span{display:none}#bar .who{width:120px}.two{grid-template-columns:minmax(0,1fr)}.opt{display:none}#side{inset:52px 0 0 0;width:auto}}
+@media(max-width:520px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#theme span{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.filters{display:grid;grid-template-columns:minmax(220px,2fr) repeat(3,minmax(140px,1fr));gap:10px 12px;align-items:end}.filters label{margin:0}.under{margin-top:12px}
+.times{display:inline-block;background:var(--pick);border-radius:9px;padding:0 8px;font-size:12px;font-weight:600;margin-right:8px;line-height:18px}.clip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.times+.clip{display:inline}.tag.bad{color:var(--critical)}
+.tree{padding:6px 0}.leaf{display:grid;grid-template-columns:minmax(240px,1.1fr) 70px 170px minmax(160px,2fr) 100px;gap:10px;padding:4px 16px;align-items:start;border-bottom:1px solid var(--line)}.leaf.top{color:var(--mut);font-size:12.5px;font-weight:600;background:var(--soft)}
+.leaf:not(.top){cursor:pointer}.leaf:not(.top):hover{background:var(--soft)}.leaf>*{overflow-wrap:anywhere}.leaf .nm{display:flex;gap:4px}.leaf .nm button{min-height:0;padding:0 5px;border:0;background:none}.leaf .nm>button,.leaf .nm>i{width:22px;flex:none}.leaf .link{color:inherit;text-align:left}.leaf .link:hover{color:var(--go);text-decoration:underline}
+.leaf .cmd{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+@media(max-width:1180px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.leaf{grid-template-columns:minmax(0,1fr) 70px}.leaf>:nth-child(n+3){display:none}}@media(max-width:620px){.filters{grid-template-columns:minmax(0,1fr)}}
+/* this page */
+.rows td{padding:7px 12px}.rows .t{width:176px;white-space:nowrap}.rows .k{width:190px}.rows .x{overflow-wrap:anywhere}.rows .x b{font-weight:600}.rows .n{display:inline-block;background:var(--pick);border-radius:9px;padding:0 8px;font-size:12px;font-weight:600;margin-right:8px;line-height:18px}
+.rows .x span.c{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.dotm::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--go);margin-right:7px}
+.bars{display:flex;align-items:flex-end;gap:1px;height:76px;padding:0 16px}.bars button{flex:1 1 0;min-height:0;height:100%;padding:0;border:0;border-radius:0;background:none;display:flex;align-items:flex-end}.bars button i{display:block;width:100%;background:var(--go);min-height:1px;opacity:.75}.bars button:hover i{opacity:1}.ends{display:flex;justify-content:space-between;padding:4px 16px 10px;font-size:12px;color:var(--mut)}
+.filters{display:grid;grid-template-columns:minmax(220px,2fr) repeat(3,minmax(140px,1fr));gap:10px 12px;align-items:end}.filters label{margin:0}.pager{display:flex;gap:8px;align-items:center;padding:10px 16px;border-top:1px solid var(--line)}
+.split{display:grid;grid-template-columns:270px minmax(0,1fr);gap:16px;align-items:start}.list{max-height:calc(100vh - 190px);overflow-y:auto;padding:6px}.list h3{padding:10px 10px 4px;font-size:12.5px;color:var(--mut)}.list button{display:flex;width:100%;gap:8px;text-align:left;font-weight:400;border-color:transparent;background:none;padding:6px 10px}.list button span{flex:1}.list button i{font-style:normal;color:var(--mut)}.list button:hover{background:var(--soft)}.list button[aria-current=true]{background:var(--pick);font-weight:600;color:var(--ink)}
+.facts{grid-template-columns:150px minmax(0,1fr)}.cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));margin-bottom:16px}.cards button{text-align:left;padding:13px 15px;border-color:var(--line);border-radius:6px;font-weight:400}.cards button b{display:block;font-size:20px;line-height:1.3}.cards button strong{display:block;font-weight:600}
+.tree{padding:6px 0}.leaf{display:grid;grid-template-columns:minmax(240px,1.1fr) 70px 170px minmax(160px,2fr) 90px;gap:10px;padding:4px 16px;align-items:start;border-bottom:1px solid var(--line)}.leaf.top{color:var(--mut);font-size:12.5px;font-weight:600;background:var(--soft)}.leaf:not(.top){cursor:pointer}.leaf:not(.top):hover{background:var(--soft)}.leaf>*{overflow-wrap:anywhere}.leaf .nm{display:flex;gap:4px}.leaf .nm button{min-height:0;padding:0 5px;border:0;background:none;width:22px;flex:none}.leaf .nm span{flex:1}.leaf .cmd{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bar2{height:3px;background:var(--line);margin:0}.bar2 i{display:block;height:100%;background:var(--go);width:0}td.cell{max-width:420px}td.cell>span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+@media(max-width:1180px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.split{grid-template-columns:minmax(0,1fr)}.list{max-height:240px}.leaf{grid-template-columns:minmax(0,1fr) 70px}.leaf>:nth-child(n+3){display:none}}
+@media(max-width:620px){.filters{grid-template-columns:minmax(0,1fr)}.rows .k{display:none}.rows .t{width:96px;white-space:normal}}
+.two{margin-bottom:16px}
+</style>
+</head>
+<body>
+<template id="icons">
+<svg data-n="hawk" viewBox="0 0 26 26"><path d="M2 5c6 .4 9.600 2.600 11 6.500C14.400 7.600 18 5.400 24 5c-1 6-4 9.500-8 11l-3 6-3-6C6 14.500 3 11 2 5z"/></svg>
+<svg data-n="overview" viewBox="0 0 20 20"><path d="M3 3h6v8H3zM11 3h6v5h-6zM11 11h6v6h-6zM3 14h6v3H3z"/></svg>
+<svg data-n="findings" viewBox="0 0 20 20"><path d="M10 3l8 14H2zM10 8.500v4M10 14.700v.1"/></svg>
+<svg data-n="timeline" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6v4.200l2.800 1.800"/></svg>
+<svg data-n="attack" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM3 8h14M7.700 4v12M12.300 4v12"/></svg>
+<svg data-n="computers" viewBox="0 0 20 20"><path d="M2.500 4h15v9.500h-15zM7 17h6M10 13.500V17"/></svg>
+<svg data-n="records" viewBox="0 0 20 20"><path d="M8.700 14.500a5.800 5.800 0 1 0 0-11.600 5.800 5.800 0 0 0 0 11.600zM13 13l4.300 4.300"/></svg>
+<svg data-n="programs" viewBox="0 0 20 20"><path d="M3 3h5v4H3zM12 8h5v4h-5zM12 14h5v4h-5zM5.500 7v9H12M5.500 10H12"/></svg>
+<svg data-n="marks" viewBox="0 0 20 20"><path d="M5.500 3h9v14L10 13.500 5.500 17z"/></svg>
+<svg data-n="indicators" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 12.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM10 1v4M10 15v4M1 10h4M15 10h4"/></svg>
+<svg data-n="evidence" viewBox="0 0 20 20"><path d="M2.500 5h5l1.800 2h8.200v9h-15z"/></svg>
+<svg data-n="result" viewBox="0 0 20 20"><path d="M4.500 2.500h8l3 3v12h-11zM7 11l2 2 4-4.500"/></svg>
+<svg data-n="scan" viewBox="0 0 20 20"><path d="M10 2.500l6.500 2.300v5c0 3.800-2.700 6.600-6.500 7.700-3.800-1.100-6.500-3.900-6.500-7.700v-5z"/></svg>
+<svg data-n="compare" viewBox="0 0 20 20"><path d="M3 7h12l-3-3M17 13H5l3 3"/></svg>
+<svg data-n="collect" viewBox="0 0 20 20"><path d="M10 3v9M6.500 8.800L10 12.300l3.500-3.500M3 13.500V17h14v-3.500"/></svg>
+<svg data-n="menu" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+<svg data-n="close" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg>
+<svg data-n="up" viewBox="0 0 20 20"><path d="M5 12.500l5-5 5 5"/></svg>
+<svg data-n="down" viewBox="0 0 20 20"><path d="M5 7.500l5 5 5-5"/></svg>
+<svg data-n="theme" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14zM10 17a7 7 0 1 1 0-14"/></svg>
+<svg data-n="accounts" viewBox="0 0 20 20"><path d="M10 9.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 17c.3-3.600 2.600-5.500 6-5.500s5.700 1.900 6 5.500"/></svg>
+<svg data-n="web" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM3 10h14M10 3c5 4.500 5 9.500 0 14M10 3c-5 4.500-5 9.500 0 14"/></svg>
+<svg data-n="marks" viewBox="0 0 20 20"><path d="M5.500 3h9v14L10 13.500 5.500 17z"/></svg>
+</template>
+<div id="bar"></div>
+<nav id="rail" aria-label="Main menu"></nav>
+<main id="app"><p>Loading…</p></main>
+<aside id="side" aria-label="Details" hidden></aside>
+<div id="msg" role="status" hidden></div>
+<script>
+"use strict";
+// The data files call these two. All evidence is untrusted: it only ever becomes text, never markup.
+let DATA = null;
+const waiting = new Map(), packed = new Map(), opened = new Map();
+function HAWK_INDEX(d) { DATA = d; }
+function HAWK_PART(name, text) { const w = waiting.get(name); if (w) { waiting.delete(name); w(text); } }
+document.addEventListener("DOMContentLoaded", () => {
+const $ = id => document.getElementById(id), app = $("app"), side = $("side"), rail = $("rail"), msg = $("msg");
+const h = (tag, props, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "text") e.textContent = v;
+    else if (k === "value") e.value = v;
+    else if (k === "checked") e.checked = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat(3)) if (c !== null && c !== undefined && c !== false && c !== "") e.append(c.nodeType ? c : String(c));
+  return e;
+};
+const icon = n => { const s = $("icons").content.querySelector(`[data-n=${n}]`).cloneNode(true); s.setAttribute("aria-hidden", "true"); return s; };
+const put = (at, ...kids) => { at.replaceChildren(...kids.flat(3).filter(x => x)); return at; };
+let timer = 0;
+const say = t => { msg.textContent = t; msg.hidden = false; clearTimeout(timer); timer = setTimeout(() => { msg.hidden = true; }, 6000); };
+const n0 = v => Number(v || 0).toLocaleString("en-US");
+const many = (n, one, more) => `${n0(n)} ${n === 1 ? one : more || one + "s"}`;
+const when = t => t ? String(t).replace("T", " ").replace(/(\.\d+)?(Z|\+00:00)?$/, "") : "";
+const stamp = s => s ? new Date(s * 1000).toISOString().slice(0, 19).replace("T", " ") : "";
+const bytes = b => { b = Number(b) || 0; let i = 0; for (; b >= 1024 && i < 4; i++) b /= 1024; return `${i && b < 10 ? b.toFixed(1) : Math.round(b)} ${["bytes", "KB", "MB", "GB", "TB"][i]}`; };
+const none = (t, more) => h("div", { class: "none" }, h("p", { text: t }), more);
+if (!DATA) { put(app, none("The data of this page is missing.", h("p", { text: "Keep this file and the folder Hawk_View together, and open it again." }))); return; }
+if (!window.DecompressionStream) { put(app, none("This browser is too old for this page.", h("p", { text: "Open it with a current version of Edge, Chrome, Firefox or Safari, best on your own computer." }))); return; }
+
+// ---- names --------------------------------------------------------------------------------------
+const GROUPS = { system: "System", programs: "Programs", network: "Network", accounts: "Users and sign-ins", autostart: "Autostart", files: "Files and folders", logs: "Logs", browser: "Browser and apps", security: "Security software", points: "Points noticed", collection: "About the collection" };
+const NAMES = {};
+const names = (group, text) => { for (const p of text.split("|")) { const [k, t] = p.split("="); NAMES[k.toLowerCase()] = [group, t || k.replace(/_/g, " ").replace(/\B[A-Z](?=[a-z])/g, c => c.toLowerCase())]; } };
+names("system", "System_Info=System|system_info=System|Live_State.Clock=Clock|Live_State.Drivers=Drivers|Patch_Level=Updates installed|TPM_SecureBoot=Secure start|Backup_VSS=Backups and shadow copies|Pagefile_Hiberfil=Page and sleep files|Certificate_Store=Certificates|GPO_Cache=Group policy|WSL_HyperV=Linux and virtual machines|USB_Devices=USB devices|kernel=Kernel|memory=Memory|containers=Containers|Commands=Output of a command|Activity_Traces.Clock=Clock settings");
+names("programs", "Running_Processes=Running programs|processes=Running programs|live_files=Files of running programs|path_live=Live paths|Named_Pipes=Named pipes|Loaded_DLLs=Loaded libraries|Prefetch_Manifest=Program starts (prefetch)|Program_History=Program history|AppUsage_History=App use|Registry_Execution_Artifacts=Programs in the registry|AppX_UWP=Store apps|PS_Transcripts=PowerShell transcripts|Activity_Traces.MuiCache=Programs shown to a user|Activity_Traces.CompatibilityList=Programs checked for compatibility|Activity_Traces.LastFolderPrograms=Programs with an open or save window");
+names("network", "Network_Connections=Connections|network=Network|Live_State=First snapshot|live_state=Live state|DNS_Cache=Name lookups (DNS)|ARP_Entries=Neighbours (ARP)|Network_Advanced=Network settings|Firewall_Rules=Firewall rules|Lateral_Movement=Shares and remote access|NetCapture=Recorded traffic|Activity_Traces.Networks=Networks joined|Activity_Traces.Routes=Routes|Activity_Traces.RemoteDesktopFiles=Remote desktop files|Forensic_Paths.RemoteAccess=Remote access tools");
+names("accounts", "Local_Users_Groups=Local accounts|users=Accounts|Logon_Sessions=Sign-ins|credentials=Places of keys and passwords|Credential_Artifacts=Places of passwords|ActiveDirectory=Active Directory|WindowsHello=Windows Hello|LAPS_Status=LAPS|LSA_Secrets=LSA settings|NTDS_Location=Directory database|Kerberoasting=Service accounts|DCSync_Detection=Directory copies|Live_State.SignedInUsers=Signed-in users|Live_State.SessionList=Sessions|Live_State.KerberosSessions=Kerberos sessions");
+names("autostart", "Registry_RunKeys=Run keys|Scheduled_Tasks=Scheduled tasks|Scheduled_Task_XML=Scheduled task files|Windows_Services=Services|Startup_Folder=Startup folders|WMI_Persistence=WMI subscriptions|Autoruns_Persistence_Summary=Autostart summary|Registry_Deep_Persistence=Hidden registry places|persistence=Autostart places|Activity_Traces.AutostartState=Autostart switched on or off|Forensic_Paths.Autostart=Autostart files|Live_State.StartupCommands=Startup commands");
+names("files", "All_Files=All files|Shortcuts=Opened files (shortcuts)|EventTimes_changes=Changes to files (journal)|EventTimes_keys=All registry keys with their times|Forensic_Paths=Important places|forensic_paths=Important places|Activity_Traces=Traces of use|Activity_Traces.RecycleBin=Recycle bin|FileSystem_Artifacts=File system|Deleted_Files=Deleted files|deleted_files=Deleted files|files=Unusual files|temp_files=Temporary folders|timeline=File times|IIS_WebShell=Web server files|SQL_Server=SQL Server|MFT_USN=File table and journal");
+names("logs", "Security_EventLog=Security log|System_EventLog=System log|PowerShell_EventLog=PowerShell log|EventLogs_Raw=Event log files|Log_Rules=Known attack patterns in the logs|log_rules=Known attack patterns in the logs|logs=Sign-ins and typed commands|auditd=Audit log|applogs=Application logs|logcollect=Copied logs|OTHER_LOGS=Other logs found");
+names("browser", "Browser_Artifacts=Browser|browser=Browser|Cloud_Artifacts=Cloud apps|Email_Office=Mail and Office|Activity_Traces.FetchedAddresses=Addresses fetched by Windows|Activity_Traces.Clipboard=Clipboard|Activity_Traces.SearchIndex=Search index");
+names("security", "AV_EDR_Status=Security software|Defender_History=Defender history|Anti_Forensics=Signs of wiped traces|Activity_Traces.DefenderLog=Defender log");
+names("points", "Risk_Findings=Points to check|Correlation_Findings=Points that belong together|IOC_ThreatIntel=Addresses and hashes seen|IOC=Addresses and hashes seen|IndicatorMatch=Matches with the indicator list|ThreatHunting=Attack checks|threat_hunt=Attack checks|attack_patterns=Attack patterns|ai_detection=AI tools|AI_Attack_Detection=AI tools");
+names("collection", "Path_List=Paths of the list|path_list=Paths of the list|PATHS=Paths of the list|Raw_Artifacts=Copied files|Raw_Artifacts_Files=Copied files with checksums|raw_files=Copied files|Registry_Hive_Export=Copied registry|RAM_Dump=Memory image|Timeline=Timeline of the collection");
+const human = s => { s = String(s).replace(/[_.]+/g, " ").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/\bUtc\b/i, "(UTC)").trim(); return s.charAt(0).toUpperCase() + s.slice(1).replace(/\b[A-Z][a-z]+\b/g, w => w.toLowerCase()); };
+const top1 = p => p.split(".")[0];
+const naming = (name, path) => {
+  if (/^EventTimes|_changes$|^registry_keys$/.test(name)) name = /change/.test(name) ? "EventTimes_changes" : "EventTimes_keys";
+  const low = name.toLowerCase(), a = NAMES[`${low}.${path.toLowerCase()}`] || NAMES[`${low}.${top1(path).toLowerCase()}`], b = NAMES[low] || NAMES[low.replace(/_(files|live|temp)$/, "")] || ["system", human(name)];
+  if (a) return { group: a[0], title: a[1] };
+  return { group: b[0], title: path && !/^(Data|Summary|text)$/.test(path) ? `${b[1]}: ${human(path).toLowerCase().replace(/ (raw|text)$/, "").replace(/\b(utc|dns|usb|rdp|smb|wmi|ip)\b/g, w => w.toUpperCase())}` : path === "Summary" && low !== "eventtimes" ? `${b[1]}: summary` : b[1] };
+};
+const TABLES = DATA.tables.filter(t => t.path !== "Summary" || t.rows > 1 || t.cols.length > 2).map(t => Object.assign({}, t, naming(t.name, t.path)));
+for (const t of TABLES) if (t.name === "All_Files" && t.path) t.title = `All files of drive ${t.path.replace(/\W/g, "")}:`;
+// Lines of the timeline: the kind of a line, and the switch it belongs to
+const SWITCH = { files: "Files", programs: "Programs", web: "Web and downloads", accounts: "Sign-ins", logs: "Windows events", text: "Log files", registry: "Registry and autostart", network: "Network", other: "Other" };
+const KINDS = { "event": ["logs", "Windows event"], "logon": ["accounts", "Sign-in"], "log": ["text", "Log line"], "audit": ["text", "Audit log"], "command": ["programs", "Typed command"], "program start": ["programs", "Program start"], "file time": ["files", "File"], "file change": ["files", "File change"], "deleted file": ["files", "Deleted file"], "shortcut": ["files", "Shortcut"],
+  "web page": ["web", "Web page"], "download": ["web", "Download"], "registry key": ["registry", "Registry key"], "registry": ["registry", "Registry"], "setting": ["registry", "Setting"], "network": ["network", "Connection"], "collected": ["other", "Collected"], "text file": ["other", "Text file"] };
+const IN = { system: "other", programs: "programs", network: "network", accounts: "accounts", autostart: "registry", files: "files", logs: "text", browser: "web", security: "other", points: "other", collection: "other" };
+const LINE = DATA.timeline, kindOf = LINE.kinds.map(k => KINDS[k] || [IN[naming(k, "").group] || "other", naming(k, "").title]);
+const EVENTS = {}; for (const p of ("Security 1102=The security log was cleared|Security 4616=The clock was changed|Security 4624=Sign-in|Security 4625=Failed sign-in|Security 4634=Sign-out|Security 4647=Sign-out by the user|Security 4648=Sign-in with other credentials|Security 4657=Registry value changed|Security 4663=File or object opened|Security 4672=Sign-in with administrator rights|Security 4688=Program started|Security 4689=Program ended|Security 4697=Service installed|Security 4698=Scheduled task created|Security 4699=Scheduled task deleted|Security 4702=Scheduled task changed|Security 4719=Audit policy changed|Security 4720=Account created|Security 4722=Account switched on|Security 4723=Password change tried|Security 4724=Password reset|Security 4725=Account switched off|Security 4726=Account deleted|Security 4728=Added to a global group|Security 4732=Added to a local group|Security 4738=Account changed|Security 4740=Account locked|Security 4768=Kerberos ticket asked|Security 4769=Kerberos service ticket asked|Security 4771=Kerberos sign-in failed|Security 4776=Password checked|Security 4778=Remote session reconnected|Security 4779=Remote session disconnected|Security 4798=Groups of a user were read|Security 4799=Members of a group were read|Security 5140=Share opened|Security 5145=File on a share checked|Security 5156=Connection allowed|Security 5379=Stored credentials were read|"
+  + "System 104=A log was cleared|System 1074=Restart or shutdown asked|System 6005=The event log started (computer on)|System 6006=The event log stopped (computer off)|System 6008=The computer went off without a shutdown|System 7034=A service crashed|System 7036=A service started or stopped|System 7040=Start type of a service changed|System 7045=Service installed|Microsoft-Windows-PowerShell/Operational 4104=PowerShell script text|Microsoft-Windows-PowerShell/Operational 4103=PowerShell command|Microsoft-Windows-TaskScheduler/Operational 106=Task registered|Microsoft-Windows-TaskScheduler/Operational 200=Task action started|Microsoft-Windows-Windows Defender/Operational 1116=Defender found malware|Microsoft-Windows-Windows Defender/Operational 1117=Defender acted on malware|Microsoft-Windows-Windows Defender/Operational 5001=Defender protection switched off|Microsoft-Windows-Windows Defender/Operational 5007=Defender settings changed|"
+  + "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational 21=Remote desktop sign-in|Microsoft-Windows-TerminalServices-LocalSessionManager/Operational 24=Remote desktop disconnected|Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational 1149=Remote desktop connection|Microsoft-Windows-Sysmon/Operational 1=Program started|Microsoft-Windows-Sysmon/Operational 3=Connection|Microsoft-Windows-Sysmon/Operational 11=File created|Microsoft-Windows-Sysmon/Operational 13=Registry value set|Microsoft-Windows-Sysmon/Operational 22=Name looked up").split("|")) { const i = p.indexOf("="); EVENTS[p.slice(0, i).replace(/ (\d+)$/, " event $1")] = p.slice(i + 1); }
+
+// ---- data: small files, loaded when they are needed -----------------------------------------------
+let held = 0;
+const fetchPart = name => {
+  if (packed.has(name)) return Promise.resolve(packed.get(name));
+  return new Promise((ok, bad) => {
+    const s = h("script", { src: `Hawk_View/${name}.hawk` }), done = () => s.remove();
+    waiting.set(name, t => { done(); held += t.length; if (held < 4e8) packed.set(name, t); ok(t); });
+    s.addEventListener("error", () => { done(); waiting.delete(name); bad(new Error(`The file Hawk_View/${name}.hawk is missing. Copy the whole folder again.`)); });
+    document.head.append(s);
+  });
+};
+const inflate = async text => {
+  const raw = atob(text), b = new Uint8Array(raw.length);
+  for (let i = 0; i < b.length; i++) b[i] = raw.charCodeAt(i);
+  return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+};
+const part = async name => {
+  if (opened.has(name)) { const v = opened.get(name); opened.delete(name); opened.set(name, v); return v; }
+  const v = await inflate(await fetchPart(name));
+  opened.set(name, v);
+  if (opened.size > 24) opened.delete(opened.keys().next().value);
+  return v;
+};
+// Runs `test` over the rows of parts [from, to). Four parts are fetched at once; `alive` stops an older search.
+const scan = async (name, from, to, test, alive, progress) => {
+  const queue = []; let next = from;
+  for (let i = from; i < to; i++) {
+    while (next < to && next < i + 4) queue.push(part(name(next++)));
+    queue.forEach(p => p.catch(() => {}));
+    const rows = await queue.shift();
+    if (!alive()) return false;
+    for (let r = 0; r < rows.length; r++) test(rows[r], i, r);
+    if (progress && (i - from) % 5 === 4) { progress((i - from + 1) / (to - from)); await new Promise(f => setTimeout(f)); }
+  }
+  return true;
+};
+const WIDE = 65536, ref = (p, r) => p * WIDE + r;
+
+// ---- what to look for ------------------------------------------------------------------------------
+const wordsOf = t => (t.toLowerCase().match(/"[^"]+"|\S+/g) || []).map(w => w.replace(/^"|"$/g, "")).filter(Boolean);
+const patternOf = t => {
+  if (!t) return null;
+  if (t.length > 300) throw new Error("The pattern is longer than 300 characters.");
+  const plain = t.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, "x");
+  if (/\([^()]*[*+}|][^()]*\)\s*(?:[*+]|\{\d*,)/.test(plain) || (plain.match(/[*+]|\{\d*,\d*\}/g) || []).length > 3) throw new Error("This pattern could run for hours. Use at most three of * and +, and no repeat of a group that holds a choice or another repeat.");
+  try { return new RegExp(t, "i"); } catch (e) { throw new Error(`This is no valid pattern: ${e.message}`); }
+};
+const toTime = (t, end) => {                                   // what a person types: 2026-12-31, 2026-12-31 14:05
+  t = t.trim().replace(" ", "T").replace(/Z$/, "");
+  if (!t) return "";
+  if (!/^\d{4}-\d\d(-\d\d(T\d\d(:\d\d(:\d\d)?)?)?)?$/.test(t)) throw new Error("Write a time like 2026-12-31 or 2026-12-31 14:05.");
+  return end ? t + "~" : t;
+};
+const shift = (t, s) => { const d = new Date(Date.parse(t) + s * 1000); return isNaN(d) ? "" : d.toISOString().slice(0, 19).replace("T", " "); };
+
+// ---- marks -----------------------------------------------------------------------------------------
+const marks = new Map(), MARK = { follow: "Follow up", report: "Goes into the report", normal: "Normal, no concern" };
+let unsaved = false;
+window.addEventListener("beforeunload", e => { if (unsaved) { e.preventDefault(); e.returnValue = ""; } });
+const markKey = m => `${m.file}\n${m.place}\n${m.time}\n${m.text}`;
+const setMark = (rec, what, note) => {
+  const k = markKey(rec), old = marks.get(k);
+  if (!what && !note) marks.delete(k); else marks.set(k, Object.assign({}, rec, { what, note, at: old ? old.at : new Date().toISOString().slice(0, 19) + "Z" }));
+  unsaved = true; menu();
+};
+const save = (name, type, text) => { const a = h("a", { href: URL.createObjectURL(new Blob([text], { type })), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 9000); };
+const fileName = s => `${s}_${(DATA.about.case || DATA.about.host || "case").replace(/[^\w.-]+/g, "_")}`;
+const csv = rows => "\ufeff" + rows.map(r => r.map(c => { c = String(c === null || c === undefined ? "" : c); if (/^[=+\-@\t\r]/.test(c) && !/^-?\d+(\.\d+)?$/.test(c)) c = "'" + c; return /[",\r\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c; }).join(",")).join("\r\n");
+const saveMarks = () => {
+  save(fileName("Hawk_marks") + ".json", "application/json", JSON.stringify({ hawk_marks: 1, host: DATA.about.host, case: DATA.about.case, collected: DATA.about.started, saved: new Date().toISOString().slice(0, 19) + "Z", marks: [...marks.values()] }, null, 1));
+  unsaved = false; say("Your marks are in your downloads folder. Keep the file with the evidence. The analysis tool can read it.");
+};
+const loadMarks = async f => {
+  try {
+    let d; try { d = JSON.parse(await f.text()); } catch (e) { d = 0; }
+    if (!d || d.hawk_marks !== 1 || !Array.isArray(d.marks)) throw new Error("This is no file with marks.");
+    if (d.host !== DATA.about.host || d.collected !== DATA.about.started) throw new Error(`These marks belong to another collection (${d.host}, ${when(d.collected)}).`);
+    let n = 0;
+    for (const m of d.marks) if (m && typeof m === "object" && (!m.what || MARK[m.what])) { const c = {}; for (const k of ["file", "place", "time", "kind", "user", "text", "what", "note", "at"]) c[k] = String(m[k] || "").slice(0, 5000); marks.set(markKey(c), c); n++; }
+    say(`${many(n, "mark")} read.`); menu(); show();
+  } catch (e) { say(e.message); }
+};
+const markBox = (rec, after) => {
+  const m = marks.get(markKey(rec)) || { what: "", note: "" }; let what = m.what;
+  const note = h("textarea", { placeholder: "Comment", "aria-label": "Comment", value: m.note });
+  const set = () => { setMark(rec, what, note.value.trim()); draw(); if (after) after(); };
+  const chips = h("div", { class: "chips" }), draw = () => put(chips, Object.entries(MARK).map(([k, t]) => h("button", { type: "button", "aria-pressed": String(what === k), onclick: () => { what = what === k ? "" : k; set(); } }, t)));
+  draw(); note.addEventListener("change", set);
+  return h("section", {}, h("h3", { text: "Your mark" }), chips, h("label", {}, note));
+};
+
+// ---- side panel --------------------------------------------------------------------------------------
+let before = null;
+const closeSide = () => { side.hidden = true; if (before && before.isConnected) before.focus(); };
+const openSide = (over, title, body, foot) => {
+  if (side.hidden) before = document.activeElement;
+  put(side, h("header", {}, h("div", { class: "row" }, h("span", { class: "mut small", text: over }), h("button", { class: "push plain", "aria-label": "Close", onclick: closeSide }, icon("close"))), h("h2", { text: title })), h("div", { class: "body" }, body), foot && h("footer", {}, foot));
+  side.hidden = false; side.querySelector("header button").focus({ preventScroll: true });
+};
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !side.hidden) closeSide(); });
+const pairs = (cols, row, view) => h("dl", { class: "facts" }, cols.map((c, i) => { const v = view ? view(c, row[i]) : row[i]; return v === "" || v === null || v === undefined ? null : [h("dt", { text: human(c) }), h("dd", { text: v })]; }));
+const nearBox = t => t && Date.parse(t) ? h("section", {}, h("h3", { text: "What else happened around this time" }), h("div", { class: "chips" }, [1, 5, 30].map(m => h("button", { onclick: () => around(t, m) }, `${m} minute${m > 1 ? "s" : ""}`)))) : null;
+const around = (t, m) => { const iso = when(t).replace(" ", "T") + "Z"; Object.assign(line, { from: shift(iso, -60 * m), to: shift(iso, 60 * m), words: "", user: "", pattern: "", off: new Set(), page: 0, near: when(t), range: "" }); closeSide(); location.hash === "#timeline" ? show() : go("timeline"); };
+const sourceBox = (file, place) => {
+  const t = TABLES.find(x => x.file === file && place.startsWith(x.path + "[")) || null, i = t && parseInt(place.slice(t.path.length + 1), 10);
+  return h("section", {}, h("h3", { text: "Where it is in the evidence" }), h("dl", { class: "facts" }, h("dt", { text: "File" }), h("dd", { class: "mono", text: file }), h("dt", { text: "Place" }), h("dd", { text: place })),
+    t && h("p", {}, h("button", { onclick: async () => { const rows = await part(`${t.id}_${Math.floor(i / t.size) + 1}`); rowPanel(t, rows[i % t.size], i); } }, "Show the whole row")));
+};
+
+// ---- timeline -------------------------------------------------------------------------------------------
+const line = { from: "", to: "", words: "", user: "", pattern: "", off: new Set(), fold: true, newest: false, page: 0, near: "", range: "7" };
+const PAGE = 100, tidy = r => { const label = LINE.labels[r[2]] || ""; let text = r[6]; if (label && text.startsWith(label + ": ")) text = text.slice(label.length + 2); return { label, text }; };
+const lineRow = r => { const { label, text } = tidy(r), k = kindOf[r[1]]; const raw = LINE.kinds[r[1]], what = !KINDS[raw] && /^([A-Za-z_]+(?:, [A-Za-z_]+)*)\. /.exec(text);
+  if (what) return { kind: k[1], head: `${label && label !== "Data" ? human(label.split(".").pop()) + ": " : ""}${what[1].split(", ").map(x => human(x.replace(/_?utc$/i, "")).toLowerCase()).join(", ")}`, label, text: text.slice(what[0].length) };
+  return { kind: k[1], head: EVENTS[label] || (raw === "event" ? label.replace(/^Microsoft-Windows-/, "") : /^file (time|change)$/.test(raw) ? human(label) : KINDS[raw] || !label || label === "Data" ? "" : human(label)), label, text }; };
+const lineRecord = r => ({ file: LINE.files[r[3]], place: String(r[4]), time: r[0], kind: LINE.kinds[r[1]], user: r[5] || "", text: r[6] });
+const linePanel = (r, redraw) => {
+  const v = lineRow(r), rec = lineRecord(r), fields = v.text.split(/; (?=[A-Za-z][\w .()-]{0,40}: )/).map(x => { const i = x.indexOf(": "); return i > 0 && i < 42 ? [x.slice(0, i), x.slice(i + 2)] : ["", x]; });
+  openSide(`${v.kind} · ${when(r[0])} UTC`, v.head || v.text.slice(0, 160), [
+    r[7] && h("p", { class: "note", text: "This log names no time zone. Its time was read as UTC and can be some hours off." }),
+    h("section", {}, v.label && v.kind === "Windows event" && v.head !== v.label ? h("p", { class: "mut", text: v.label }) : null, fields.length > 2 ? h("dl", { class: "facts" }, fields.map(([a, b]) => [h("dt", { text: a }), h("dd", { text: b })])) : h("pre", { text: v.text }), r[5] ? h("p", { class: "mut", text: `User: ${r[5]}` }) : null),
+    nearBox(r[0]), sourceBox(rec.file, rec.place), markBox(rec, redraw)]);
+};
+let run = 0;
+const timelineView = () => {
+  const mine = ++run, alive = () => mine === run, out = h("div"), bar = h("i"), bars = h("div");
+  if (line.range === "7" && !line.from) line.from = shift(DATA.end, -7 * 86400);
+  const field = (k, label, hint) => h("label", {}, label, h("input", { type: "search", value: line[k], placeholder: hint, spellcheck: "false", onkeydown: e => { if (e.key === "Enter") apply(); }, "data-k": k }));
+  const f = [field("words", "Contains", "words, or \"an exact text\""), field("user", "User", "part of the name"), field("from", "From (UTC)", "2026-12-31 14:00"), field("to", "To (UTC)", "2026-12-31 15:00")];
+  const pat = field("pattern", "Pattern (regular expression)", "\\\\temp\\\\.*\\.exe");
+  const apply = () => { for (const l of [...f, pat]) { const i = l.querySelector("input"); if (line[i.dataset.k] !== i.value) { line[i.dataset.k] = i.value; if (/from|to/.test(i.dataset.k)) line.range = ""; line.near = ""; } } line.page = 0; show(); };
+  const range = d => { Object.assign(line, { range: d, near: "", page: 0, from: d === "all" ? "" : shift(DATA.end, -86400 * d), to: "" }); show(); };
+  const count = {}; LINE.kinds.forEach((k, i) => { const s = kindOf[i][0]; count[s] = (count[s] || 0) + (LINE.counts[k] || 0); });
+  put(app, h("div", { class: "head" }, h("div", {}, h("h1", { text: line.near ? `Around ${line.near} UTC` : "Timeline" }), h("p", { class: "mut", text: `${many(LINE.rows, "record")} with a time, from every source. Times are UTC. File times: changes of the last ${LINE.file_days} days and new programs, scripts and archives of the last ${LINE.program_days} days before the collection. All files are under Files and folders.` }))),
+    h("div", { class: "panel" }, h("div", { class: "pad" }, h("div", { class: "filters" }, f), h("div", { class: "row", id: "more" }, h("div", { class: "grow" }, pat))),
+      h("div", { class: "bulk" }, h("button", { class: "main", onclick: apply }, "Search"), h("div", { class: "chips" }, [["1", "Last day"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["all", "All"]].map(([d, t]) => h("button", { "aria-pressed": String(line.range === d), onclick: () => range(d) }, t))),
+        h("label", { class: "in push" }, h("input", { type: "checkbox", checked: line.fold, onchange: e => { line.fold = e.target.checked; line.page = 0; show(); } }), "Fold files, events and log lines of a minute"), h("label", { class: "in" }, h("input", { type: "checkbox", checked: line.newest, onchange: e => { line.newest = e.target.checked; line.page = 0; show(); } }), "Newest first")),
+      h("div", { class: "pad chips" }, Object.entries(SWITCH).filter(([k]) => count[k]).map(([k, t]) => h("button", { "aria-pressed": String(!line.off.has(k)), title: `${n0(count[k])} records in the whole timeline`, onclick: () => { line.off.has(k) ? line.off.delete(k) : line.off.add(k); line.page = 0; show(); } }, t)),
+        h("button", { class: "plain", onclick: () => { line.off = line.off.size ? new Set() : new Set(Object.keys(SWITCH)); line.page = 0; show(); } }, line.off.size ? "All kinds" : "None")),
+      h("div", { class: "bar2" }, bar), bars, out));
+  (async () => {
+    let from, to, rx, words, user;
+    try { from = toTime(line.from); to = toTime(line.to, true); rx = patternOf(line.pattern); words = wordsOf(line.words); user = line.user.trim().toLowerCase(); } catch (e) { put(out, none(e.message)); return; }
+    let a = 0, b = LINE.parts.length;
+    if (from) while (a < b && LINE.parts[a][1] < from) a++;
+    if (to) while (b > a && LINE.parts[b - 1][0] > to) b--;
+    const groups = [], hours = new Map(), minute = new Map(); let total = 0, last = "", stop = performance.now() + 60000;
+    const ok = kindOf.map(k => !line.off.has(k[0])), single = LINE.kinds.map(k => !/^(event|log|audit|file time|file change|registry key|registry|collected|network|deleted file)$/.test(k));      // a web page or a program start is worth its own line
+    put(out, none("Searching…"));
+    try {
+      const all = await scan(i => `t${i + 1}`, a, b, (r, p, i) => {
+        if (!ok[r[1]] || from && r[0] < from || to && r[0] > to || user && !(r[5] || "").toLowerCase().includes(user)) return;
+        if (words.length) { const s = `${r[6]}\n${r[5]}\n${LINE.labels[r[2]]}\n${EVENTS[LINE.labels[r[2]]] || ""}\n${LINE.files[r[3]]}`.toLowerCase(); if (!words.every(w => s.includes(w))) return; }
+        if (rx) { if (performance.now() > stop) throw new Error("The search with this pattern takes too long. Choose a shorter time or fewer kinds."); if (!rx.test(r[6])) return; }
+        total++;
+        const hour = r[0].slice(0, 13); hours.set(hour, (hours.get(hour) || 0) + 1);
+        if (!line.fold || single[r[1]]) { groups.push(ref(p, i)); return; }
+        const m = r[0].slice(0, 16); if (m !== last) { minute.clear(); last = m; }
+        const key = `${r[1]}|${r[2]}|${LINE.labels[r[2]] ? "" : r[3]}`, g = minute.get(key);
+        if (g === undefined) { minute.set(key, groups.length); groups.push(ref(p, i)); } else if (typeof groups[g] === "number") groups[g] = [groups[g], ref(p, i)]; else groups[g].push(ref(p, i));
+      }, alive, x => { bar.style.width = `${Math.round(x * 100)}%`; });
+      if (!all) return;
+    } catch (e) { put(out, none(e.message)); return; }
+    bar.style.width = "0";
+    chart(bars, hours, from, to);
+    if (!total) { put(out, none("Nothing matches.", h("p", { text: "Try a longer time, fewer words or more kinds." }))); return; }
+    if (line.newest) groups.reverse();
+    const draw = async () => {
+      const start = line.page * PAGE, body = h("tbody"), some = groups.slice(start, start + PAGE);
+      for (const g of some) {
+        const refs = Array.isArray(g) ? g : [g], r = (await part(`t${Math.floor(refs[0] / WIDE) + 1}`))[refs[0] % WIDE], v = lineRow(r);
+        if (!alive()) return;
+        const single = (x, tr) => { const open = () => { for (const o of app.querySelectorAll("tr.on")) o.classList.remove("on"); tr.classList.add("on"); linePanel(x, () => mark(x, tr)); }; tr.addEventListener("click", open); tr.querySelector("button").addEventListener("click", e => { e.stopPropagation(); open(); }); };
+        const mark = (x, tr) => tr.querySelector("td").classList.toggle("dotm", marks.has(markKey(lineRecord(x))));
+        const cells = (x, w, n) => [h("td", { class: "t" }, h("button", { class: "link", text: when(x[0]) })), h("td", { class: "k", text: w.kind }), h("td", { class: "x" }, n > 1 && h("span", { class: "n", text: `${n0(n)} records` }), h("span", { class: "c" }, w.head && h("b", { text: w.head + (w.text ? ". " : "") }), w.text.slice(0, 400)))];
+        const tr = h("tr", { class: "go" }, cells(r, v, refs.length)); body.append(tr);
+        if (refs.length === 1) { single(r, tr); mark(r, tr); continue; }
+        let kids = null;
+        const toggle = async () => {
+          if (kids) { kids.forEach(k => k.remove()); kids = null; tr.setAttribute("aria-expanded", "false"); return; }
+          kids = []; let at = tr; tr.setAttribute("aria-expanded", "true");
+          for (const q of refs.slice(0, 300)) { const x = (await part(`t${Math.floor(q / WIDE) + 1}`))[q % WIDE], k = h("tr", { class: "go" }, cells(x, lineRow(x), 1)); single(x, k); mark(x, k); at.after(k); at = k; kids.push(k); }
+          if (refs.length > 300) { const k = h("tr", {}, h("td", { colspan: "3", class: "mut", text: `The first 300 of ${n0(refs.length)}. Switch folding off to see all.` })); at.after(k); kids.push(k); }
+        };
+        tr.addEventListener("click", toggle); tr.querySelector("button").addEventListener("click", e => { e.stopPropagation(); toggle(); });
+      }
+      const move = d => { line.page += d; draw().then(() => window.scrollTo(0, 0)); };
+      put(out, h("div", { class: "scroll" }, h("table", { class: "rows" }, h("thead", {}, h("tr", {}, ["Time (UTC)", "Kind", "What happened"].map((t, i) => h("th", { class: "tkx"[i], scope: "col", text: t })))), body)),
+        h("div", { class: "pager" }, h("span", { text: `${n0(start + 1)} to ${n0(start + some.length)} of ${many(groups.length, "line")}${line.fold ? `, which stand for ${many(total, "record")}` : ""}` }),
+          h("button", { class: "push", onclick: () => exportLines(groups, total) }, "Save as CSV"), h("button", { disabled: !line.page, onclick: () => move(-1) }, "Back"), h("button", { disabled: start + PAGE >= groups.length, onclick: () => move(1) }, "Next")));
+    };
+    await draw();
+  })();
+};
+const exportLines = async (groups, total) => {
+  const most = 100000, rows = [["time_utc", "kind", "label", "user", "text", "file", "place", "mark", "comment"]];
+  for (const q of groups.flat()) { if (rows.length > most) break; const r = (await part(`t${Math.floor(q / WIDE) + 1}`))[q % WIDE], m = marks.get(markKey(lineRecord(r))) || {}; rows.push([r[0], kindOf[r[1]][1], LINE.labels[r[2]], r[5], r[6], LINE.files[r[3]], r[4], MARK[m.what] || "", m.note]); }
+  save(fileName("Timeline") + ".csv", "text/csv", csv(rows)); say(total > most ? `The first ${n0(most)} of ${n0(total)} records were saved.` : `${many(total, "record")} saved.`);
+};
+const chart = (at, hours, from, to) => {                          // how many records when: click to look closer
+  const keys = [...hours.keys()].sort(); if (keys.length < 2) { put(at); return; }
+  const ms = k => Date.parse(k + ":00:00Z"), a = ms(keys[0]), b = ms(keys[keys.length - 1]) + 36e5, step = Math.max(36e5, Math.ceil((b - a) / 90 / 36e5) * 36e5), n = Math.ceil((b - a) / step), v = new Array(n).fill(0);
+  for (const [k, c] of hours) v[Math.floor((ms(k) - a) / step)] += c;
+  const most = Math.max(...v), t = x => new Date(x).toISOString().slice(0, 16).replace("T", " ");
+  put(at, h("div", { class: "bars" }, v.map((c, i) => { const bar = h("i"), s = a + i * step; bar.style.height = c ? `${Math.max(2, Math.sqrt(c / most) * 100)}%` : "0"; return h("button", { title: `${t(s)} to ${t(s + step)}: ${many(c, "record")}`, "aria-label": `${t(s)}: ${many(c, "record")}`, onclick: () => { Object.assign(line, { from: t(s), to: t(s + step - 60000), range: "", near: "", page: 0 }); show(); } }, bar); })), h("div", { class: "ends" }, h("span", { text: t(a) }), h("span", { text: "Click a bar to look closer. Heights are softened, so small ones stay visible." }), h("span", { text: t(b) })));
+};
+
+// ---- tables ----------------------------------------------------------------------------------------------
+const FIRST = { Running_Processes: "ProcessName PID ParentName Owner StartTime CommandLine SignatureStatus", Network_Connections: "ProcessName PID LocalAddress LocalPort RemoteAddress RemotePort State", Scheduled_Tasks: "TaskName TaskPath State Author Actions LastRunTime", Windows_Services: "Name DisplayName State StartMode PathName StartName", Prefetch_Manifest: "ExecutableName RunCount LastRunTime LastRunTimes OriginalPath", Registry_RunKeys: "User ValueName Name ValueData Value RegistryPath Key" };
+const TCP = ["", "Closed", "Listening", "Connecting", "Being connected", "Connected", "Closing (1)", "Closing (2)", "Closed by the other side", "Closing", "Last answer", "Just ended", "Deleted"];
+const state = v => { const n = Number(v); return v === "" || v === null || isNaN(n) ? v : n === 100 ? "Bound, not connected" : TCP[n] || v; };
+const viewCell = (t, c, v) => c === "State" && /^(Network_Connections|Live_State)$/.test(t.name) ? state(v) : t.name === "All_Files" ? (/^(Created|Written|Details changed|Read)$/.test(c) ? stamp(v) : c === "Bytes" ? bytes(v) : c === "Deleted" ? (v ? "yes" : "") : v) : typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v) ? v.replace("T", " ").replace(/(\.\d+)?Z$/, "") : v;
+const rowText = (t, r) => t.cols.map((c, i) => [c, viewCell(t, c, r[i])]).filter(x => x[1] !== "" && x[1] !== null && x[1] !== undefined).map(x => `${x[0]}: ${x[1]}`).join("; ").slice(0, 900);
+const rowPanel = (t, r, i, redraw) => {
+  const rec = { file: t.file, place: `${t.path || "row "}[${i}]`, time: "", kind: t.name, user: "", text: rowText(t, r) }, times = [];
+  t.cols.forEach((c, j) => { const v = t.name === "All_Files" && /^(Created|Written)$/.test(c) ? stamp(r[j]) : r[j]; if (typeof v === "string" && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d.*$/.test(v) && !/[+-]\d\d:\d\d$/.test(v) && !/^(CollectionTime|CollectedAt)/.test(c)) times.push([c, v.slice(0, 19).replace(" ", "T") + "Z"]); });
+  openSide(t.title, String(viewCell(t, t.cols[0], r[0]) || t.title).slice(0, 200), [h("section", {}, pairs(t.cols, r, (c, v) => viewCell(t, c, v))),
+    times.length ? h("section", {}, h("h3", { text: "What else happened within 5 minutes" }), h("div", { class: "chips" }, times.slice(0, 5).map(([c, v]) => h("button", { onclick: () => around(v, 5) }, `${human(c)}: ${when(v)}`)))) : null,
+    h("section", {}, h("h3", { text: "Where it is in the evidence" }), h("dl", { class: "facts" }, h("dt", { text: "File" }), h("dd", { class: "mono", text: t.file }), h("dt", { text: "Place" }), h("dd", { text: `${t.path ? t.path + ", " : ""}row ${n0(i + 1)}` }))), markBox(rec, redraw)]);
+};
+const tab = {};
+const tableView = (t, at) => {
+  const s = tab[t.id] || (tab[t.id] = { words: "", pattern: "", sort: -1, down: false, page: 0, gone: false, all: false }), mine = ++run, alive = () => mine === run, out = h("div"), bar = h("i");
+  const big = t.rows > 60000, again = () => tableView(t, at);
+  const words = h("input", { type: "search", value: s.words, placeholder: "Contains", "aria-label": "Contains", spellcheck: "false", onkeydown: e => { if (e.key === "Enter") { s.words = words.value; s.page = 0; again(); } } });
+  const pat = h("input", { type: "search", value: s.pattern, placeholder: "Pattern (regular expression)", "aria-label": "Pattern", spellcheck: "false", onkeydown: e => { if (e.key === "Enter") { s.pattern = pat.value; s.page = 0; again(); } } });
+  const hasGone = t.cols.includes("Deleted") && t.name === "All_Files";
+  put(at, h("div", { class: "panel" }, h("div", { class: "cap" }, h("h2", { text: t.title }), h("span", { class: "mut small", text: `${many(t.rows, "row")} · ${t.file}` })),
+    h("div", { class: "bulk" }, h("div", { class: "grow" }, words), h("div", { class: "grow" }, pat), hasGone && h("label", { class: "in" }, h("input", { type: "checkbox", checked: s.gone, onchange: e => { s.gone = e.target.checked; s.page = 0; again(); } }), "Deleted only"),
+      h("button", { class: "main", onclick: () => { s.words = words.value; s.pattern = pat.value; s.page = 0; again(); } }, "Search")), h("div", { class: "bar2" }, bar), out));
+  put(out, none(t.rows > 200000 ? `Reading ${n0(t.rows)} rows…` : "Loading…"));
+  (async () => {
+    try {
+      const want = wordsOf(s.words), rx = patternOf(s.pattern), free = !want.length && !rx && !s.gone, gone = t.cols.indexOf("Deleted"), name = i => `${t.id}_${i + 1}`, keys = [], stop = performance.now() + 60000;
+      let hits = null;
+      if (!free || s.sort >= 0) {
+        hits = [];
+        const done = await scan(name, 0, t.parts, (r, p, i) => {
+          if (s.gone && !r[gone]) return;
+          if (want.length) { const x = r.join("\n").toLowerCase(); if (!want.every(w => x.includes(w))) return; }
+          if (rx) { if (performance.now() > stop) throw new Error("The search with this pattern takes too long."); if (!rx.test(r.join("\n"))) return; }
+          if (s.sort >= 0) keys.push(r[s.sort]); hits.push(p * t.size + i);
+        }, alive, x => { bar.style.width = `${Math.round(x * 100)}%`; });
+        if (!done) return;
+        if (s.sort >= 0) { const o = hits.map((_, i) => i), cmp = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare; o.sort((a, b) => { const x = keys[a], y = keys[b]; if (x === "" || y === "") return (x === "") - (y === ""); const c = typeof x === "number" && typeof y === "number" ? x - y : cmp(x, y); return s.down ? -c : c; }); hits = o.map(i => hits[i]); }
+      }
+      bar.style.width = "0";
+      const total = hits ? hits.length : t.rows, first = await part(name(0)), used = t.cols.map((_, i) => first.some(r => r[i] !== "" && r[i] !== null && r[i] !== undefined));
+      const like = (FIRST[t.name] || "").split(" "), pref = like[0] ? like.map(c => t.cols.indexOf(c)).filter(i => i >= 0 && used[i]) : [];
+      let cols = t.cols.map((_, i) => i).filter(i => used[i]);
+      if (!s.all && cols.length > 8) cols = pref.length > 3 ? pref : cols.filter(i => !/sha|md5|hash|guid|sid$/i.test(t.cols[i])).slice(0, 8);
+      const start = s.page * PAGE, body = h("tbody"), wide = cols.map(() => 0), trs = [];
+      if (!s.all && t.name === "All_Files") cols = cols.filter(i => t.cols[i] !== "Read" && t.cols[i] !== "Entry");
+      for (let k = start; k < Math.min(total, start + PAGE); k++) {
+        const i = hits ? hits[k] : k, r = (await part(name(Math.floor(i / t.size))))[i % t.size];
+        if (!alive()) return;
+        const mark = () => tr.querySelector("td").classList.toggle("dotm", marks.has(markKey({ file: t.file, place: `${t.path || "row "}[${i}]`, time: "", text: rowText(t, r) })));
+        const open = () => { for (const o of at.querySelectorAll("tr.on")) o.classList.remove("on"); tr.classList.add("on"); rowPanel(t, r, i, mark); };
+        const tr = h("tr", { class: "go", onclick: open }, cols.map((c, j) => { const x = t.name === "All_Files" && t.cols[c] === "Bytes" && r[1] === "folder" ? "" : viewCell(t, t.cols[c], r[c]), v = String(x === undefined || x === null ? "" : x); wide[j] = Math.max(wide[j], v.length); return h("td", { class: "cell" }, j ? h("span", { text: v.slice(0, 300) }) : h("button", { class: "link", text: v.slice(0, 300) || "(empty)", onclick: e => { e.stopPropagation(); open(); } })); }));
+        mark(); body.append(tr); trs.push(tr);
+      }
+      for (const tr of trs) cols.forEach((_, j) => { if (wide[j] < 24) tr.cells[j].className = "fit"; });
+      if (!total) { put(out, none("Nothing matches.")); return; }
+      const sort = c => { if (s.sort === c) s.down ? (s.sort = -1, s.down = false) : s.down = true; else { s.sort = c; s.down = false; } s.page = 0; again(); };
+      const move = d => { s.page += d; again(); };
+      put(out, h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, cols.map(c => h("th", { scope: "col", "aria-sort": s.sort === c ? s.down ? "descending" : "ascending" : null }, big ? human(t.cols[c]) : h("button", { onclick: () => sort(c) }, human(t.cols[c])))))), body)),
+        h("div", { class: "pager" }, h("span", { text: `${n0(start + 1)} to ${n0(Math.min(total, start + PAGE))} of ${many(total, "row")}` }), used.filter(x => x).length > 8 && h("label", { class: "in" }, h("input", { type: "checkbox", checked: s.all, onchange: e => { s.all = e.target.checked; again(); } }), "All columns"),
+          h("button", { class: "push", onclick: async () => { const most = 100000, rows = [t.cols]; for (let k = 0; k < Math.min(total, most); k++) { const i = hits ? hits[k] : k; rows.push((await part(name(Math.floor(i / t.size))))[i % t.size].map((v, j) => viewCell(t, t.cols[j], v))); } save(fileName(t.title.replace(/\W+/g, "_")) + ".csv", "text/csv", csv(rows)); say(total > most ? `The first ${n0(most)} of ${n0(total)} rows were saved.` : `${many(total, "row")} saved.`); } }, "Save as CSV"),
+          h("button", { disabled: !s.page, onclick: () => move(-1) }, "Back"), h("button", { disabled: start + PAGE >= total, onclick: () => move(1) }, "Next")));
+    } catch (e) { if (alive()) put(out, none(e.message)); }
+  })();
+};
+const groupView = (g, id) => {
+  const mine = TABLES.filter(t => t.group === g).sort((a, b) => (a.path === "Summary") - (b.path === "Summary") || a.title.localeCompare(b.title)), at = h("div"), now = mine.find(t => t.id === id) || mine.find(t => FIRST[t.name]) || mine[0], filter = h("input", { type: "search", placeholder: "Find a list", "aria-label": "Find a list" }), list = h("div");
+  if (g === "files") mine.sort((a, b) => (b.name === "All_Files") - (a.name === "All_Files"));
+  const draw = () => put(list, mine.filter(t => t.title.toLowerCase().includes(filter.value.toLowerCase())).map(t => h("button", { "aria-current": String(t === now), onclick: () => go(`${g}/${t.id}`) }, h("span", { text: t.title }), h("i", { text: n0(t.rows) }))));
+  filter.addEventListener("input", draw); draw();
+  put(app, h("div", { class: "head" }, h("div", {}, h("h1", { text: GROUPS[g] }), g === "points" && h("p", { class: "mut", text: "What the collection noticed on the way. These are hints to check, not a verdict. The analysis tool judges them together with everything else." }))),
+    h("div", { class: "split" }, h("div", { class: "panel list" }, mine.length > 12 && filter, list), at));
+  tableView(now, at);
+};
+
+// ---- running programs ----------------------------------------------------------------------------------------
+const tree = { words: "", net: false, shut: new Set() };
+const programView = () => {
+  const mine = ++run, box = h("div", { class: "tree" }), words = h("input", { type: "search", value: tree.words, placeholder: "Name, command, user or address", "aria-label": "Search", spellcheck: "false" });
+  put(app, h("div", { class: "head" }, h("div", {}, h("h1", { text: "Running programs" }), h("p", { class: "mut", text: `${many(DATA.running, "program")} ran when the evidence was collected. Each stands below the program that started it. A program whose starter had already ended stands at the left edge.` }))),
+    h("div", { class: "panel" }, h("div", { class: "bulk" }, h("div", { class: "grow" }, words), h("label", { class: "in" }, h("input", { type: "checkbox", checked: tree.net, onchange: e => { tree.net = e.target.checked; draw(); } }), "Only with connections to other computers"), h("button", { onclick: () => { tree.shut.clear(); draw(); } }, "Open all")), h("div", { class: "scroll" }, box)));
+  let P = [], S = new Map(), kids = new Map(), byId = new Map();
+  const inner = a => /^(127\.|0\.0\.0\.0|::1?$|\*|$|\[?::)/.test(a || ""), outside = p => (S.get(p[0]) || []).filter(s => !inner(s[3]) && s[4]);
+  const draw = () => {
+    const w = wordsOf(tree.words), fits = p => (!tree.net || outside(p).length) && (!w.length || (x => w.every(y => x.includes(y)))([p[3], p[4], p[5], p[6], p[0], ...(S.get(p[0]) || []).map(s => `${s[3]}:${s[4]} ${s[1]}:${s[2]}`)].join("\n").toLowerCase()));
+    const all = !w.length && !tree.net, keep = new Set();
+    if (!all) for (const p of P) if (fits(p)) for (let q = p, n = 0; q && n < 64; n++) { keep.add(q); q = q.up; }
+    const rows = [];
+    const walk = (p, d) => {
+      if (!all && !keep.has(p) || d > 64) return;
+      const c = (kids.get(p) || []), shut = tree.shut.has(p[0]), nm = h("span", { class: "nm" }, c.length ? h("button", { "aria-label": shut ? "Open" : "Close", "aria-expanded": String(!shut), onclick: e => { e.stopPropagation(); shut ? tree.shut.delete(p[0]) : tree.shut.add(p[0]); draw(); } }, shut ? "+" : "−") : h("button", { tabindex: "-1", disabled: true, "aria-hidden": "true" }, "·"), h("span", {}, h("button", { class: "link", text: p[3] }))), out = outside(p).length;
+      nm.style.paddingLeft = `${Math.min(d, 20) * 18}px`; const link = nm.querySelector(".link"); Object.assign(link.style, { width: "auto", padding: "0" });
+      const leaf = h("div", { class: "leaf", onclick: () => open(p) }, nm, h("span", { class: "num", text: p[0] }), h("span", { text: p[6] }), h("span", { class: "cmd mono", text: p[5] || p[4] }), h("span", { text: out ? many(out, "connection") : "" }));
+      if (!all && fits(p)) link.style.color = "var(--go)";
+      rows.push(leaf); if (!shut) for (const k of c) walk(k, d + 1);
+    };
+    for (const p of P) if (!p.up) walk(p, 0);
+    put(box, h("div", { class: "leaf top" }, ["Program", "Number", "User", "Command", "Outside"].map(t => h("span", { text: t }))), rows.length ? rows : none("Nothing matches."));
+  };
+  const open = p => {
+    const s = S.get(p[0]) || [], chain = []; for (let q = p.up, n = 0; q && n < 30; n++) { chain.unshift(q); q = q.up; }
+    const rec = { file: p[10] || "", place: `program ${p[0]}`, time: p[7] || "", kind: "running program", user: p[6] || "", text: `${p[3]}: ${p[5] || p[4]}` };
+    openSide("Running program", `${p[3]} (${p[0]})`, [
+      h("section", {}, pairs(["Path", "Command", "User", "Started", "Signature", "SHA-256"], [p[4], p[5], p[6], when(p[7]), p[9], p[8]])),
+      h("section", {}, h("h3", { text: "Started by" }), chain.length ? h("ol", {}, chain.map(q => h("li", {}, h("button", { class: "link plain", onclick: () => open(q) }, `${q[3]} (${q[0]})`)))) : h("p", { class: "mut", text: p[2] ? `${p[2]} (${p[1]}), which was no longer running` : "Its starter was no longer running." })),
+      (kids.get(p) || []).length ? h("section", {}, h("h3", { text: "Started these" }), h("ul", {}, kids.get(p).map(q => h("li", {}, h("button", { class: "link plain", onclick: () => open(q) }, `${q[3]} (${q[0]})`))))) : null,
+      h("section", {}, h("h3", { text: "Connections" }), s.length ? h("table", {}, h("tbody", {}, s.slice(0, 200).map(c => h("tr", {}, h("td", { class: "mono", text: `${c[1]}:${c[2] || "*"}` }), h("td", { class: "mono", text: c[3] ? `${c[3]}:${c[4] || "*"}` : "" }), h("td", { text: state(c[5]) }))))) : h("p", { class: "mut", text: "None." })),
+      nearBox(p[7]), markBox(rec)]);
+  };
+  words.addEventListener("input", () => { tree.words = words.value; draw(); });
+  part("p").then(d => {
+    if (mine !== run) return;
+    P = d.programs.map(p => p.slice()); for (const s of d.sockets) (S.get(s[0]) || S.set(s[0], []).get(s[0])).push(s);
+    for (const p of P) if (!byId.has(p[0])) byId.set(p[0], p);
+    for (const p of P) { const up = byId.get(p[1]); if (!up || up === p || p[7] && up[7] && up[7] > p[7]) continue; let q = up, n = 0; while (q && q !== p && n++ < 64) q = q.up; if (q === p) continue; p.up = up; (kids.get(up) || kids.set(up, []).get(up)).push(p); }
+    draw();
+  }, e => put(box, none(e.message)));
+};
+
+// ---- search in everything -------------------------------------------------------------------------------------
+const everyView = q => {
+  const mine = ++run, alive = () => mine === run, want = wordsOf(q), body = h("tbody"), bar = h("i"), state = h("span", { class: "mut" });
+  put(app, h("div", { class: "head" }, h("div", {}, h("h1", { text: `Search: ${q}` }), h("p", { class: "mut", text: "Looks through the timeline and every list." })), state), h("div", { class: "panel" }, h("div", { class: "bar2" }, bar), h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Where", "Part", "Hits"].map(t => h("th", { scope: "col", text: t })))), body))));
+  if (!want.length) { put(body, h("tr", {}, h("td", { colspan: "3" }, none("Type a word in the search box above.")))); return; }
+  (async () => {
+    const jobs = [{ title: "Timeline", group: "All sources", parts: LINE.parts.length, name: i => `t${i + 1}`, text: r => `${r[6]}\n${r[5]}\n${LINE.labels[r[2]]}\n${LINE.files[r[3]]}`, open: () => { Object.assign(line, { words: q, user: "", pattern: "", from: "", to: "", range: "all", near: "", off: new Set(), page: 0 }); go("timeline"); } }]
+      .concat(TABLES.slice().sort((a, b) => a.parts - b.parts).map(t => ({ title: t.title, group: GROUPS[t.group], parts: t.parts, name: i => `${t.id}_${i + 1}`, text: r => r.join("\n"), open: () => { tab[t.id] = { words: q, pattern: "", sort: -1, down: false, page: 0, gone: false, all: false }; go(`${t.group}/${t.id}`); } })));
+    const all = jobs.reduce((n, j) => n + j.parts, 0); let done = 0, found = 0;
+    try {
+      for (const j of jobs) {
+        let n = 0;
+        if (!await scan(j.name, 0, j.parts, r => { const x = j.text(r).toLowerCase(); if (want.every(w => x.includes(w))) n++; }, alive, x => { bar.style.width = `${Math.round((done + x * j.parts) / all * 100)}%`; })) return;
+        done += j.parts; bar.style.width = `${Math.round(done / all * 100)}%`;
+        if (n) { found++; body.append(h("tr", { class: "go", onclick: j.open }, h("td", {}, h("button", { class: "link", text: j.title })), h("td", { text: j.group }), h("td", { class: "num", text: n0(n) }))); }
+        state.textContent = done < all ? "Searching…" : "Finished.";
+      }
+      bar.style.width = "0"; if (!found) put(body, h("tr", {}, h("td", { colspan: "3" }, none("Nothing matches in the collected data.", h("p", { text: "That is no proof that it was never there. The overview lists what was not collected." })))));
+    } catch (e) { state.textContent = e.message; }
+  })();
+};
+
+// ---- overview and marks ----------------------------------------------------------------------------------------------
+const STATUS = { Collected: ["approved", "Collected"], Partly: ["waiting", "Partly"], Failed: ["waiting", "Not collected"], NotStarted: ["waiting", "Not started"], Skipped: ["rejected", "Left out"], NotHere: ["rejected", "Not on this computer"] };
+const overview = () => {
+  run++; const a = DATA.about, c = {}; for (const i of DATA.items) c[i[3]] = (c[i[3]] || 0) + 1;
+  const missing = DATA.items.filter(i => i[3] !== "Collected" && i[3] !== "NotHere"), card = (n, t, sub, to) => h("button", { onclick: () => go(to) }, h("b", { class: "num", text: n0(n) }), h("strong", { text: t }), h("span", { class: "mut small", text: sub }));
+  const all = TABLES.filter(t => t.name === "All_Files").reduce((n, t) => n + t.rows, 0), took = a.started && a.finished ? Math.round((Date.parse(a.finished) - Date.parse(a.started)) / 60000) : 0;
+  const table = items => h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["What", "State", "Why, and what you can do"].map(t => h("th", { scope: "col", text: t })))), h("tbody", {}, items.map(i => h("tr", {}, h("td", {}, h("b", { text: i[1] }), h("div", { class: "mut small", text: [i[0], i[2]].filter(Boolean).join(" · ") })), h("td", { class: "fit" }, h("span", { class: `tag ${(STATUS[i[3]] || ["", ""])[0]}`, text: (STATUS[i[3]] || ["", i[3]])[1] })), h("td", {}, i[6].length ? i[6].map(r => h("div", {}, r[0], r[1] && h("div", { class: "mut", text: r[1] }))) : h("span", { class: "mut", text: i[4] ? `${many(i[4], "file")}, ${bytes(i[5] * 1024)}` : "" })))))));
+  put(app, h("div", { class: "head" }, h("div", {}, h("h1", { text: a.host || "Collection" }), h("p", { class: "mut", text: "Everything that was collected from this computer. This page shows the facts. It does not judge them." }))),
+    h("div", { class: "cards" }, card(LINE.rows, "Records with a time", "Timeline", "timeline"), DATA.running ? card(DATA.running, "Running programs", "With their connections", "running") : null, all ? card(all, "Files and folders", "With all their times", "files") : null,
+      Object.keys(GROUPS).filter(g => !["files", "points", "collection"].includes(g) && TABLES.some(t => t.group === g)).map(g => { const m = TABLES.filter(t => t.group === g); return card(m.reduce((n, t) => n + t.rows, 0), GROUPS[g], many(m.length, "list"), g); })),
+    h("div", { class: "two" }, h("div", { class: "panel" }, h("div", { class: "cap" }, h("h2", { text: "This collection" })), h("div", { class: "pad" }, h("dl", { class: "facts" }, [["Computer", a.host], ["System", a.os], ["Started last", a.boot && when(a.boot) + " UTC"], ["Time zone", a.zone], ["Case", a.case], ["Collected by", a.by], ["Collected", a.started && `${when(a.started)} UTC${took ? `, ${many(took, "minute")}` : ""}`], ["Kind", a.mode], ["Rights", a.admin ? "Administrator" : "Without administrator rights. Many places could not be read."], ["This page made", `${when(DATA.made)} UTC, after the evidence was sealed`]].filter(x => x[1]).map(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])))),
+      h("div", { class: "panel" }, h("div", { class: "cap" }, h("h2", { text: "How complete it is" })), h("div", { class: "pad" }, h("p", {}, Object.entries(c).map(([k, n], i) => `${i ? ", " : ""}${n} ${(STATUS[k] || ["", k])[1].toLowerCase()}`).join("") + "."), h("p", { class: "mut", text: missing.length ? "What was not collected can hide things. An empty list on this page proves nothing about a part that is missing below." : "Every part that exists on this computer was collected." })))),
+    missing.length ? h("div", { class: "panel" }, h("div", { class: "cap" }, h("h2", { text: `Not collected, or only in part (${missing.length})` })), table(missing)) : null,
+    h("details", { class: "panel" }, h("summary", { class: "pad", text: `Everything that was asked for (${DATA.items.length})` }), table(DATA.items)),
+    DATA.notes.length ? h("details", { class: "panel" }, h("summary", { class: "pad", text: `Notes about files that could not be shown in full (${DATA.notes.length})` }), h("ul", {}, DATA.notes.map(n => h("li", { text: n })))) : null);
+};
+const marksView = () => {
+  run++; const pick = h("input", { type: "file", accept: ".json", hidden: true, onchange: () => { if (pick.files[0]) loadMarks(pick.files[0]); } });
+  const rows = [...marks.values()].sort((a, b) => (a.time || "~").localeCompare(b.time || "~"));
+  put(app, h("div", { class: "head" }, h("div", {}, h("h1", { text: "My marks" }), h("p", { class: "mut", text: "A page opened from a folder cannot save by itself. Save your marks before you close it, and keep the file with the evidence. Read it in again here, or in the analysis tool." })), h("div", { class: "row" }, pick, h("button", { onclick: () => pick.click() }, "Read marks from a file"), h("button", { disabled: !rows.length, onclick: () => save(fileName("Hawk_marks") + ".csv", "text/csv", csv([["mark", "comment", "time_utc", "kind", "user", "text", "file", "place"]].concat(rows.map(m => [MARK[m.what] || "", m.note, m.time, m.kind, m.user, m.text, m.file, m.place])))) }, "Save as CSV"), h("button", { class: "main", disabled: !rows.length, onclick: saveMarks }, "Save my marks"))),
+    h("div", { class: "panel" }, rows.length ? h("div", { class: "scroll" }, h("table", { class: "rows" }, h("thead", {}, h("tr", {}, ["Mark", "Time (UTC)", "What", "Comment", ""].map(t => h("th", { scope: "col", text: t })))), h("tbody", {}, rows.map(m => h("tr", {}, h("td", { class: "fit", text: MARK[m.what] || "Comment" }), h("td", { class: "fit", text: when(m.time) }), h("td", { class: "x" }, m.text.slice(0, 500), h("div", { class: "mut small", text: `${m.file}, ${m.place}` })), h("td", { text: m.note }), h("td", { class: "fit" }, m.time && h("button", { class: "plain", onclick: () => around(m.time, 5) }, "Around it"), h("button", { class: "plain", onclick: () => { marks.delete(markKey(m)); unsaved = true; menu(); marksView(); } }, "Remove"))))))) : none("No marks yet.", h("p", { text: "Click any record or row, then choose Follow up, Goes into the report or Normal." }))));
+};
+
+// ---- frame ---------------------------------------------------------------------------------------------------------------
+const go = to => { if (location.hash === "#" + to) show(); else location.hash = to; };
+const ICON = { system: "computers", programs: "attack", network: "compare", accounts: "accounts", autostart: "collect", files: "evidence", logs: "result", browser: "web", security: "scan", points: "findings", collection: "evidence" };
+const menu = () => {
+  const now = location.hash.slice(1).split("/")[0] || "overview", item = (id, name, ic, n) => h("a", { href: "#" + id, "aria-current": now === id ? "page" : null }, icon(ic), name, n ? h("i", { text: n0(n) }) : null);
+  const some = Object.keys(GROUPS).filter(g => TABLES.some(t => t.group === g));
+  put(rail, item("overview", "Overview", "overview"), item("timeline", "Timeline", "timeline"), DATA.running ? item("running", "Running programs", "attack") : null, item("marks", "My marks", "marks", marks.size), h("h2", { text: "Collected" }), some.filter(g => !["points", "collection"].includes(g)).map(g => item(g, GROUPS[g], ICON[g])), h("h2", { text: "More" }), some.filter(g => ["points", "collection"].includes(g)).map(g => item(g, GROUPS[g], ICON[g])), h("p", { text: `${DATA.about.case || "No case number"}. Offline page, nothing leaves this computer.` }));
+};
+const show = () => {
+  const raw = location.hash.slice(1), [page, id] = raw.split("/"); rail.classList.remove("open"); menu();
+  if (page === "timeline") timelineView(); else if (page === "running") programView(); else if (page === "marks") marksView(); else if (page === "search") everyView(decodeURIComponent(raw.slice(7))); else if (GROUPS[page] && TABLES.some(t => t.group === page)) groupView(page, id); else overview();
+};
+const root = document.documentElement, dark = () => root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme:dark)").matches;
+const box = h("input", { type: "search", placeholder: "Search everything that was collected", "aria-label": "Search everything", spellcheck: "false" });
+put($("bar"), h("button", { id: "menu", "aria-label": "Menu", onclick: () => rail.classList.toggle("open") }, icon("menu")), h("a", { class: "brand", href: "#overview" }, icon("hawk"), h("span", { text: "Hawk collection" })),
+  h("form", { onsubmit: e => { e.preventDefault(); if (box.value.trim()) go("search/" + encodeURIComponent(box.value.trim())); } }, icon("records"), box), h("button", { class: "push", id: "theme", onclick: () => { root.dataset.theme = dark() ? "light" : "dark"; } }, icon("theme"), h("span", { text: "Light or dark" })));
+document.title = `${DATA.about.host || "Collection"} · Hawk collection`;
+window.addEventListener("hashchange", () => { closeSide(); window.scrollTo(0, 0); show(); });
+show();
+});
+</script>
+<script src="Hawk_View/index.hawk"></script>
+</body>
+</html>

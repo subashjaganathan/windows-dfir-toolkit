@@ -97,10 +97,10 @@ function Copy-Part([string]$From, [string[]]$Names, [string]$To) {
 }
 Write-Host '[*] Copying...'
 $Kit = "$Target\Kit"
-Copy-Part $WinToolkit @('Scripts', 'Tools', 'IOCs', 'Paths', 'Run_IR_Collection.ps1', 'Analyze-Evidence.ps1', 'hawk.ps1', 'README.md', 'LICENSE') "$Kit\Windows"
+Copy-Part $WinToolkit @('Scripts', 'Tools', 'IOCs', 'Paths', 'Run_IR_Collection.ps1', 'Analyze-Evidence.ps1', 'Build-Viewer.ps1', 'hawk.ps1', 'README.md', 'LICENSE') "$Kit\Windows"
 if ($LinuxToolkit) { Copy-Part $LinuxToolkit @('Scripts', 'Tools', 'Reports', 'Paths', 'collect.sh', 'hawk.sh', 'SHA256SUMS.toolkit', 'README.md', 'LICENSE') "$Kit\Linux" }
 foreach ($To in $Have.Keys) { [IO.File]::Copy($Have[$To], "$Kit\$To") }
-foreach ($N in 'Start-Hawk.ps1', 'Kit_Check.ps1') { [IO.File]::Copy("$PSScriptRoot\$N", "$Kit\$N") }
+foreach ($N in 'Start-Hawk.ps1', 'Kit_Check.ps1', 'Hawk_Window.ps1') { [IO.File]::Copy("$PSScriptRoot\$N", "$Kit\$N") }
 [IO.File]::Copy("$PSScriptRoot\START-WINDOWS.cmd", "$Target\START-WINDOWS.cmd")
 $Read = [IO.File]::ReadAllText("$PSScriptRoot\READ-ME-FIRST.txt")
 if ($LinuxToolkit) { [IO.File]::Copy("$PSScriptRoot\start-linux.sh", "$Target\start-linux.sh") }

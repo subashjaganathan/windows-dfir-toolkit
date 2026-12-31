@@ -3,56 +3,137 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hawk platform</title>
+<title>Hawk console</title>
 <style nonce="{{NONCE}}">
-:root{color-scheme:dark;--bg:#0c1a33;--deep:#081226;--card:#13264a;--line:#29406e;--ink:#f1f5fd;--mut:#b4c2dd;--go:#5cc8ff;
---critical:#ff9d8a;--high:#ffb870;--medium:#ffdf7e;--low:#b5e07c;--info:#b4c2dd}
-@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#fff;--deep:#0c1a33;--card:#eef3fb;--line:#cad6ea;--ink:#0c1a33;--mut:#4b5b7a;--go:#0a5fa8;
---critical:#a3271a;--high:#a04606;--medium:#7d5a00;--low:#3f6b10;--info:#4b5b7a}}
+:root{color-scheme:light;--bg:#f3f5f9;--panel:#fff;--soft:#f7f9fc;--ink:#14213a;--mut:#526078;--line:#dde3ec;--firm:#c3ccda;--go:#0b5cad;--goink:#fff;--pick:#e5effa;--rail:#0a1731;--railon:#1b3057;--shade:#0a173133;
+--critical:#b3261e;--high:#b14a08;--medium:#806000;--low:#3a6b16;--info:#526078;--criticalbg:#b3261e;--highbg:#e0701a;--mediumbg:#f3c944;--lowbg:#a9cf85;--infobg:#c9d2df;--criticalfg:#fff;--pillfg:#1c1405;--ok:#2c6a14}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0b1324;--panel:#131e34;--soft:#182540;--ink:#e8eef9;--mut:#a3b1c9;--line:#263553;--firm:#3b4d72;--go:#6bbcff;--goink:#08152c;--pick:#1b3158;--rail:#070e1d;--railon:#1b2e52;--shade:#0009;
+--critical:#ff9c90;--high:#ffb27a;--medium:#f5d469;--low:#a8d983;--info:#a3b1c9;--criticalbg:#d5433a;--highbg:#ee8636;--ok:#9fdc7d}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0b1324;--panel:#131e34;--soft:#182540;--ink:#e8eef9;--mut:#a3b1c9;--line:#263553;--firm:#3b4d72;--go:#6bbcff;--goink:#08152c;--pick:#1b3158;--rail:#070e1d;--railon:#1b2e52;--shade:#0009;
+--critical:#ff9c90;--high:#ffb27a;--medium:#f5d469;--low:#a8d983;--info:#a3b1c9;--criticalbg:#d5433a;--highbg:#ee8636;--ok:#9fdc7d}
 *{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
-header{background:#081226;color:#f1f5fd;padding:14px max(4vw,16px);display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
-header b{font-size:20px}header span{color:#b4c2dd;font-size:14px;overflow-wrap:anywhere}
-main{padding:24px max(4vw,16px) 60px;max-width:1240px;margin:auto}
-h1{font-size:clamp(26px,4vw,38px);line-height:1.12;margin:0 0 10px;text-wrap:balance}h2{font-size:21px;margin:32px 0 10px}h3{font-size:17px;margin:0 0 4px}
-p{margin:0 0 10px;max-width:70ch}.mut{color:var(--mut)}.small{font-size:14px}
-button,select,input,textarea{font:inherit;color:inherit;border-radius:8px;min-height:44px}
-button{background:none;border:1px solid var(--line);padding:8px 16px;cursor:pointer}button:hover{border-color:var(--go)}
-button.main{background:var(--go);border-color:var(--go);color:var(--bg);font-weight:600}button:disabled{opacity:.5;cursor:default}
-:focus-visible{outline:3px solid var(--go);outline-offset:2px}
-select,input[type=text],input[type=search],textarea{background:var(--card);border:1px solid var(--line);padding:8px 12px;width:100%}
-textarea{min-height:76px;resize:vertical}
-.top{display:grid;gap:24px;grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:stretch}
-.drop{border:2px dashed var(--line);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:10px;justify-content:center;background:var(--card)}
-.drop.over{border-color:var(--go)}
-.nums{display:flex;flex-wrap:wrap;gap:10px 34px;margin:18px 0}.nums b{display:block;font-size:42px;line-height:1.05}
-.case{display:grid;grid-template-columns:104px minmax(0,1fr) auto;gap:4px 16px;align-items:center;width:100%;text-align:left;border-width:0 0 1px;border-radius:0;padding:14px 4px}
-.case:hover{background:var(--card)}
-.lv{font-weight:700}.critical{color:var(--critical)}.high{color:var(--high)}.medium{color:var(--medium)}.low{color:var(--low)}.info{color:var(--info)}
-.stage{display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr) 40px;gap:4px 14px;align-items:center;margin:8px 0}
-.bar{height:14px;border-radius:4px;background:currentColor;min-width:4px}
-nav{display:flex;gap:6px;flex-wrap:wrap;margin:18px 0;border-bottom:1px solid var(--line);padding-bottom:12px}nav button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-ol,ul{padding-left:24px;margin:6px 0 14px}li{margin:6px 0;max-width:80ch;overflow-wrap:anywhere}
-.f{border-bottom:1px solid var(--line);padding:12px 0}.f summary{cursor:pointer;display:grid;grid-template-columns:84px minmax(0,1fr);gap:12px}.f summary span{overflow-wrap:anywhere}.f>div{padding:10px 0 4px 96px}
-input[type=checkbox]{min-height:0;width:18px;height:18px;vertical-align:-3px}label{display:block;margin:10px 0}.row label{margin:0}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border-radius:10px;padding:16px;margin:12px 0;font:15px/1.55 inherit;max-height:70vh;overflow-y:auto}
-pre.code{font:13px/1.5 Consolas,ui-monospace,monospace}
-.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}.row>*{flex:0 1 auto}.row>.grow{flex:1 1 220px}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}.note{border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:12px 0}
-#msg{position:fixed;left:16px;right:16px;bottom:16px;max-width:680px;margin:auto;background:#f1f5fd;color:#0c1a33;padding:12px 16px;border-radius:10px;box-shadow:0 6px 24px #0008}
-@media(max-width:720px){.top,.two{grid-template-columns:minmax(0,1fr)}.case{grid-template-columns:84px minmax(0,1fr)}.case>:last-child{grid-column:2}.stage{grid-template-columns:minmax(0,1fr) 40px}.stage>:nth-child(2){grid-column:1/-1;grid-row:2}.f>div{padding-left:0}.f summary{grid-template-columns:70px minmax(0,1fr)}}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Roboto,sans-serif}
+.num,td,.mono{font-variant-numeric:tabular-nums}.mono,code{font-family:"Cascadia Mono",Consolas,ui-monospace,"DejaVu Sans Mono",monospace;font-size:12.5px}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+a{color:var(--go)}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+
+/* frame */
+#bar{position:fixed;inset:0 0 auto 0;height:52px;z-index:5;background:var(--rail);color:#eef3fc;display:flex;align-items:center;gap:14px;padding:0 16px}
+#bar .brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:16px;width:208px;color:inherit;text-decoration:none}#bar .brand svg{width:26px;height:26px;stroke:none;fill:#5cb8ff}
+#bar form{flex:1 1 200px;max-width:560px;position:relative}#bar form svg{position:absolute;left:10px;top:7px;color:#a9b8d3;width:18px;height:18px}
+#bar input{height:32px;width:100%;border:1px solid #33486f;border-radius:4px;background:#14254a;color:#eef3fc;padding:0 10px}#bar form input{padding-left:36px}#bar input::placeholder{color:#a9b8d3}
+#bar .who{width:210px;margin-left:auto}#bar button{background:none;border:0;color:inherit;padding:6px;min-height:32px;display:flex;gap:6px;align-items:center;border-radius:4px}#bar button:hover{background:#1b3057}#menu{display:none!important}
+#rail{position:fixed;inset:52px auto 0 0;width:224px;background:var(--rail);color:#c5d1e6;overflow-y:auto;padding:10px 8px;display:flex;flex-direction:column;gap:2px;z-index:4}
+#rail h2{font-size:12px;font-weight:600;color:#8fa2c4;margin:16px 10px 4px}#rail h2:first-child{margin-top:4px}
+#rail a{display:flex;align-items:center;gap:11px;color:inherit;text-decoration:none;padding:7px 10px;border-radius:4px;min-height:36px}#rail a:hover{background:#13254a;color:#fff}#rail a[aria-current=page]{background:var(--railon);color:#fff;font-weight:600}
+#rail a[aria-current=page] svg{color:#6bbcff}#rail i{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;background:#2b4371;color:#fff;border-radius:9px;padding:0 7px;line-height:18px}
+#rail p{margin:auto 10px 4px;padding-top:18px;font-size:12px;color:#8fa2c4;overflow-wrap:anywhere;width:auto;align-self:stretch}
+main{margin:52px 0 0 224px;padding:20px 24px 60px;max-width:1640px}
+#msg{position:fixed;left:50%;transform:translateX(-50%);top:62px;z-index:20;max-width:min(680px,92vw);background:#14213a;color:#f3f6fc;border:1px solid #3b4d72;padding:10px 16px;border-radius:6px;box-shadow:0 8px 30px var(--shade)}
+
+/* text and controls */
+h1{font-size:22px;line-height:1.3;font-weight:600;margin:0;text-wrap:balance}h2{font-size:16px;font-weight:600;margin:0}h3{font-size:14px;font-weight:600;margin:0 0 4px}
+p{margin:0 0 8px;max-width:80ch}.mut{color:var(--mut)}.small{font-size:12.5px}
+.head{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-start;margin-bottom:16px}.head>div:first-child{flex:1 1 380px}.head p{margin:3px 0 0}.crumb{font-size:12.5px;margin-bottom:4px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--firm);border-radius:4px;min-height:32px;padding:4px 14px;cursor:pointer;font-weight:600}button:hover{border-color:var(--go);color:var(--go)}
+button.main{background:var(--go);border-color:var(--go);color:var(--goink)}button.main:hover{filter:brightness(1.1);color:var(--goink)}button.plain{border-color:transparent;background:none;color:var(--go);padding:4px 8px}button:disabled{opacity:.5;cursor:default}
+main select,main input[type=text],main input[type=search],main textarea,#side select,#side input,#side textarea{background:var(--panel);border:1px solid var(--firm);border-radius:4px;min-height:32px;padding:4px 10px;width:100%}
+textarea{min-height:72px;resize:vertical}input[type=checkbox]{width:16px!important;height:16px;min-height:0!important;margin:0;vertical-align:-3px;accent-color:var(--go)}
+label{display:block;margin:10px 0;font-weight:600}label>input,label>select,label>textarea{font-weight:400;margin-top:4px}label.in{display:flex;align-items:center;gap:7px;margin:0;font-weight:400;white-space:nowrap}label.in>input{margin:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.grow{flex:1 1 220px}.push{margin-left:auto}
+ol,ul{padding-left:22px;margin:6px 0 10px}li{margin:5px 0;max-width:90ch;overflow-wrap:anywhere}
+
+/* panels */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;margin-bottom:16px}.panel>.cap{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}.panel>.cap h2{margin-right:auto}.pad{padding:14px 16px}
+.cols{display:grid;gap:16px;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start}.two{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.two>.panel{margin:0}
+.tiles{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));background:var(--panel);border:1px solid var(--line);border-radius:6px;margin-bottom:16px;overflow:hidden}
+.tiles button{display:block;border:0;border-right:1px solid var(--line);border-radius:0;text-align:left;padding:12px 16px;font-weight:400;background:none;color:var(--ink)}.tiles button:last-child{border-right:0}.tiles button:hover{background:var(--soft);color:var(--ink)}.tiles b{display:block;font-size:28px;line-height:1.2;font-weight:600}.tiles .critical b{color:var(--critical)}.tiles .high b{color:var(--high)}.tiles .medium b{color:var(--medium)}.tiles .low b{color:var(--low)}
+.pill{display:inline-block;min-width:62px;text-align:center;border-radius:3px;font-size:12px;font-weight:600;line-height:20px;padding:0 8px;color:var(--pillfg);white-space:nowrap}
+.pill.critical{background:var(--criticalbg);color:var(--criticalfg)}.pill.high{background:var(--highbg)}.pill.medium{background:var(--mediumbg)}.pill.low{background:var(--lowbg)}.pill.info{background:var(--infobg)}
+.tag{display:inline-flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap}.tag::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}.tag.approved,.tag.read{color:var(--ok)}.tag.waiting,.tag.part{color:var(--medium)}
+/* how sure: a full, half or empty mark. No colour of good or bad */
+.tag.confirmed::before,.tag.likely::before,.tag.possible::before,.tag.visible::before{width:10px;height:10px;border:2px solid var(--go);background:none}.tag.confirmed::before{background:var(--go)}.tag.likely::before{background:linear-gradient(90deg,var(--go) 50%,transparent 50%)}.tag.visible::before{border-style:dotted;border-color:var(--mut)}.tag.rejected,.tag.not{color:var(--mut)}
+
+/* tables */
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th{position:sticky;top:0;text-align:left;font-size:12.5px;font-weight:600;color:var(--mut);background:var(--soft);border-bottom:1px solid var(--line);padding:0 12px;height:34px;white-space:nowrap}th button{border:0;background:none;padding:0;min-height:30px;color:inherit;font-size:inherit}th[aria-sort] button::after{content:" \2193"}th[aria-sort=ascending] button::after{content:" \2191"}
+td{border-bottom:1px solid var(--line);padding:8px 12px;vertical-align:top;overflow-wrap:anywhere}tr:last-child td{border-bottom:0}tbody tr.go{cursor:pointer}tbody tr.go:hover{background:var(--soft)}tbody tr.on{background:var(--pick)}
+td.fit,th.fit{width:1%;white-space:nowrap;overflow-wrap:normal}td .link{border:0;background:none;padding:0;min-height:0;text-align:left;color:inherit;font-weight:600}td .link:hover{color:var(--go);text-decoration:underline}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{font-weight:400;border-radius:4px;padding:3px 11px}.chips button[aria-pressed=true]{background:var(--pick);border-color:var(--go);color:var(--ink);font-weight:600}
+.bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--pick);padding:8px 16px;border-bottom:1px solid var(--line)}
+.none{padding:34px 16px;text-align:center;color:var(--mut)}.none p{margin:0 auto 10px}
+
+/* tabs */
+.tabs{display:flex;flex-wrap:wrap;gap:0 4px;border-bottom:1px solid var(--line);margin:0 0 16px}.tabs button{border:0;background:none;border-radius:0;padding:8px 12px;font-weight:400;border-bottom:3px solid transparent;margin-bottom:-1px}.tabs button[aria-selected=true]{font-weight:600;border-bottom-color:var(--go);color:var(--ink)}
+
+/* lanes: one line of time for every computer */
+.lanes{padding:14px 16px 10px}.lane{display:grid;grid-template-columns:150px minmax(0,1fr);align-items:stretch}.lane>span{font-weight:600;padding:8px 10px 8px 0;overflow-wrap:anywhere}.track{position:relative;border-left:1px solid var(--firm);border-bottom:1px solid var(--line);min-height:44px}.lane:first-child .track{border-top:1px solid var(--line)}
+.track i{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}.dot{position:absolute;width:14px;height:14px;min-height:0;padding:0;border-radius:3px;border:1px solid var(--panel);margin-left:-7px}.dot:hover,.dot:focus-visible{transform:scale(1.35);z-index:2;border-color:var(--ink)}.dot.critical{background:var(--criticalbg)}.dot.high{background:var(--highbg)}.dot.medium{background:var(--mediumbg)}.dot.low{background:var(--lowbg)}.dot.info{background:var(--infobg)}
+.axis{position:relative;height:22px;margin-left:150px}.axis span{position:absolute;top:4px;transform:translateX(-50%);font-size:12px;color:var(--mut);white-space:nowrap}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--mut)}.key span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--c)}.key .critical{--c:var(--criticalbg)}.key .high{--c:var(--highbg)}.key .medium{--c:var(--mediumbg)}.key .low{--c:var(--lowbg)}
+
+/* attack stages and matrix */
+.stage{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;width:100%;text-align:left;border:0;background:none;font-weight:400;padding:6px 16px;border-radius:0}.stage:hover{background:var(--soft);color:var(--ink)}.stage>div{grid-column:1/-1;height:6px;border-radius:3px;background:var(--line);overflow:hidden;display:flex}.stage>div>i{height:100%}
+.f-critical{background:var(--criticalbg)}.f-high{background:var(--highbg)}.f-medium{background:var(--mediumbg)}.f-low{background:var(--lowbg)}.f-info{background:var(--infobg)}
+.matrix{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(118px,1fr);gap:8px;padding:14px 16px}.matrix h3{font-size:13px;min-height:40px;margin:0 0 6px}.matrix h3 span{display:block;font-weight:400;color:var(--mut)}
+.tech{display:block;width:100%;text-align:left;font-weight:400;padding:7px 9px;margin-bottom:6px;font-size:12.5px;line-height:1.35;color:var(--pillfg);border-color:transparent}.tech b{display:block}.tech.critical{background:var(--criticalbg);color:var(--criticalfg)}.tech.high{background:var(--highbg)}.tech.medium{background:var(--mediumbg)}.tech.low{background:var(--lowbg)}.tech:hover{color:inherit;border-color:var(--ink)}.tech:not(.critical):hover{color:var(--pillfg)}
+
+/* side panel */
+#side{position:fixed;inset:52px 0 0 auto;width:min(620px,100vw);background:var(--panel);border-left:1px solid var(--firm);box-shadow:-10px 0 34px var(--shade);z-index:6;display:flex;flex-direction:column}#side header{padding:14px 18px 12px;border-bottom:1px solid var(--line)}#side header h2{font-size:17px;line-height:1.35;margin-top:8px;overflow-wrap:anywhere}#side .body{overflow-y:auto;padding:14px 18px;flex:1}#side footer{border-top:1px solid var(--line);padding:12px 18px;background:var(--soft)}#side .body section{margin-bottom:18px}
+#side header button,.icon{padding:4px 7px;min-height:30px}
+dl{display:grid;grid-template-columns:120px minmax(0,1fr);gap:5px 12px;margin:0}dt{color:var(--mut)}dd{margin:0;overflow-wrap:anywhere}
+.src{border:1px solid var(--line);border-radius:4px;margin:8px 0;background:var(--soft)}.src p{margin:0;padding:6px 10px;max-width:none}.src pre{margin:0;border-top:1px solid var(--line);border-radius:0;padding:8px 10px;background:none;max-height:180px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:12px 14px;margin:10px 0;font:inherit;max-height:70vh;overflow-y:auto}pre.code,.src pre{font:12.5px/1.5 "Cascadia Mono",Consolas,ui-monospace,monospace}.src pre{border-width:1px 0 0}
+.f{border-bottom:1px solid var(--line);padding:9px 0}.f:last-child{border-bottom:0}.f>summary{cursor:pointer;display:grid;grid-template-columns:74px minmax(0,1fr);gap:12px;align-items:start}.f>div{padding:10px 0 4px 86px}.note{border:1px solid var(--line);border-radius:4px;padding:10px 14px;margin:10px 0;background:var(--soft)}
+.drop{border:2px dashed var(--firm);border-radius:6px;padding:34px 20px;text-align:center;background:var(--panel);margin-bottom:16px}.drop p{margin:4px auto 12px}.drop.over{border-color:var(--go);background:var(--pick)}
+@media(max-width:1180px){.cols{grid-template-columns:minmax(0,1fr)}.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}.tiles button{border-bottom:1px solid var(--line)}.tiles button:last-child{grid-column:span 2}}
+@media(max-width:900px){#menu{display:flex!important}#rail{display:none}#rail.open{display:flex;box-shadow:12px 0 30px var(--shade)}main{margin-left:0;padding:16px 14px 60px}#bar{gap:8px;padding:0 8px}#bar .brand{width:auto}#bar .brand span{display:none}#bar .who{width:120px}.two{grid-template-columns:minmax(0,1fr)}.opt{display:none}.lane{grid-template-columns:92px minmax(0,1fr)}.axis{margin-left:92px}.axis span:nth-child(even){display:none}.f>div{padding-left:0}#side{inset:52px 0 0 0;width:auto}}
+@media(max-width:520px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#theme span{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.filters{display:grid;grid-template-columns:minmax(220px,2fr) repeat(3,minmax(140px,1fr));gap:10px 12px;align-items:end}.filters label{margin:0}.under{margin-top:12px}
+.times{display:inline-block;background:var(--pick);border-radius:9px;padding:0 8px;font-size:12px;font-weight:600;margin-right:8px;line-height:18px}.clip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.times+.clip{display:inline}.tag.bad{color:var(--critical)}
+.tree{padding:6px 0}.leaf{display:grid;grid-template-columns:minmax(240px,1.1fr) 70px 170px minmax(160px,2fr) 100px;gap:10px;padding:4px 16px;align-items:start;border-bottom:1px solid var(--line)}.leaf.top{color:var(--mut);font-size:12.5px;font-weight:600;background:var(--soft)}
+.leaf:not(.top){cursor:pointer}.leaf:not(.top):hover{background:var(--soft)}.leaf>*{overflow-wrap:anywhere}.leaf .nm{display:flex;gap:4px}.leaf .nm button{min-height:0;padding:0 5px;border:0;background:none}.leaf .nm>button,.leaf .nm>i{width:22px;flex:none}.leaf .link{color:inherit;text-align:left}.leaf .link:hover{color:var(--go);text-decoration:underline}
+.leaf .cmd{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+@media(max-width:1180px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.leaf{grid-template-columns:minmax(0,1fr) 70px}.leaf>:nth-child(n+3){display:none}}@media(max-width:620px){.filters{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
-<header><b>Hawk platform</b><span id="where"></span></header>
-<main id="app"><p>Loading your cases…</p></main>
+<template id="icons">
+<svg data-n="hawk" viewBox="0 0 26 26"><path d="M2 5c6 .4 9.600 2.600 11 6.500C14.400 7.600 18 5.400 24 5c-1 6-4 9.500-8 11l-3 6-3-6C6 14.500 3 11 2 5z"/></svg>
+<svg data-n="overview" viewBox="0 0 20 20"><path d="M3 3h6v8H3zM11 3h6v5h-6zM11 11h6v6h-6zM3 14h6v3H3z"/></svg>
+<svg data-n="findings" viewBox="0 0 20 20"><path d="M10 3l8 14H2zM10 8.500v4M10 14.700v.1"/></svg>
+<svg data-n="timeline" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6v4.200l2.800 1.800"/></svg>
+<svg data-n="attack" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM3 8h14M7.700 4v12M12.300 4v12"/></svg>
+<svg data-n="computers" viewBox="0 0 20 20"><path d="M2.500 4h15v9.500h-15zM7 17h6M10 13.500V17"/></svg>
+<svg data-n="records" viewBox="0 0 20 20"><path d="M8.700 14.500a5.800 5.800 0 1 0 0-11.600 5.800 5.800 0 0 0 0 11.600zM13 13l4.300 4.300"/></svg>
+<svg data-n="programs" viewBox="0 0 20 20"><path d="M3 3h5v4H3zM12 8h5v4h-5zM12 14h5v4h-5zM5.500 7v9H12M5.500 10H12"/></svg>
+<svg data-n="marks" viewBox="0 0 20 20"><path d="M5.500 3h9v14L10 13.500 5.500 17z"/></svg>
+<svg data-n="indicators" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 12.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM10 1v4M10 15v4M1 10h4M15 10h4"/></svg>
+<svg data-n="evidence" viewBox="0 0 20 20"><path d="M2.500 5h5l1.800 2h8.200v9h-15z"/></svg>
+<svg data-n="result" viewBox="0 0 20 20"><path d="M4.500 2.500h8l3 3v12h-11zM7 11l2 2 4-4.500"/></svg>
+<svg data-n="scan" viewBox="0 0 20 20"><path d="M10 2.500l6.500 2.300v5c0 3.800-2.700 6.600-6.500 7.700-3.800-1.100-6.500-3.900-6.500-7.700v-5z"/></svg>
+<svg data-n="compare" viewBox="0 0 20 20"><path d="M3 7h12l-3-3M17 13H5l3 3"/></svg>
+<svg data-n="collect" viewBox="0 0 20 20"><path d="M10 3v9M6.500 8.800L10 12.300l3.500-3.500M3 13.500V17h14v-3.500"/></svg>
+<svg data-n="menu" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+<svg data-n="close" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg>
+<svg data-n="up" viewBox="0 0 20 20"><path d="M5 12.500l5-5 5 5"/></svg>
+<svg data-n="down" viewBox="0 0 20 20"><path d="M5 7.500l5 5 5-5"/></svg>
+<svg data-n="theme" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14zM10 17a7 7 0 1 1 0-14"/></svg>
+</template>
+<div id="bar"></div>
+<nav id="rail" aria-label="Main menu"></nav>
+<main id="app"><p>Loading your case…</p></main>
+<aside id="side" aria-label="Finding" hidden></aside>
 <div id="msg" role="status" hidden></div>
 <script nonce="{{NONCE}}">
 {
 "use strict";
 const key = new URLSearchParams(location.search).get("key");
-const app = document.getElementById("app"), msg = document.getElementById("msg");
-let state = null, timer = 0;
+const $ = id => document.getElementById(id), app = $("app"), msg = $("msg"), side = $("side"), rail = $("rail");
+let state = null, rev = { rows: [], hosts: [], tactics: [], more: 0 }, timer = 0, analyst = "";
+const keep = { get: k => { try { return sessionStorage.getItem(k) || ""; } catch { return ""; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* no storage: it is kept until the page closes */ } } };
 
 // All evidence is untrusted: it only ever becomes text, never markup.
 const h = (tag, props, ...kids) => {
@@ -65,14 +146,18 @@ const h = (tag, props, ...kids) => {
   e.append(...kids.flat(Infinity).filter(x => x != null && x !== false).map(x => x instanceof Node ? x : String(x)));
   return e;
 };
+const icon = n => { const s = $("icons").content.querySelector(`[data-n=${n}]`).cloneNode(true); s.setAttribute("aria-hidden", "true"); return s; };
 const say = (text, ms = 6000) => {
   msg.textContent = text; msg.hidden = false; clearTimeout(timer);
   if (ms) timer = setTimeout(() => { msg.hidden = true; }, ms);
 };
+let turn = 0;   // counts the views, so that a slow answer never replaces a view that was opened later
 const call = async (name, body, headers) => {
+  const mine = turn;
   const r = await fetch("/api/" + name, { method: "POST", headers: { "X-Hawk-Key": key, ...headers },
     body: body instanceof Blob ? body : JSON.stringify(body || {}) });
   const d = await r.json();
+  if (mine !== turn && ["case", "files", "records", "result", "tree", "marks"].includes(name)) return new Promise(() => {});
   if (!r.ok) throw new Error(d.error || "The request failed.");
   return d;
 };
@@ -80,102 +165,500 @@ const busy = async (button, work) => {
   button.disabled = true;
   try { await work(); } catch (e) { say(e.message); } finally { button.disabled = false; }
 };
-const WORD = { critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Nothing found" };
-const level = s => h("span", { class: "lv " + s }, s === "info" ? "Info" : WORD[s]);
-const show = (...kids) => { app.replaceChildren(...kids.flat(Infinity).filter(Boolean)); scrollTo(0, 0); };
-const when = t => (t || "").slice(0, 16).replace("T", " ");
+const SEV = ["critical", "high", "medium", "low", "info"], cap = s => s[0].toUpperCase() + s.slice(1);
+const level = s => h("span", { class: "pill " + s }, cap(s)), tag = s => h("span", { class: "tag " + s }, cap(s));
+const when = t => (t || "").slice(0, 16).replace("T", " "), many = (n, one, more) => `${n.toLocaleString("en")} ${n === 1 ? one : more || one + "s"}`;
+const show = (...kids) => { app.replaceChildren(...kids.flat(Infinity).filter(Boolean)); };
+const head = (title, text, ...actions) => h("div", { class: "head" }, h("div", null, h("h1", null, title), text ? h("p", { class: "mut" }, text) : null), h("div", { class: "row" }, actions));
+const panel = (title, body, ...more) => h("section", { class: "panel" }, title ? h("div", { class: "cap" }, h("h2", null, title), more) : null, body);
+const none = (...text) => h("div", { class: "none" }, text.map(t => typeof t === "string" ? h("p", null, t) : t));
+const go = to => { if (location.hash === "#" + to) route(); else location.hash = to; };
+const link = (to, text, cls = "") => h("button", { class: cls, onclick: () => go(to) }, text);
+const isScan = c => c.tool === "Hawk Malware Scan", machine = c => c.tool.replace(" DFIR Toolkit", "");
+const count = s => rev.rows.filter(f => f.state === s).length;
 
-// ---- home -------------------------------------------------------------
-async function home() {
-  state = await call("cases");
-  document.getElementById("where").textContent = "Runs only on this computer. Folder: " + state.root;
-  const c = state.cases, d = state.dashboard, bad = c.filter(x => ["critical", "high"].includes(x.level)).length;
-  const title = !c.length ? "No results here yet" : bad ? `${bad} of ${c.length} result${c.length > 1 ? "s" : ""} need${bad === 1 ? "s" : ""} attention now`
-    : "Nothing serious in " + (c.length > 1 ? `these ${c.length} results` : "this result");
-  const top = h("div", { class: "top" },
-    h("div", null, h("h1", null, title),
-      h("p", { class: "mut" }, c.length ? "Open a result to see what was found, in plain words, and what to do next." :
-        "Scan a file, or run a collection on a Windows or Linux computer and put its evidence folder here."),
-      c.length ? h("div", { class: "nums" }, ["critical", "high", "medium", "low"].map(s =>
-        h("div", { class: s }, h("b", null, d.counts[s]), WORD[s]))) : null),
-    state.can_scan ? dropArea() : h("div", { class: "drop" }, h("h3", null, "Scan files for malware"),
-      h("p", { class: "small mut" }, "Install Hawk Malware Scan to scan files on this page.")));
-  const list = h("div", null, c.map(x => h("button", { class: "case", onclick: () => open(x.id) },
-    level(x.level), h("span", null, h("b", null, x.target), h("br"), h("span", { class: "small mut" }, x.headline, x.conclusion ? h("span", null, h("br"), CONCLUSION[x.conclusion] + (x.reviewed ? ", reviewed" : ", not reviewed yet")) : null)),
-    h("span", { class: "small mut" }, x.tool.replace(" DFIR Toolkit", " computer").replace("Hawk Malware Scan", "File scan"), h("br"), when(x.at)))));
-  const most = Math.max(1, ...d.stages.map(s => s.count));
-  show(top,
-    c.length ? [h("div", { class: "row" }, h("h2", { class: "grow" }, "Results"),
-      h("button", { onclick: e => busy(e.currentTarget, home) }, "Refresh"),
-      c.length > 1 ? h("button", { onclick: compareView }, "Compare two") : null,
-      saveButtons(c.map(x => x.id))), list] : null,
-    d.stages.length ? [h("h2", null, "What attackers may have done"), d.stages.map(s => h("div", { class: "stage" },
-      h("span", null, s.label, h("br"), h("span", { class: "small mut" }, s.plain)), bar(s, most), h("b", null, s.count)))] : null,
-    d.links.length ? [h("h2", null, "How they belong together"),
-      h("ul", null, d.links.map(l => h("li", null, h("b", null, l.value), ` (${l.why}): ` + l.on.join(", "))))] : null,
-    d.missing.length ? [h("h2", null, "Machines to look at next"), h("p", { class: "mut" }, "These addresses are named in suspicious findings, but nothing was collected from them."),
-      h("ul", null, d.missing.map(m => h("li", null, h("b", null, m.value), " named in " + m.in.join(", "))))] : null,
-    collect(!c.length));
+// A table: columns are [title, cell(row), sort value(row) or null, class].
+function table(cols, rows, { sort = null, up = false, open = null, limit = 100, empty = "Nothing here." } = {}) {
+  const body = h("tbody"), foot = h("div", { class: "pad", hidden: true }), box = h("div"); let shown = limit;
+  const heads = cols.map(([t, , by, cls], i) => h("th", { class: cls, scope: "col" }, by ? h("button", { onclick: () => { up = sort === i ? !up : true; sort = i; draw(); } }, t) : t));
+  const draw = () => {
+    const by = sort != null && cols[sort][2], list = by ? [...rows].sort((a, b) => { const x = by(a), y = by(b); return (x < y ? -1 : x > y ? 1 : 0) * (up ? 1 : -1); }) : rows;
+    heads.forEach((t, i) => { if (i === sort) t.setAttribute("aria-sort", up ? "ascending" : "descending"); else t.removeAttribute("aria-sort"); });
+    body.replaceChildren(...list.slice(0, shown).map(r => { const tr = h("tr", { class: open ? "go" : null, onclick: open ? e => { if (!e.target.closest("input,a") && !String(getSelection())) open(r, list); } : null }, cols.map(([, cell, , cls]) => h("td", { class: cls }, cell(r)))); if (r.uid) tr.dataset.uid = r.uid; return tr; }));
+    foot.hidden = list.length <= shown;
+    foot.replaceChildren(h("button", { onclick: () => { shown += 200; draw(); } }, `Show more (${list.length - shown} left)`));
+  };
+  if (!rows.length) return none(empty);
+  draw(); box.append(h("div", { class: "scroll" }, h("table", null, h("thead", null, h("tr", null, heads)), body)), foot);
+  return box;
 }
-const bar = (s, most) => { const b = h("div", { class: s.worst }, h("div", { class: "bar" })); b.firstChild.style.width = 100 * s.count / most + "%"; return b; };
+
+// ---- frame -------------------------------------------------------------
+const MENU = [["", ["overview", "Overview"]], ["Investigate", ["findings", "Findings"], ["timeline", "Timeline"], ["attack", "MITRE ATT&CK"], ["computers", "Computers"], ["records", "Search records"], ["programs", "Program tree"], ["marks", "Marks"], ["indicators", "Indicator check"], ["evidence", "Evidence files"]],
+  ["Report", ["result", "Case result"]], ["Tools", ["scan", "Scan files"], ["compare", "Compare"], ["collect", "Collect evidence"]]];
+function frame(now) {
+  rail.replaceChildren(...MENU.flatMap(([title, ...items]) => [title ? h("h2", null, title) : null, ...items.map(([id, name]) => h("a", { href: "#" + id, "aria-current": id === now ? "page" : null }, icon(id), name,
+    id === "findings" && count("waiting") ? h("i", { title: "Waiting for a decision" }, count("waiting")) : null))]).filter(Boolean),
+    h("p", null, "Works offline. This page is open to this computer only.", h("br"), "Folder: " + state.root));
+  rail.classList.remove("open");
+}
+function bar() {
+  const q = h("input", { type: "search", placeholder: "Search all records", "aria-label": "Search all records" }), modes = ["system", "light", "dark"], word = h("span");
+  let mode = "system"; try { mode = localStorage.getItem("hawk-theme") || mode; } catch { /* no storage */ }
+  const paint = () => { if (mode === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = mode; word.textContent = cap(mode); };
+  const who = h("input", { class: "who", type: "text", maxlength: "80", autocomplete: "off", placeholder: "Your name (signs decisions)", "aria-label": "Your name. It signs every decision.", oninput: e => { analyst = e.target.value; keep.set("hawk-name", analyst); } });
+  who.value = analyst = keep.get("hawk-name");
+  $("bar").replaceChildren(h("button", { id: "menu", "aria-label": "Menu", onclick: () => rail.classList.toggle("open") }, icon("menu")), h("a", { class: "brand", href: "#overview" }, icon("hawk"), h("span", null, "Hawk")),
+    h("form", { onsubmit: e => { e.preventDefault(); askFor({ words: q.value }); } }, icon("records"), q), who,
+    h("button", { id: "theme", title: "Change between system, light and dark", onclick: () => { mode = modes[(modes.indexOf(mode) + 1) % 3]; try { localStorage.setItem("hawk-theme", mode); } catch { /* no storage */ } paint(); } }, icon("theme"), word));
+  paint();
+  document.addEventListener("keydown", e => {
+    if (e.key === "/" && !e.target.closest("input,textarea,select")) { e.preventDefault(); q.focus(); }
+    if (e.key === "Escape" && !side.hidden) shut();
+  });
+}
+async function load() {
+  [state, rev] = await Promise.all([call("cases"), call("review")]);
+  for (const f of rev.rows) f.uid = f.case + "|" + f.id;
+}
+const VIEWS = { overview, findings: () => findingsView(), timeline: timelineView, attack: attackView, computers: computersView, records: recordsView, programs: programsView, marks: marksView, indicators: indicatorsView, evidence: evidenceView, result: () => resultView(false), draft: () => resultView(true), scan: scanView, compare: compareView, collect: () => collectView(), own: ownView };
+async function route() {
+  const [name, id] = location.hash.slice(1).split("/"); shut(); const mine = ++turn;
+  const slow = setTimeout(() => mine === turn && show(h("p", { class: "mut" }, "Loading…")), 700);
+  const view = name === "open" ? () => openCase(id) : VIEWS[name] || overview;
+  frame(name === "open" ? (state.cases.some(c => c.id === id && isScan(c)) ? "scan" : "computers") : name === "own" ? "findings" : name === "draft" ? "result" : VIEWS[name] ? name : "overview");
+  scrollTo(0, 0);
+  try { await view(); } catch (e) { show(head("This view could not be opened", e.message)); }
+  clearTimeout(slow);
+}
+const notRead = title => show(head(title, "This view needs the records of the case."), panel("", none("Read everything once: the collections, the files they copied, and firewall or other logs in this folder. The evidence is not changed.", readButton("main"))));
+function readButton(cls = "") {
+  const b = h("button", { class: cls, onclick: () => readAll(b) }, state.read ? "Read again" : "Read everything");
+  if (state.work.running) setTimeout(() => readAll(b, true));
+  return b;
+}
+async function readAll(button, running) {
+  button.disabled = true;
+  try {
+    let w = running ? { running: true } : await call("read");
+    while (w.running) { await new Promise(f => setTimeout(f, 1000)); w = await call("work"); if (w.running) say(w.step + "…", 0); }
+    if (w.error) throw new Error(w.error);
+    lists = null; await load(); await route(); say("Everything was read.");
+  } catch (e) { say(e.message, 12000); button.disabled = false; }
+}
+
+// ---- overview ----------------------------------------------------------
+const files = n => Object.values(n).reduce((a, b) => a + b, 0);
+function overview() {
+  const c = state.cases, pcs = c.filter(x => !isScan(x)), live = rev.rows.filter(f => f.state !== "rejected"), r = state.read;
+  const names = [...new Set(c.map(x => x.case).filter(Boolean))], hot = [...new Set(live.filter(f => ["critical", "high"].includes(f.level)).map(f => f.host))].length;
+  if (!c.length) { show(head("No evidence here yet", "Scan a file, or run a collection on a Windows or Linux computer and put its evidence folder here.", link("scan", "Scan files", "main"), link("collect", "How to collect")), collectBody()); return; }
+  const tile = (n, text, cls, act) => h("button", { class: cls, onclick: act }, h("b", { class: "num" }, n.toLocaleString("en")), text);
+  const open = r ? files(r.files) - (r.files.read || 0) : 0;
+  const top = [...live].sort((a, b) => SEV.indexOf(a.level) - SEV.indexOf(b.level) || (a.time || "9").localeCompare(b.time || "9"));
+  const next = [...state.dashboard.missing.map(m => h("li", null, h("b", null, m.value), " is named in " + m.in.join(", ") + ", but nothing was collected from it.")), ...state.dashboard.links.slice(0, 8).map(l => h("li", null, h("b", null, l.value), ` (${l.why}): ${l.on.join(", ")}`))];
+  show(head(names.length === 1 ? "Case " + names[0] : "Case overview",
+      (hot ? `${many(hot, "computer")} with serious findings. ` : "No serious findings are open. ") + (r ? `${many(files(r.files), "file")} and ${many(r.records, "record")} read on ${when(r.read_at)} UTC.` : "The files of the case have not been read yet."), readButton(r ? "" : "main"), r ? link("result", "Case result", "main") : null),
+    h("div", { class: "tiles" }, SEV.slice(0, 4).map(s => tile(live.filter(f => f.level === s).length, cap(s), s, () => { filter = { ...FILTER, sev: [s] }; go("findings"); })),
+      tile(count("waiting"), "Waiting", "", () => { filter = { ...FILTER, state: "waiting" }; go("findings"); }), tile(new Set(pcs.map(x => x.target.toLowerCase())).size, "Computers collected", "", () => go("computers")), tile(open, "Files not fully read", "", () => { closed = true; go("evidence"); })),
+    lanes(live), h("div", { class: "cols" }, h("div", null, panel("Most serious findings", findingTable(top.slice(0, 8), false), link("findings", "All findings", "plain")),
+        panel("Computers", computerTable(pcs))),
+      h("div", null, panel("Attack stages", stages(live), link("attack", "Open matrix", "plain")), next.length ? panel("Look at next", h("div", { class: "pad" }, h("ul", null, next))) : null)));
+}
+function stages(rows) {
+  const list = rev.tactics.map(t => [t, rows.filter(f => f.tactic === t)]).filter(x => x[1].length), most = Math.max(1, ...list.map(x => x[1].length));
+  if (!list.length) return none("No finding belongs to a stage of an attack.");
+  return h("div", { class: "pad0" }, list.map(([t, fs]) => { const line = h("div", null, SEV.map(s => { const n = fs.filter(f => f.level === s).length, i = h("i", { class: "f-" + s }); i.style.width = 100 * n / most + "%"; return n ? i : null; }));
+    return h("button", { class: "stage", onclick: () => { filter = { ...FILTER, tactic: t }; go("findings"); } }, h("span", null, t), h("b", { class: "num" }, fs.length), line); }));
+}
+const computerTable = pcs => table([["Level", c => level(c.level), c => SEV.indexOf(c.level), "fit"], ["Computer", c => [h("button", { class: "link" }, c.target), h("div", { class: "small mut" }, c.headline)], c => c.target.toLowerCase()],
+  ["System", machine, machine, "fit opt"], ["Address", c => h("span", { class: "mono" }, c.addresses.slice(0, 2).join(", ") || "unknown"), null, "opt"], ["Collected (UTC)", c => when(c.at), c => c.at, "fit opt"],
+  ["Conclusion", c => c.conclusion ? CONCLUSION[c.conclusion] + (c.reviewed ? ", reviewed" : "") : h("span", { class: "mut" }, "open"), c => c.conclusion, "fit opt"]], pcs, { open: c => go("open/" + c.id), empty: "No collection of a computer is in this folder." });
+
+// One line of time for every computer. Marks at the same moment are stacked.
+let span = "busy";
+function lanes(rows) {
+  const at = f => Date.parse(f.time.replace(" ", "T") + (f.time.length > 10 ? "Z" : "")), day = 864e5, all = rows.filter(f => f.time && !f.seen && !isNaN(at(f))).map(f => ({ f, t: at(f) })).sort((a, b) => a.t - b.t);
+  const box = h("div", { class: "lanes" }), info = h("span", { class: "small mut" }), wrap = panel("Findings over time (UTC)", box, info);
+  if (!all.length) { box.replaceChildren(none("No finding has a time of its own yet.")); return wrap; }
+  const long = all[all.length - 1].t - all[0].t > 4 * day, weight = { critical: 9, high: 4, medium: 1, low: 0, info: 0 };
+  const pick = h("select", { "aria-label": "Time span", onchange: () => { span = pick.value; draw(); } }, [["busy", "Busiest 3 days"], ["month", "Last 30 days"], ["all", "All times"]].map(([v, t]) => h("option", { value: v, selected: v === span }, t)));
+  if (long) wrap.querySelector(".cap").append(h("div", null, pick));
+  const draw = () => {
+    let a = all[0].t, b = all[all.length - 1].t;
+    if (long && span === "month") a = b - 30 * day;
+    if (long && span === "busy") {
+      let best = -1, from = a, sum = 0, i = 0;
+      for (const x of all) { sum += weight[x.f.level]; while (x.t - all[i].t > 3 * day) sum -= weight[all[i++].f.level]; if (sum > best) { best = sum; from = all[i].t; } }
+      a = from; b = Math.max(...all.filter(x => x.t >= from && x.t <= from + 3 * day).map(x => x.t));
+    }
+    const edge = Math.max((b - a) * 0.03, 6e5); a -= edge; b += edge;
+    const seen = all.filter(x => x.t >= a && x.t <= b), x = t => 100 * (t - a) / (b - a), step = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080, 20160, 43200, 129600, 259200, 525600, 1051200, 2628000].map(m => m * 6e4).find(s => (b - a) / s <= 8) || (b - a) / 6, ticks = [];
+    for (let t = Math.ceil(a / step) * step; t <= b; t += step) ticks.push(t);
+    const say2 = t => { const s = new Date(t).toISOString(); return b - a > 40 * day ? s.slice(0, 10) : b - a > 1.5 * day ? s.slice(5, 16).replace("T", " ") : s.slice(11, 16); };
+    const place = (e, t) => { e.style.left = x(t) + "%"; return e; };
+    const out = [...new Set(seen.map(s => s.f.host))].map(host => {
+      const track = h("div", { class: "track" }, ticks.map(t => place(h("i"), t))), heap = {}; let deep = 1;
+      for (const { f, t } of seen.filter(s => s.f.host === host)) {
+        const cell = Math.round(x(t) / 1.6); heap[cell] = (heap[cell] || 0) + 1; if (heap[cell] > 8) continue; deep = Math.max(deep, heap[cell]);
+        const d = h("button", { class: "dot " + f.level, title: `${f.time} UTC: ${f.title}`, "aria-label": `${cap(f.level)}, ${f.time}: ${f.title}`, onclick: () => details(f, seen.map(s => s.f)) }); d.style.left = cell * 1.6 + "%"; d.style.top = 8 + (heap[cell] - 1) * 17 + "px"; track.append(d);
+      }
+      track.style.height = 20 + deep * 17 + "px";
+      return h("div", { class: "lane" }, h("span", null, host), track);
+    });
+    const first = new Date(a).toISOString().slice(0, 10), last = new Date(b).toISOString().slice(0, 10), rest = rows.length - seen.length;
+    info.textContent = (first === last ? first : first + " to " + last) + (rest ? `, ${many(rest, "finding")} outside or without a time` : "");
+    box.replaceChildren(...out, h("div", { class: "axis" }, ticks.map(t => place(h("span", { class: "num" }, say2(t)), t))), h("div", { class: "key" }, SEV.slice(0, 4).map(s => h("span", { class: s }, cap(s)))));
+  };
+  draw(); return wrap;
+}
+
+// ---- findings ----------------------------------------------------------
+const FILTER = { sev: [], host: "", state: "", tactic: "", tech: "", q: "" }; let filter = { ...FILTER };
+const FOUND = { CorrelationFindings: "Linked evidence", RiskFindings: "Risk check", LogRuleFindings: "Log rule", "case records": "Records of the case" };
+const whoSays = f => f.origin ? cap(f.origin) : FOUND[f.source] || cap(f.source.replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2"));
+function findingTable(rows, full = true, ticked = null) {
+  return table([ticked ? ["", f => h("input", { type: "checkbox", "aria-label": "Select " + f.id, onchange: e => ticked(f, e.target.checked) }), null, "fit"] : null,
+    ["Level", f => level(f.level), f => SEV.indexOf(f.level), "fit"], ["Finding", f => [h("button", { class: "link" }, f.title), h("div", { class: "small mut" }, f.id + (f.tech.length ? " · " + f.tech.map(t => t.id).join(", ") : ""))], f => f.title.toLowerCase()],
+    ["Computer", f => f.host, f => f.host.toLowerCase(), "fit opt"], full ? ["Attack stage", f => f.tactic || "", f => f.tactic, "opt"] : null, ["Time (UTC)", f => f.time ? [f.time, f.seen ? h("div", { class: "small mut" }, "seen at collection") : null] : h("span", { class: "mut" }, "none"), f => f.time || "9", "fit opt"],
+    full ? ["Found by", whoSays, whoSays, "opt"] : null, ["Status", f => tag(f.state), f => f.state, "fit"]].filter(Boolean), rows, { open: details, empty: "No finding matches these filters." });
+}
+function findingsView() {
+  const box = h("div"), info = h("span", { class: "mut" }), picked = new Map(), bulk = h("div", { class: "bulk", hidden: true });
+  const chips = h("div", { class: "chips" }, SEV.slice(0, 4).map(s => h("button", { "aria-pressed": String(filter.sev.includes(s)), onclick: e => { filter.sev = filter.sev.includes(s) ? filter.sev.filter(x => x !== s) : [...filter.sev, s]; e.currentTarget.setAttribute("aria-pressed", String(filter.sev.includes(s))); draw(); } }, cap(s))));
+  const select = (name, label, list) => h("select", { "aria-label": label, onchange: e => { filter[name] = e.target.value; draw(); } }, h("option", { value: "" }, label), list.map(v => h("option", { value: v, selected: v === filter[name] }, name === "state" ? cap(v) : v)));
+  const techs = [...new Set(rev.rows.flatMap(f => f.tech.map(t => t.id)))].sort(), hosts = [...new Set(rev.rows.map(f => f.host))].sort();
+  const q = h("input", { type: "search", placeholder: "Filter by words or number", "aria-label": "Filter by words", oninput: () => { filter.q = q.value; draw(); } }); q.value = filter.q;
+  const reason = h("input", { type: "text", maxlength: "2000", placeholder: "Reason (needed to reject)", "aria-label": "Reason" });
+  const all = (b, decision) => busy(b, async () => { for (const f of [...picked.values()]) await decide2(f, decision, reason.value); say(`Saved for ${many(picked.size, "finding")}.`); findingsView(); });
+  const mark = () => { bulk.hidden = !picked.size; bulk.firstChild.textContent = many(picked.size, "finding") + " selected"; };
+  bulk.append(h("b"), h("button", { class: "main", onclick: e => all(e.currentTarget, "confirmed") }, "Approve"), h("div", { class: "grow" }, reason), h("button", { onclick: e => all(e.currentTarget, "false alarm") }, "Reject: false alarm"), h("button", { onclick: e => all(e.currentTarget, "expected") }, "Reject: expected here"));
+  const draw = () => {
+    const w = filter.q.toLowerCase(), rows = rev.rows.filter(f => (!filter.sev.length || filter.sev.includes(f.level)) && (!filter.host || f.host === filter.host) && (!filter.state || f.state === filter.state) && (!filter.tactic || f.tactic === filter.tactic)
+      && (!filter.tech || f.tech.some(t => t.id === filter.tech)) && (f.title + " " + f.detail + " " + f.id + " " + f.host).toLowerCase().includes(w));
+    picked.clear(); mark(); info.textContent = `${rows.length} of ${many(rev.rows.length, "finding")}` + (rev.more ? `, ${rev.more} more are not listed` : "");
+    box.replaceChildren(findingTable(rows, true, (f, on) => { if (on) picked.set(f.uid, f); else picked.delete(f.uid); mark(); }));
+  };
+  show(head("Findings", `${count("waiting")} waiting, ${count("approved")} approved, ${count("rejected")} rejected. Only what you approve goes into the case result.`, state.read ? link("own", "Add own finding") : null, state.read ? link("result", "Case result", "main") : null),
+    h("section", { class: "panel" }, h("div", { class: "pad row" }, chips, h("div", null, select("state", "Any status", ["waiting", "approved", "rejected"])), h("div", null, select("host", "Any computer", hosts)), h("div", null, select("tactic", "Any attack stage", rev.tactics.filter(t => rev.rows.some(f => f.tactic === t)))),
+      h("div", null, select("tech", "Any technique", techs)), h("div", { class: "grow" }, q), h("button", { class: "plain", onclick: () => { filter = { ...FILTER }; findingsView(); } }, "Clear"), info), bulk, box));
+  draw();
+}
+async function decide2(f, decision, comment) {
+  if (!analyst.trim()) { document.querySelector("#bar .who").focus(); throw new Error("Enter your name at the top first. Every decision is signed."); }
+  if (decision !== "confirmed" && !comment.trim()) throw new Error("Write the reason. It is kept with the decision.");
+  await call("note", { ids: [f.case], by: analyst, finding: f.id, decision, comment });
+  f.state = decision === "confirmed" ? "approved" : "rejected"; f.decision = { decision, comment, by: analyst, at: new Date().toISOString() };
+}
+let back = null;
+function shut() { side.hidden = true; side.replaceChildren(); for (const r of document.querySelectorAll("tr.on")) r.classList.remove("on"); if (back && back.isConnected) back.focus(); back = null; }
+function details(f, list = [f]) {
+  if (side.hidden) back = document.activeElement;
+  const at = list.indexOf(f), reason = h("input", { type: "text", maxlength: "2000", placeholder: "Reason (needed to reject)", "aria-label": "Reason", value: f.decision.comment || "" }), sources = h("section");
+  const step = (n, name, text) => h("button", { class: "plain icon", "aria-label": text, title: text, disabled: !list[at + n], onclick: () => details(list[at + n], list) }, icon(name));
+  const save = (b, decision) => busy(b, async () => { await decide2(f, decision, reason.value); const next = list.slice(at + 1).find(x => x.state === "waiting"); await redraw(); if (next) details(next, list); else shut(); say(f.id + " " + f.state + "."); });
+  const line = (k, v) => v ? [h("dt", null, k), h("dd", null, v)] : null;
+  const close = h("button", { class: "plain icon", "aria-label": "Close", onclick: shut }, icon("close"));
+  side.replaceChildren(h("header", null, h("div", { class: "row" }, level(f.level), tag(f.state), h("span", { class: "row push" }, step(-1, "up", "Previous finding"), step(1, "down", "Next finding"), close)), h("h2", null, f.title)),
+    h("div", { class: "body" }, h("section", null, h("dl", null, line("Computer", f.host), line("Time", f.time ? f.time + " UTC" + (f.seen ? " (seen at collection)" : "") : "The evidence holds no time for this"), line("Attack stage", f.tactic), line("Technique", f.tech.map(t => h("div", null, t.id + " " + t.name))), line("Found by", whoSays(f)), line("Number", f.id),
+        f.decision.by ? line("Decision", `${cap(f.state)} by ${f.decision.by}, ${when(f.decision.at)} UTC. ${f.decision.comment || ""}`) : null)),
+      f.detail ? h("section", null, h("h3", null, "What was seen"), h("p", null, f.detail)) : null, sources,
+      f.next.length ? h("section", null, h("h3", null, "What to do"), h("ul", null, f.next.map(s => h("li", null, s)))) : null, f.could_be ? h("section", null, h("h3", null, "Could also be"), h("p", null, f.could_be)) : null),
+    h("footer", null, reason, h("div", { class: "row" }, h("button", { class: "main", onclick: e => save(e.currentTarget, "confirmed") }, "Approve"), h("button", { onclick: e => save(e.currentTarget, "false alarm") }, "Reject: false alarm"), h("button", { onclick: e => save(e.currentTarget, "expected") }, "Reject: expected here"))));
+  side.querySelector("footer .row").style.marginTop = "8px";
+  side.hidden = false; close.focus();
+  for (const r of document.querySelectorAll("tr[data-uid]")) r.classList.toggle("on", r.dataset.uid === f.uid);
+  const numbers = f.quotes.length ? f.quotes.map(q => q.record) : f.records;
+  if (numbers.length) sourcesOf(f, numbers, sources);
+}
+async function sourcesOf(f, numbers, box) {
+  box.append(h("h3", null, "Source records"));
+  for (const n of numbers.slice(0, 4)) {
+    try { const r = (await call("records", { words: n })).rows.find(x => x.record === n); if (r) box.append(h("div", { class: "src" }, h("p", { class: "small" }, h("b", null, n), ` ${r.file}, ${r.place}${r.time ? ", " + when(r.time) + " UTC" : ""}`), h("pre", null, r.text))); } catch (e) { box.append(h("p", { class: "mut" }, e.message)); return; }
+  }
+  if (numbers.length) box.append(h("button", { class: "plain", onclick: () => { askFor({ words: numbers[0] }); } }, numbers.length > 4 ? `${numbers.length - 4} more. Open the first with its neighbours` : "Open with its neighbours"));
+}
+const redraw = async () => { const y = scrollY, name = location.hash.slice(1).split("/")[0]; frame(VIEWS[name] ? name : "overview"); await (VIEWS[name] || overview)(); scrollTo(0, y); };
+
+// ---- timeline, matrix, computers -----------------------------------------
+let who4 = "", least = "medium";
+function timelineView() {
+  const hosts = [...new Set(rev.rows.map(f => f.host))].sort(), out = h("div");
+  const draw = () => {
+    const rows = rev.rows.filter(f => f.state !== "rejected" && (!who4 || f.host === who4) && SEV.indexOf(f.level) <= SEV.indexOf(least)), dated = rows.filter(f => f.time && !f.seen).sort((a, b) => a.time.localeCompare(b.time)), other = rows.filter(f => !f.time || f.seen), days = {};
+    for (const f of dated) (days[f.time.slice(0, 10)] = days[f.time.slice(0, 10)] || []).push(f);
+    const cols = [["Time", f => f.time.slice(11) || "no hour", null, "fit"], ["Level", f => level(f.level), null, "fit"], ["Computer", f => f.host, null, "fit"], ["What happened", f => [h("button", { class: "link" }, f.title), h("div", { class: "small mut" }, [f.id, f.tactic, ...f.tech.map(t => t.id)].filter(Boolean).join(" · "))]], ["Status", f => tag(f.state), null, "fit opt"]];
+    out.replaceChildren(...[lanes(rows), ...Object.entries(days).map(([d, fs]) => panel(new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }), table(cols, fs, { open: f => details(f, dated) }))),
+      other.length ? panel("Without a time of the event", findingTable(other, false)) : null].filter(Boolean));
+  };
+  const pick = (label, list, now, set) => h("div", null, h("select", { "aria-label": label, onchange: e => { set(e.target.value); draw(); } }, list.map(([v, t]) => h("option", { value: v, selected: v === now }, t))));
+  show(head("Timeline", "What happened, in order. All times are UTC. Rejected findings are left out.", pick("Computer", [["", "All computers"], ...hosts.map(x => [x, x])], who4, v => { who4 = v; }), pick("Level", [["high", "High and above"], ["medium", "Medium and above"], ["info", "Every level"]], least, v => { least = v; })), out);
+  draw();
+}
+function attackView() {
+  const rows = rev.rows.filter(f => f.state !== "rejected");
+  const used = rev.tactics.filter(t => rows.some(f => f.tactic === t)), empty = rev.tactics.filter(t => !used.includes(t));
+  const cols = used.map(t => {
+    const fs = rows.filter(f => f.tactic === t), by = {};
+    for (const f of fs) for (const x of f.tech) (by[x.id] = by[x.id] || { ...x, fs: [] }).fs.push(f);
+    const list = Object.values(by).map(x => ({ ...x, worst: SEV[Math.min(...x.fs.map(f => SEV.indexOf(f.level)))] })).sort((a, b) => SEV.indexOf(a.worst) - SEV.indexOf(b.worst) || a.id.localeCompare(b.id));
+    return h("div", null, h("h3", null, t, h("span", null, many(fs.length, "finding"))), list.map(x => h("button", { class: "tech " + x.worst, onclick: () => { filter = { ...FILTER, tech: x.id }; go("findings"); } }, h("b", null, x.id + (x.fs.length > 1 ? ` (${x.fs.length})` : "")), x.name)));
+  });
+  show(head("MITRE ATT&CK", "The techniques behind the findings, by stage of an attack. Select one to see its findings."),
+    h("section", { class: "panel" }, cols.length ? h("div", { class: "scroll" }, h("div", { class: "matrix" }, cols)) : none("No finding belongs to a technique yet."), h("div", { class: "pad key" }, SEV.slice(0, 4).map(s => h("span", { class: s }, cap(s))))),
+    empty.length ? h("p", { class: "mut" }, `Nothing was found for: ${empty.join(", ")}. That does not mean that nothing happened there.`) : null);
+}
+function computersView() {
+  const pcs = state.cases.filter(c => !isScan(c)), miss = state.dashboard.missing;
+  show(head("Computers", "Every collection in this folder. Open one for its summary, findings and notes.", pcs.length > 1 ? link("compare", "Compare two") : null, link("collect", "Collect evidence")), panel("", computerTable(pcs)),
+    miss.length ? panel("Named in findings, but nothing was collected", table([["Address", m => h("b", { class: "mono" }, m.value), m => m.value, "fit"], ["Named in", m => m.in.join(", ")]], miss)) : null);
+}
+
+// ---- records and evidence files --------------------------------------------
+const ASK = { words: "", host: "", kind: "", user: "", after: "", before: "", match: "", near: "", minutes: 5, fold: false, hide: false, like: "" };
+let ask4 = { ...ASK }, closed = false, lists = null;
+const WHAT = { follow: "Follow up", report: "For the report", normal: "Normal" };
+const theirName = () => { if (!analyst.trim()) { document.querySelector("#bar .who").focus(); throw new Error("Enter your name at the top first. Every mark and decision is signed."); } return analyst; };
+const askFor = more => { ask4 = { ...ASK, ...more }; go("records"); };
+const tableLink = more => { location.href = "/table?" + new URLSearchParams({ key, ...more }); };
+
+// One record beside the page: its text, a mark with a comment, and ways to what stands around it.
+function recordSide(r, done) {
+  if (side.hidden) back = document.activeElement;
+  const note = h("input", { type: "text", maxlength: "2000", placeholder: "Comment (optional)", "aria-label": "Comment", value: r.note || "" }), close = h("button", { class: "plain icon", "aria-label": "Close", onclick: shut }, icon("close"));
+  const save = (b, what) => busy(b, async () => { await call("mark", { record: r.record, what, note: what ? note.value : "", by: theirName() }); r.mark = what; r.note = what ? note.value : ""; if (done) await done(); recordSide(r, done); say(what ? `${r.record}: ${WHAT[what].toLowerCase()}.` : `The mark of ${r.record} is removed.`); });
+  const line = (k, v) => v ? [h("dt", null, k), h("dd", null, v)] : null;
+  side.replaceChildren(h("header", null, h("div", { class: "row" }, h("b", { class: "mono" }, r.record), r.mark ? h("span", { class: "tag waiting" }, WHAT[r.mark]) : null, h("span", { class: "row push" }, close)), h("h2", null, cap(r.kind))),
+    h("div", { class: "body" }, h("section", null, h("dl", null, line("Time", r.time ? r.time.slice(0, 19).replace("T", " ") + " UTC" + (r.time_note ? ". " + r.time_note : "") : "The evidence holds no time for this"), line("Computer", r.host), line("User", r.user), line("File", r.file), line("Place", r.place), r.count > 1 ? line("Stands for", `${many(r.count, "record")} of the same kind in this minute`) : null)),
+      h("section", null, h("h3", null, "Text"), h("pre", { class: "code" }, r.text)),
+      h("section", null, h("h3", null, "What else is there"), h("div", { class: "row" }, r.time ? [1, 5, 30].map(n => h("button", { onclick: () => askFor({ near: r.record, minutes: n, fold: true }) }, `${n} min around, all computers`)) : null,
+        h("button", { onclick: () => askFor({ words: r.record }) }, "Neighbours in its file"), r.count > 1 ? h("button", { onclick: () => askFor({ like: r.record }) }, `All ${r.count.toLocaleString("en")} of them`) : null))),
+    h("footer", null, note, h("div", { class: "row" }, h("button", { class: "main", onclick: e => save(e.currentTarget, "follow") }, "Follow up"), h("button", { onclick: e => save(e.currentTarget, "report") }, "Put in the report"), h("button", { onclick: e => save(e.currentTarget, "normal") }, "Normal"), r.mark ? h("button", { class: "plain", onclick: e => save(e.currentTarget, "") }, "Remove mark") : null)));
+  side.querySelector("footer .row").style.marginTop = "8px"; side.hidden = false; close.focus();
+}
+
+async function recordsView() {
+  if (!state.read) { notRead("Search records"); return; }
+  if (!lists) { const [f, k] = await Promise.all([call("files", { words: "\u0000" }), call("known", {})]); lists = { hosts: f.hosts, kinds: f.kinds, known: k.count }; }
+  const field = (name, label, hint) => { const x = h("input", { type: name === "words" ? "search" : "text", placeholder: hint, value: ask4[name], spellcheck: "false", autocomplete: "off" }); x.addEventListener("input", () => { ask4[name] = x.value.trim(); }); return h("label", null, label, x); };
+  const pick = (name, label, list) => h("label", null, label, h("select", { onchange: e => { ask4[name] = e.target.value; find(run); } }, h("option", { value: "" }, "All"), list.map(v => h("option", { value: v, selected: v === ask4[name] }, v))));
+  const tick = (name, label) => h("label", { class: "in" }, h("input", { type: "checkbox", checked: ask4[name], onchange: e => { ask4[name] = e.target.checked; find(run); } }), label);
+  const info = h("span", { class: "mut" }), body = h("tbody"), next = h("div", { class: "pad", hidden: true }), why = h("div", { class: "bulk", hidden: true }); let skip = 0;
+  const row = r => {
+    const tr = h("tr", { class: "go", onclick: () => { if (!String(getSelection())) { for (const x of document.querySelectorAll("tr.on")) x.classList.remove("on"); recordSide(r, () => { const n = row(r); tr.replaceWith(n); n.classList.add("on"); }); tr.classList.add("on"); } } },
+      h("td", { class: "fit" }, h("button", { class: "link mono" }, r.record)), h("td", { class: "fit" }, r.time ? r.time.slice(0, 19).replace("T", " ") : h("span", { class: "mut" }, "none")), h("td", { class: "fit opt" }, r.host || h("span", { class: "mut" }, "unknown")), h("td", { class: "fit opt" }, r.kind),
+      h("td", null, r.mark ? h("div", { class: "small" }, h("span", { class: "tag waiting" }, WHAT[r.mark]), r.note ? " " + r.note : "") : null, r.count > 1 ? h("span", { class: "times" }, r.count.toLocaleString("en") + "×") : null, h("span", { class: "mono clip" }, r.text), h("div", { class: "small mut" }, `${r.file}, ${r.place}`)));
+    return tr;
+  };
+  const find = (b, more) => busy(b, async () => {
+    skip = more ? skip + 60 : 0;
+    const d = await call("records", { ...ask4, skip }), left = d.lines - skip - d.rows.length;
+    info.textContent = many(d.total, "record") + (ask4.fold && d.lines !== d.total ? ` in ${many(d.lines, "line")}` : "") + (d.hidden ? `, ${d.hidden.toLocaleString("en")} of known files hidden` : "");
+    why.hidden = !(ask4.near || ask4.like);
+    why.replaceChildren(h("b", null, ask4.near ? `${many(ask4.minutes, "minute")} before and after ${ask4.near} (${when(d.after)} to ${when(d.before).slice(11)} UTC)` : `Everything that was folded into one line with ${ask4.like}`), h("button", { class: "plain", onclick: () => { ask4.near = ask4.like = ""; recordsView(); } }, "Show all times"));
+    if (!more) body.replaceChildren();
+    body.append(...d.rows.map(row)); next.hidden = left <= 0;
+    if (!more && !d.rows.length) body.append(h("tr", null, h("td", { colspan: "5" }, none("No record matches."))));
+  });
+  const run = h("button", { class: "main", type: "submit" }, "Search"); next.append(h("button", { onclick: e => find(e.currentTarget, true) }, "Show more"));
+  show(head("Search records", "Every record that was read, in order of time (UTC). Select one to mark it, or to see what else happened around it.", h("button", { onclick: () => tableLink(ask4) }, "Save as table (CSV)")),
+    h("section", { class: "panel" }, h("form", { class: "pad", onsubmit: e => { e.preventDefault(); find(run); } },
+        h("div", { class: "filters" }, field("words", "Words", 'All words must match. "A phrase", or a number such as R12'), pick("host", "Computer", lists.hosts), pick("kind", "Kind", lists.kinds), field("user", "User", "Any"),
+          field("match", "Pattern (regular expression)", "For example temp.*\\.ps1"), field("after", "From (UTC)", "2026-12-18 05:00"), field("before", "To (UTC)", "2026-12-18 06:30"), h("div", { class: "row" }, run, h("button", { type: "button", onclick: () => { ask4 = { ...ASK }; recordsView(); } }, "Clear"))),
+        h("div", { class: "row under" }, tick("fold", "One line for the same kind in the same minute"), lists.known ? tick("hide", "Hide known good files") : null, h("span", { class: "push" }, info))),
+      why, h("div", { class: "scroll" }, h("table", null, h("thead", null, h("tr", null, [["Number"], ["Time"], ["Computer", "opt"], ["Kind", "opt"], ["Record"]].map(([t, c]) => h("th", { class: c, scope: "col" }, t)))), body)), next));
+  await find(run);
+}
+
+// ---- marks ------------------------------------------------------------------
+async function marksView() {
+  if (!state.read) { notRead("Marks"); return; }
+  const rows = (await call("marks")).rows, file = h("input", { type: "file", accept: ".json", hidden: true, onchange: () => busy(take, async () => {
+    const d = await call("upload/marks", file.files[0], { "X-File-Name": encodeURIComponent(file.files[0].name), "X-Analyst": encodeURIComponent(theirName()) });
+    await marksView(); say(`${many(d.new, "mark")} taken over.` + (d.lost ? ` For ${d.lost} no record was found; their text is kept.` : ""), 9000);
+  }) }), take = h("button", { onclick: () => { try { theirName(); file.click(); } catch (e) { say(e.message); } } }, "Read marks from a collection");
+  show(head("Marks", "Records that you marked. “For the report” puts them into the case result, word for word.", take, file, rows.length ? h("button", { onclick: () => tableLink({ table: "marks" }) }, "Save as table (CSV)") : null),
+    panel("", table([["Time", m => when(m.time) || h("span", { class: "mut" }, "none"), m => m.time || "9", "fit"], ["Mark", m => h("span", { class: "tag " + (m.what === "normal" ? "rejected" : "waiting") }, WHAT[m.what]), m => m.what, "fit"], ["Computer", m => m.host, m => m.host, "fit opt"],
+      ["Record", m => [m.note ? h("div", null, h("b", null, m.note)) : null, h("span", { class: "mono clip" }, m.text), h("div", { class: "small mut" }, `${m.file}, ${m.place}. Marked by ${m.by}, ${when(m.at)}`)]], ["Number", m => m.record ? h("button", { class: "link mono" }, m.record) : h("span", { class: "mut" }, "not found"), null, "fit"]],
+      rows, { sort: 0, up: true, open: m => { if (m.record) recordSide({ ...m, mark: m.what }, async () => { const x = scrollY; await marksView(); scrollTo(0, x); }); else say("This mark belongs to a record that the case does not hold. Its text is kept here."); },
+        empty: "Nothing is marked yet. Open a record in the search and choose Follow up or Put in the report. Marks made in OPEN-RESULT.html can be read in with the button above." })));
+}
+
+// ---- programs ---------------------------------------------------------------
+const tree = { host: "", source: "", words: "", net: false, shut: new Set() };
+async function programsView() {
+  if (!state.read) { notRead("Program tree"); return; }
+  const d = await call("tree", { host: tree.host, source: tree.source }), P = d.programs, kids = new Map(), S = new Map(), box = h("div", { class: "tree" });
+  P.forEach((p, i) => { p.i = i; (kids.get(p.up) || kids.set(p.up, []).get(p.up)).push(p); }); for (const s of d.sockets) (S.get(s.of) || S.set(s.of, []).get(s.of)).push(s); tree.host = d.host;
+  const inner = a => /^(127\.|0\.0\.0\.0|\[?::|\*|$)/.test(a || ""), wires = p => S.get(p.i) || [], outside = p => wires(p).filter(s => s.dst && s.dport && !inner(s.dst)), below = p => kids.get(p.i) || [];
+  const open = p => {
+    const chain = []; for (let q = P[p.up], n = 0; q && n < 40; q = P[q.up], n++) chain.unshift(q);
+    if (side.hidden) back = document.activeElement;
+    const close = h("button", { class: "plain icon", "aria-label": "Close", onclick: shut }, icon("close")), to = q => h("li", null, h("button", { class: "link plain", onclick: () => open(q) }, `${q.name} (${q.pid})`)), line = (k, v) => v ? [h("dt", null, k), h("dd", null, v)] : null;
+    side.replaceChildren(h("header", null, h("div", { class: "row" }, h("span", { class: "mut" }, "Program"), h("span", { class: "row push" }, close)), h("h2", null, `${p.name} (${p.pid})`)),
+      h("div", { class: "body" }, h("section", null, h("dl", null, line("Started", p.started ? p.started.slice(0, 19).replace("T", " ") + " UTC" : ""), line("User", p.user), line("Path", p.path), line("Command", h("span", { class: "mono" }, p.command)), line("Signature", p.signed), line("SHA-256", p.sha && h("span", { class: "mono" }, p.sha)))),
+        h("section", null, h("h3", null, "Started by"), chain.length ? h("ol", null, chain.map(to)) : h("p", { class: "mut" }, p.parent_name ? `${p.parent_name} (${p.parent}), which is not in this list` : "Its starter is not in this list.")),
+        below(p).length ? h("section", null, h("h3", null, "Started these"), h("ul", null, below(p).map(to))) : null,
+        h("section", null, h("h3", null, "Connections"), wires(p).length ? h("table", null, h("tbody", null, wires(p).slice(0, 200).map(s => h("tr", null, h("td", { class: "mono" }, `${s.src}:${s.sport || "*"}`), h("td", { class: "mono" }, s.dst ? `${s.dst}:${s.dport || "*"}` : ""), h("td", null, s.state || when(s.time)))))) : h("p", { class: "mut" }, "None."))),
+      h("footer", null, h("div", { class: "row" }, h("button", { class: "main", onclick: () => busy(close, async () => { const r = (await call("records", { words: p.record })).rows.find(x => x.record === p.record); if (r) recordSide(r); }) }, "Open the record, mark it"), h("button", { onclick: () => askFor({ words: `"${p.name}"`, host: tree.host }) }, "Search its name"))));
+    side.hidden = false; close.focus();
+  };
+  const draw = () => {
+    const w = tree.words.toLowerCase().split(/\s+/).filter(Boolean), all = !w.length && !tree.net, keep = new Set(), rows = [];
+    const fits = p => (!tree.net || outside(p).length) && w.every(x => [p.name, p.path, p.command, p.user, p.pid, ...wires(p).map(s => `${s.dst}:${s.dport} ${s.src}:${s.sport}`)].join("\n").toLowerCase().includes(x));
+    if (!all) for (const p of P) if (fits(p)) for (let q = p, n = 0; q && n < 64; q = P[q.up], n++) keep.add(q);
+    const walk = (p, depth) => {
+      if (rows.length > 4000 || !all && !keep.has(p) || depth > 64) return;
+      const c = below(p), shutNow = all && tree.shut.has(p.i), name = h("button", { class: "link" }, p.name), n = outside(p).length;
+      const nm = h("span", { class: "nm" }, c.length ? h("button", { "aria-label": shutNow ? "Open" : "Close", "aria-expanded": String(!shutNow), onclick: e => { e.stopPropagation(); if (shutNow) tree.shut.delete(p.i); else tree.shut.add(p.i); draw(); } }, shutNow ? "+" : "−") : h("i"), h("span", null, name));
+      nm.style.paddingLeft = Math.min(depth, 20) * 18 + "px"; if (!all && fits(p)) name.style.color = "var(--go)";
+      rows.push(h("div", { class: "leaf", onclick: () => open(p) }, nm, h("span", { class: "num" }, p.pid), h("span", null, p.user), h("span", { class: "cmd mono" }, p.command || p.path), h("span", null, n ? many(n, "connection") : "")));
+      if (!shutNow) for (const k of c) walk(k, depth + 1);
+    };
+    for (const p of kids.get(null) || []) walk(p, 0);
+    box.replaceChildren(h("div", { class: "leaf top" }, ["Program", "Number", "User", "Command", "Outside"].map(t => h("span", null, t))), ...(rows.length ? rows : [none(P.length ? "Nothing matches." : "The case holds no programs of this computer.")]));
+  };
+  const words = h("input", { type: "search", value: tree.words, placeholder: "Name, command, user or address", "aria-label": "Filter programs", spellcheck: "false", oninput: () => { tree.words = words.value; draw(); } });
+  const name = s => s.id === "log" ? `Program starts from logs (${s.programs.toLocaleString("en")})` : `Running at the collection: ${s.id} (${s.programs.toLocaleString("en")})`;
+  const choose = (key4, label, list, now) => h("div", null, h("select", { "aria-label": label, onchange: e => { tree[key4] = e.target.value; if (key4 === "host") tree.source = ""; tree.shut.clear(); shut(); programsView(); } }, list.map(([v, t]) => h("option", { value: v, selected: v === now }, t))));
+  show(head("Program tree", "Each program stands below the one that started it. At the left edge stand programs whose starter is not in the list." + (d.more ? ` The ${d.more.toLocaleString("en")} oldest are left out.` : ""), choose("host", "Computer", d.hosts.map(x => [x, x]), tree.host), d.sources.length > 1 ? choose("source", "List", d.sources.map(s => [s.id, name(s)]), d.source) : null),
+    h("section", { class: "panel" }, h("div", { class: "pad row" }, h("div", { class: "grow" }, words), h("label", { class: "in" }, h("input", { type: "checkbox", checked: tree.net, onchange: e => { tree.net = e.target.checked; draw(); } }), "Only with connections to other computers"), h("button", { onclick: () => { tree.shut.clear(); draw(); } }, "Open all")), h("div", { class: "scroll" }, box)));
+  draw();
+}
+
+// ---- indicators and known files ------------------------------------------------
+async function indicatorsView() {
+  if (!state.read) { notRead("Indicator check"); return; }
+  const [d, known] = await Promise.all([call("indicators", {}), call("known", {})]), c = d.checked, text = h("textarea", { placeholder: "One per line: an address, a name such as evil.example, a web address, a file name or a hash. Written as hxxp or [.] is fine.", "aria-label": "Indicators" });
+  const upload = (what, label, done) => { const file = h("input", { type: "file", hidden: true, onchange: () => busy(b, async () => { say("Reading the file…", 0); const r = await call("upload/" + what, file.files[0], { "X-File-Name": encodeURIComponent(file.files[0].name), "X-Analyst": encodeURIComponent(analyst) }); lists = null; await indicatorsView(); say(done(r), 9000); }) }), b = h("button", { onclick: () => file.click() }, label); return [b, file]; };
+  const said = r => `${r.new.toLocaleString("en")} new, ${r.known.toLocaleString("en")} already on the list` + (r.lost ? `, ${many(r.lost, "line")} without an indicator` : "") + ".";
+  const check = async b => { b.disabled = true; try { let w = await call("check"); while (w.running) { say(w.step + "…", 0); await new Promise(f => setTimeout(f, 800)); w = await call("work"); } if (w.error) throw new Error(w.error); await indicatorsView(); say("Checked."); } catch (e) { say(e.message, 12000); b.disabled = false; } };
+  const n = s => c ? c.rows.filter(r => r.state === s).length : 0, STATE = { found: ["Found", "bad"], "not found": ["Not found", "rejected"], "not checked": ["Could not be checked", "part"] };
+  const where = r => r.where.length ? r.where.map(s => h("div", null, h("b", null, s.host || "logs without a computer name"), ": ", s.records ? h("button", { class: "link", onclick: () => askFor({ words: `"${r.value}"`, host: s.host }) }, many(s.records, "record")) : null, s.records && s.files ? " and " : "", s.files ? many(s.files, "file") + " on the disk" : "", s.first ? `, first ${when(s.first)}` : "", h("div", { class: "small mut mono clip" }, s.text || s.paths.slice(0, 3).join(", ")))) : null;
+  show(head("Indicator check", "Compares every record of the case, and the lists of all files, with your list. “Not found” only counts for what was collected; the rest is named.", c ? h("button", { onclick: () => tableLink({ table: "indicators" }) }, "Save as table (CSV)") : null, d.count ? h("button", { class: "main", onclick: e => check(e.currentTarget) }, c ? "Check again" : "Check the case") : null),
+    c && c.old ? h("p", { class: "note" }, "The list or the case changed after this check. Check again.") : null,
+    c ? panel(`Result of ${when(c.at)} UTC: ${n("found")} found, ${n("not checked")} could not be checked, ${n("not found")} not found`, table([["Result", r => h("span", { class: "tag " + STATE[r.state][1] }, STATE[r.state][0]), r => ["found", "not checked", "not found"].indexOf(r.state), "fit"], ["Type", r => d.types[r.type], r => d.types[r.type], "fit opt"],
+      ["Indicator", r => [h("span", { class: "mono" }, r.value), r.note ? h("div", { class: "small mut" }, r.note) : null], r => r.value], ["Where", r => [where(r), r.unable.length ? h("div", { class: "small mut" }, (r.state === "not checked" ? "Too little was collected from: " : "Not checked on: ") + r.unable.join(", ")) : null]]], c.rows, { sort: 0, up: true, limit: 200 })) : null,
+    h("div", { class: "two" }, panel("Your list", h("div", { class: "pad" }, h("p", null, d.count ? `${many(d.count, "indicator")} on the list.` : "The list is empty."), text, h("p", { class: "small" }, " "), h("div", { class: "row" },
+        h("button", { class: d.count ? "" : "main", onclick: e => busy(e.currentTarget, async () => { if (!text.value.trim()) throw new Error("Write or paste something first."); const r = await call("indicators", { text: text.value, by: analyst }); await indicatorsView(); say(said(r.added), 9000); }) }, "Add these"), upload("indicators", "Add a file (text, CSV, STIX)", said),
+        d.count ? h("button", { class: "plain", onclick: e => { const b = e.currentTarget; if (b.textContent !== "Really empty it?") { b.textContent = "Really empty it?"; return; } busy(b, async () => { await call("indicators", { clear: true }); await indicatorsView(); }); } }, "Empty the list") : null))),
+      panel("Known good files", h("div", { class: "pad" }, h("p", null, "A list of SHA-256 values of files that you trust, for example from a clean computer of the same build. Searches can leave these files out. Nothing is deleted, and every search says how many it hid."), h("p", null, known.count ? `${many(known.count, "file")} on the list.` : "The list is empty."),
+        known.lists.length ? h("ul", null, known.lists.map(l => h("li", null, `${l.name}: ${l.added.toLocaleString("en")}, ${when(l.at)}`))) : null, h("div", { class: "row" }, upload("known", "Add a file with SHA-256 values", r => `${many(r.new, "file")} added.`),
+        known.count ? h("button", { class: "plain", onclick: e => { const b = e.currentTarget; if (b.textContent !== "Really empty it?") { b.textContent = "Really empty it?"; return; } busy(b, async () => { await call("known", { clear: true }); lists = null; ask4.hide = false; await indicatorsView(); }); } }, "Empty the list") : null)))));
+}
+const size = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(1) + " GB";
+async function evidenceView() {
+  if (!state.read) { notRead("Evidence files"); return; }
+  const box = h("div"), info = h("span", { class: "mut" }), q = h("input", { type: "search", placeholder: "Filter by path, kind or reason", "aria-label": "Filter files", oninput: () => { clearTimeout(wait); wait = setTimeout(draw, 250); } }), only = h("input", { type: "checkbox", onchange: () => { closed = only.checked; draw(); } }); let wait = 0; only.checked = closed;
+  const word = { read: "read", "not read": "not", "read in part": "part" };
+  const draw = async () => {
+    const d = await call("files", { words: q.value, open: only.checked });
+    info.textContent = many(d.total, "file") + (d.total > d.rows.length ? `, first ${d.rows.length} listed` : "");
+    box.replaceChildren(table([["File", f => h("span", { class: "mono" }, f.path), f => f.path], ["Kind", f => f.kind, f => f.kind, "opt"], ["Result", f => h("span", { class: "tag " + word[f.status] }, cap(f.status)), f => f.status, "fit"], ["Records", f => f.records.toLocaleString("en"), f => f.records, "fit opt"], ["Size", f => size(f.size), f => f.size, "fit opt"], ["Reason", f => f.reason, f => f.reason]], d.rows, { empty: "No file matches." }));
+  };
+  show(head("Evidence files", `${many(files(state.read.files), "file")} in this case. ${many(state.read.files.read || 0, "file")} read in full. For every other file the reason is given.`, readButton()), h("section", { class: "panel" }, h("div", { class: "pad row" }, h("div", { class: "grow" }, q), h("label", { class: "in" }, only, "Only files that were not fully read"), info), box));
+  await draw();
+}
+
+// ---- case result --------------------------------------------------------
+const fetchReport = more => { location.href = "/report?key=" + encodeURIComponent(key) + more; };
+async function resultView(draft) {
+  if (!state.read) { notRead("Case result"); return; }
+  const r = await call("result", { draft }), save = word => fetchReport("&result=" + (draft ? "draft" : "final") + (word ? "&format=docx" : ""));
+  const mark = q => h("section", { class: "panel" }, h("div", { class: "cap" }, h("h2", null, q.question), tag(q.label)), h("div", { class: "pad" }, h("p", null, q.answer), q.why ? h("p", { class: "mut" }, q.why) : null, q.points.length ? h("ul", null, q.points.map(p => h("li", null, p))) : null));
+  show(head(r.headline, draft ? "Draft. It also contains findings that nobody has approved. Do not hand it out." : "Only approved findings are in this result.",
+      link(draft ? "result" : "draft", draft ? "Show approved findings only" : "Show a draft with waiting findings"), h("button", { onclick: () => save() }, "Save web page"), h("button", { class: "main", onclick: () => save(true) }, "Save Word file")),
+    h("div", { class: "two" }, h("div", null, r.questions.filter((q, i) => i % 2 === 0).map(mark)), h("div", null, r.questions.filter((q, i) => i % 2).map(mark))),
+    r.facts.length ? panel("What happened, in order (UTC)", table([["Time", f => f.time || h("span", { class: "mut" }, "no time"), f => f.time || "9", "fit"], ["Computer", f => f.host, f => f.host, "fit"], ["What happened", f => [f.title, h("div", { class: "small mut" }, `${f.id}. ${cap(f.why)}`)]], ["How sure", f => tag(f.label), f => f.label, "fit"]], r.facts, { limit: 300 })) : null,
+    r.marked.length ? panel("Records marked by the analyst", table([["Time", m => m.time || h("span", { class: "mut" }, "no time"), m => m.time || "9", "fit"], ["Computer", m => m.host, m => m.host, "fit"], ["Record", m => [h("span", { class: "mono clip" }, m.text), h("div", { class: "small mut" }, `${m.file}, ${m.place}`)]], ["Comment", m => [m.note, h("div", { class: "small mut" }, m.by)]]], r.marked)) : null,
+    h("div", { class: "two" }, panel("What is not known", h("div", { class: "pad" }, h("ul", null, (r.unknown.length ? r.unknown : ["Nothing was noted."]).map(x => h("li", null, x))))),
+      panel("Clocks", h("div", { class: "pad" }, r.clocks.length ? h("ul", null, r.clocks.map(c => h("li", null, `${c.b} compared with ${c.a}: ` + (c.seconds ? `${many(Math.abs(c.seconds), "second")} ${c.seconds > 0 ? "ahead" : "behind"}` : "no difference")))) : h("p", { class: "mut" }, "No connection was recorded by two computers, so their clocks could not be compared.")))),
+    h("p", { class: "mut" }, " "), panel("Full report of every finding", h("div", { class: "pad row" }, h("span", { class: "grow mut" }, "All computers and scanned files with all findings, approved or not."), saveButtons(state.cases.map(x => x.id)))));
+}
+function ownView() {
+  if (!state.read) { notRead("Add own finding"); return; }
+  const text = (label, max, area) => { const t = h(area ? "textarea" : "input", { type: area ? null : "text", maxlength: String(max) }); return [t, h("label", null, label, t)]; };
+  const host = h("select", null, rev.hosts.map(x => h("option", { value: x }, x))), sev = h("select", null, SEV.slice(0, 4).map(x => h("option", { value: x, selected: x === "medium" }, cap(x))));
+  const title = text("What happened, in one sentence", 200), detail = text("Why you say so", 1200, true), time = text("When, in UTC (optional), for example 2026-12-18T05:59:00Z", 40),
+    sources = text("Sources, one per line. For example R12: words from that record", 4000, true), tech = text("MITRE ATT&CK techniques (optional)", 200);
+  show(head("Add own finding", "It counts as approved by you. Without a source from the records it can only be “possible” in the case result.", link("findings", "Back to findings")),
+    h("section", { class: "panel pad" }, h("div", { class: "two" }, h("label", null, "Computer", host), h("label", null, "Level", sev)), title[1], detail[1], sources[1], h("div", { class: "two" }, time[1], tech[1]),
+    h("div", { class: "row" }, h("button", { class: "main", onclick: e => busy(e.currentTarget, async () => {
+      if (!analyst.trim()) { document.querySelector("#bar .who").focus(); throw new Error("Enter your name at the top first. Every finding is signed."); }
+      const r = await call("own", { host: host.value, severity: sev.value, title: title[0].value, detail: detail[0].value, time: time[0].value, sources: sources[0].value, tech: tech[0].value, by: analyst });
+      await load(); go("findings"); say("Saved as " + r.id + ".");
+    }) }, "Save finding"))));
+}
+
+// ---- tools ----------------------------------------------------------------
+function scanView() {
+  const done = state.cases.filter(isScan);
+  show(head("Scan files", "Files are checked without being opened or run, and they never leave this computer."), state.can_scan ? dropArea() : panel("", none("Install Hawk Malware Scan to scan files on this page.")),
+    panel("Checked files", table([["Level", c => level(c.level), c => SEV.indexOf(c.level), "fit"], ["File", c => [h("button", { class: "link" }, c.target), h("div", { class: "small mut" }, c.headline)], c => c.target.toLowerCase()], ["Checked (UTC)", c => when(c.at), c => c.at, "fit"]], done, { open: c => go("open/" + c.id), empty: "No file has been checked in this folder." })));
+}
 function dropArea() {
   const input = h("input", { type: "file", id: "file", hidden: true, multiple: true, onchange: () => scan([...input.files]) });
-  const box = h("div", { class: "drop" }, h("h3", null, "Check a file for malware"),
-    h("p", { class: "small mut" }, "Drop files here. They are checked without being opened or run, and they never leave this computer."),
-    h("div", null, h("button", { class: "main", onclick: () => input.click() }, "Choose files")), input);
+  const box = h("div", { class: "drop" }, h("h2", null, "Drop files here"), h("p", { class: "mut" }, "Up to 256 MB each. Only the report is saved, never the file."), h("button", { class: "main", onclick: () => input.click() }, "Choose files"), input);
   box.addEventListener("dragover", e => { e.preventDefault(); box.classList.add("over"); });
   box.addEventListener("dragleave", () => box.classList.remove("over"));
   box.addEventListener("drop", e => { e.preventDefault(); box.classList.remove("over"); scan([...e.dataTransfer.files]); });
   return box;
 }
-async function scan(files) {
+async function scan(list) {
   let last = "", failed = [];
-  for (const [i, f] of files.entries()) {
-    say(`Checking ${f.name} (${i + 1} of ${files.length})…`, 0);
+  for (const [i, f] of list.entries()) {
+    say(`Checking ${f.name} (${i + 1} of ${list.length})…`, 0);
     if (f.size > 256 * 1024 * 1024) { failed.push(f.name + ": larger than 256 MB. Use the command line for this one."); continue; }
     try { last = (await call("scan", f, { "X-File-Name": encodeURIComponent(f.name) })).id; }
     catch (e) { failed.push(`${f.name}: ${e.message}`); }
   }
   if (failed.length) say("Could not check " + failed.join("; "), 12000); else msg.hidden = true;
-  if (last && files.length === 1) await open(last); else await home();
+  await load(); go(last && list.length === 1 ? "open/" + last : "scan");
 }
-const collect = open => h("details", { open }, h("summary", null, h("b", null, "How to collect evidence from a computer")),
+const collectBody = () => panel("How to collect evidence from a computer", h("div", { class: "pad" },
   h("p", null, "Windows, in PowerShell as administrator, from the Windows DFIR Toolkit folder:"), h("pre", { class: "code" }, ".\\Run_IR_Collection.ps1 -CaseNumber CASE-1"),
   h("p", null, "Linux, as root, from the Linux DFIR Toolkit folder:"), h("pre", { class: "code" }, "sudo ./collect.sh --case CASE-1 --output ./evidence"),
-  h("p", null, "Copy the evidence folder into the folder shown at the top of this page, then press Refresh."));
-const report = (ids, word) => { location.href = "/report?key=" + encodeURIComponent(key) + "&ids=" + ids.join(",") + (word ? "&format=docx" : ""); };
-const saveButtons = ids => [h("button", { onclick: () => report(ids) }, "Save web report"), h("button", { onclick: () => report(ids, true) }, "Save Word report")];
+  h("p", null, "Copy the evidence folder into the folder shown at the bottom left, then press Refresh. Logs from a firewall, proxy or mail gateway can go there too.")));
+const collectView = () => show(head("Collect evidence", "Collection runs on the computer under investigation, not on this page.", h("button", { class: "main", onclick: e => busy(e.currentTarget, async () => { await load(); await route(); say("Refreshed."); }) }, "Refresh")), collectBody());
+const saveButtons = ids => [h("button", { onclick: () => fetchReport("&ids=" + ids.join(",")) }, "Save web report"), h("button", { onclick: () => fetchReport("&ids=" + ids.join(",") + "&format=docx") }, "Save Word report")];
+function compareView() {
+  if (state.cases.length < 2) { show(head("Compare", "What changed between two results."), panel("", none("Two results are needed: two collections of one computer, or two scans of one file."))); return; }
+  const pick = id => h("select", { id, "aria-label": id }, state.cases.map(c => h("option", { value: c.id }, `${c.target}, ${when(c.at)}, ${c.tool}`)));
+  const a = pick("Older"), b = pick("Newer"), out = h("pre", { hidden: true });
+  // Start with two results of the same thing, the older one first.
+  const pair = state.cases.flatMap(x => state.cases.filter(y => y !== x && y.tool === x.tool && y.target === x.target && x.at <= y.at).map(y => [x, y]))[0] || state.cases;
+  a.value = pair[0].id; b.value = pair[1].id;
+  show(head("Compare", "What changed between two results. Choose two from the same computer or file."),
+    h("section", { class: "panel pad" }, h("div", { class: "two" }, h("label", null, "Older", a), h("label", null, "Newer", b)),
+    h("button", { class: "main", onclick: e => busy(e.currentTarget, async () => { out.textContent = (await call("compare", { ids: [a.value, b.value] })).text; out.hidden = false; }) }, "Compare"), out));
+}
 const CONCLUSION = { attack: "Attack confirmed", "no attack": "No attack", "more work": "More work needed" };
 
-// ---- one case ---------------------------------------------------------
-async function open(id, first = "Summary") {
-  let d;
-  try { d = await call("case", { ids: [id] }); } catch (e) { say(e.message); return; }
-  const a = d.analysis, body = h("section");
+// ---- one computer or file ---------------------------------------------------
+async function openCase(id, first = "Summary") {
+  const d = await call("case", { ids: [id] }), a = d.analysis, body = h("section"), file = state.cases.some(c => c.id === id && isScan(c));
   const tabs = { "Summary": () => summary(a), "Findings": () => findings(id, d), "Ask a question": () => ask(id), "Notes": () => notes(id, d), "NIST": () => nist(a), "Claude advice": () => claude([id]) };
-  const nav = h("nav", { role: "tablist" }, Object.keys(tabs).map(t => h("button", { role: "tab", "aria-selected": "false", onclick: () => go(t) }, t)));
-  const go = t => { for (const b of nav.children) b.setAttribute("aria-selected", String(b.textContent === t)); body.replaceChildren(...[tabs[t]()].flat(Infinity).filter(Boolean)); };
-  show(h("div", { class: "row" }, h("button", { onclick: () => home().catch(e => say(e.message)) }, "Back to all results"), saveButtons([id])),
-    h("h1", null, a.headline), h("p", { class: "mut" }, `${a.host || "Unknown"} · ${a.tool} · ${when(a.collected_at)}`), nav, body);
-  go(first);
+  const nav = h("div", { class: "tabs", role: "tablist" }, Object.keys(tabs).map(t => h("button", { role: "tab", "aria-selected": "false", onclick: () => pick(t) }, t)));
+  const pick = t => { for (const b of nav.children) b.setAttribute("aria-selected", String(b.textContent === t)); body.replaceChildren(...[tabs[t]()].flat(Infinity).filter(Boolean)); };
+  show(h("div", { class: "crumb" }, h("a", { href: file ? "#scan" : "#computers" }, file ? "Scan files" : "Computers"), " / " + (a.host || "Unknown")),
+    h("div", { class: "head" }, h("div", null, h("div", { class: "row" }, h("h1", null, a.host || "Unknown"), level(a.level)), h("p", null, a.headline), h("p", { class: "mut" }, `${a.tool}, ${when(a.collected_at)} UTC. How sure: ${a.confidence}`)), h("div", { class: "row" }, saveButtons([id]))), nav, body);
+  pick(first);
 }
 function summary(a) {
-  return [h("p", null, level(a.level), "  How sure: " + a.confidence),
-    h("h2", null, "What to do next"), h("ol", null, a.next_steps.map((s, i) => h("li", null, h("b", null, a.plan[i] + ": "), s))),
-    a.events.length ? [h("h2", null, "In order of time (UTC)"), h("ul", null, a.events.map(e => h("li", null, h("b", null, e.time + "  "), level(e.level), " " + e.title)))] : null,
-    a.unknown.length ? [h("h2", null, "What is not known"), h("ul", null, a.unknown.map(s => h("li", null, s)))] : null,
-    a.groups.length ? h("h2", null, "What was found") : null,
-    a.groups.map(g => h("div", { class: "f" }, h("h3", null, level(g.worst), ` ${g.label}: ${g.plain} (${g.count})`), h("ul", null, g.examples.map(x => h("li", null, x))), g.could_be ? h("p", { class: "mut" }, "Could also be: " + g.could_be) : null)),
-    a.limits.length ? [h("h2", null, "What could not be checked"), h("ul", null, a.limits.map(s => h("li", null, s)))] : null].flat(2).filter(Boolean);
+  const bullets = (title, list) => list.length ? panel(title, h("div", { class: "pad" }, h("ul", null, list.map(s => h("li", null, s))))) : null;
+  return h("div", { class: "cols" }, h("div", null, panel("What to do next", h("div", { class: "pad" }, h("ol", null, a.next_steps.map((s, i) => h("li", null, h("b", null, a.plan[i] + ": "), s))))),
+      a.groups.length ? panel("What was found", h("div", { class: "pad" }, a.groups.map(g => h("div", { class: "f" }, h("h3", null, level(g.worst), ` ${g.label}: ${g.plain} (${g.count})`), h("ul", null, g.examples.map(x => h("li", null, x))), g.could_be ? h("p", { class: "mut" }, "Could also be: " + g.could_be) : null)))) : null),
+    h("div", null, a.events.length ? panel("In order of time (UTC)", table([["Level", e => level(e.level), null, "fit"], ["Event", e => [e.title, h("div", { class: "small mut" }, e.time)]]], a.events)) : null, bullets("What is not known", a.unknown), bullets("What could not be checked", a.limits)));
 }
-let analyst = "";
-const nameBox = () => h("label", null, "Your name", h("input", { type: "text", value: analyst, maxlength: "80", autocomplete: "off", oninput: e => { analyst = e.target.value; } }));
-const saveNote = (button, id, note, tab) => busy(button, async () => { await call("note", { ids: [id], by: analyst, ...note }); await open(id, tab); say("Saved."); });
+const saveNote = (button, id, note, tab) => busy(button, async () => {
+  if (!analyst.trim()) { document.querySelector("#bar .who").focus(); throw new Error("Enter your name at the top first. Every entry is signed."); }
+  await call("note", { ids: [id], by: analyst, ...note }); await load(); frame(location.hash.slice(1).split("/")[0] === "open" ? "computers" : "overview"); await openCase(id, tab); say("Saved.");
+});
 function decide(id, f, d) {
   const now = f.decision || {}, reason = h("textarea", { maxlength: "2000", "aria-label": "Reason" }, now.comment || "");
   const pick = h("select", { "aria-label": "Decision" }, Object.entries(d.choices.decision).map(([k, v]) => h("option", { value: k, selected: k === (now.decision || "open") }, v)));
   return h("details", { class: "note" }, h("summary", null, now.decision ? `${d.choices.decision[now.decision]}, by ${now.by} on ${when(now.at)} UTC: ${now.comment}` : "Write down your decision"),
-    h("div", { class: "two" }, h("label", null, "Decision", pick), nameBox()), h("label", null, "Reason", reason),
+    h("label", null, "Decision", pick), h("label", null, "Reason", reason),
     h("div", { class: "row" }, h("button", { onclick: e => saveNote(e.currentTarget, id, { finding: f.id, decision: pick.value, comment: reason.value }, "Findings") }, "Save decision")));
 }
 function notes(id, d) {
@@ -183,41 +666,41 @@ function notes(id, d) {
   const parts = [area("scope", "Scope: which machines, users and days"), area("questions", "Questions this work must answer"), area("summary", "Your summary for the reader")];
   const end = h("select", { "aria-label": "Conclusion" }, Object.entries(d.choices.conclusion).map(([k, v]) => h("option", { value: k, selected: k === n.conclusion }, v)));
   const done = Object.values(n.decisions);
-  return [h("p", { class: "mut" }, "Your notes are kept in a folder called Hawk_Notes, never in the evidence. They are printed in both reports."),
-    n.review ? h("p", { class: "note" }, `Reviewed by ${n.reviewer} on ${when(n.reviewed_at)} UTC. Any change needs a new review.`) : null,
-    nameBox(), h("label", null, "Conclusion", end), parts.map(p => p[1]),
-    h("div", { class: "row" }, h("button", { class: "main", onclick: e => saveNote(e.currentTarget, id, { conclusion: end.value, ...Object.fromEntries(parts.map(p => [p[0].field, p[0].value])) }, "Notes") }, "Save notes"),
-      n.history.length && !n.review ? h("button", { onclick: e => saveNote(e.currentTarget, id, { review: true }, "Notes") }, "Confirm as second person") : null),
-    done.length ? [h("h2", null, "Decisions"), h("ul", null, done.map(x => h("li", null, h("b", null, x.id + " "), `${d.choices.decision[x.decision]}, by ${x.by}: ${x.comment}`)))] : null,
-    n.history.length ? h("details", null, h("summary", null, "Who changed what"), h("ul", null, n.history.slice().reverse().map(x => h("li", null, `${when(x.at)} ${x.by}: `, [x.what].flat().join("; "))))) : null].flat(2).filter(Boolean);
+  return h("div", { class: "cols" }, panel("Notes", h("div", { class: "pad" }, h("p", { class: "mut" }, "Your notes are kept in a folder called Hawk_Notes, never in the evidence. They are printed in both reports."),
+      n.review ? h("p", { class: "note" }, `Reviewed by ${n.reviewer} on ${when(n.reviewed_at)} UTC. Any change needs a new review.`) : null,
+      h("label", null, "Conclusion", end), parts.map(p => p[1]),
+      h("div", { class: "row" }, h("button", { class: "main", onclick: e => saveNote(e.currentTarget, id, { conclusion: end.value, ...Object.fromEntries(parts.map(p => [p[0].field, p[0].value])) }, "Notes") }, "Save notes"),
+        n.history.length && !n.review ? h("button", { onclick: e => saveNote(e.currentTarget, id, { review: true }, "Notes") }, "Confirm as second person") : null))),
+    h("div", null, done.length ? panel("Decisions", h("div", { class: "pad" }, h("ul", null, done.map(x => h("li", null, h("b", null, x.id + " "), `${d.choices.decision[x.decision]}, by ${x.by}: ${x.comment}`))))) : null,
+      n.history.length ? panel("Who changed what", h("div", { class: "pad" }, h("ul", null, n.history.slice().reverse().map(x => h("li", null, `${when(x.at)} ${x.by}: `, [x.what].flat().join("; ")))))) : null));
 }
 function findings(id, d) {
-  const box = h("div"), search = h("input", { type: "search", id: "find", placeholder: "Search findings", "aria-label": "Search findings", oninput: () => draw() });
-  const all = h("input", { type: "checkbox", id: "all", onchange: () => draw() });
+  const box = h("div", { class: "pad" }), search = h("input", { type: "search", id: "find", placeholder: "Search findings", "aria-label": "Search findings", oninput: () => draw() });
+  const all = h("input", { type: "checkbox", id: "all", onchange: () => draw() }), info = h("span", { class: "mut" });
   const draw = () => {
     const q = search.value.toLowerCase();
     const rows = d.findings.filter(f => (all.checked || f.suspicious || f.decision) && (f.title + f.detail + f.id).toLowerCase().includes(q));
-    box.replaceChildren(h("p", { class: "mut small" }, `${rows.length} shown` + (rows.length > 300 ? ", first 300 listed" : "")), ...rows.slice(0, 300).map(f => h("details", { class: "f" },
+    info.textContent = `${rows.length} shown` + (rows.length > 300 ? ", first 300 listed" : "");
+    box.replaceChildren(...(rows.length ? rows.slice(0, 300).map(f => h("details", { class: "f" },
       h("summary", null, level(f.severity), h("span", null, f.title, f.decision ? h("b", null, ` (${d.choices.decision[f.decision.decision]})`) : null, f.posture ? h("span", { class: "mut small" }, " (setting to improve)") : null)),
       h("div", null, h("b", null, "Next step"), h("ul", null, f.next.map(s => h("li", null, s))),
         f.detail ? h("p", null, f.detail) : null, decide(id, f, d),
-        h("p", { class: "small mut" }, [f.id, f.source, f.time, f.tactic_label, ...f.technique_names].filter(Boolean).join(" · "))))));
+        h("p", { class: "small mut" }, [f.id, f.source, f.time, f.tactic_label, ...f.technique_names].filter(Boolean).join(" · "))))) : [none("No finding here.")]));
   };
   draw();
-  return [h("div", { class: "row" }, h("div", { class: "grow" }, search), h("label", null, all, " Show harmless records too")), box];
+  return h("section", { class: "panel" }, h("div", { class: "cap" }, h("div", { class: "grow" }, search), h("label", { class: "in" }, all, "Show harmless records too"), info), box);
 }
 function ask(id) {
   const out = h("pre", { hidden: true }), q = h("input", { type: "text", id: "q", placeholder: "How did they get in?", "aria-label": "Your question" });
   const run = b => busy(b, async () => { const r = await call("ask", { ids: [id], question: q.value }); out.textContent = r.answer; out.hidden = false; });
-  const go = h("button", { class: "main", onclick: e => run(e.currentTarget) }, "Ask");
-  q.addEventListener("keydown", e => { if (e.key === "Enter") run(go); });
-  return [h("p", { class: "mut" }, "Answers come from the findings with fixed rules. No internet and no AI."), h("div", { class: "row" }, h("div", { class: "grow" }, q), go),
-    h("div", { class: "row" }, ["What should I do?", "What starts after a restart?", "Were passwords stolen?", "Who did it talk to?"].map(t => h("button", { onclick: () => { q.value = t; run(go); } }, t))), out];
+  const start = h("button", { class: "main", type: "submit" }, "Ask");
+  return panel("Ask a question", h("div", { class: "pad" }, h("p", { class: "mut" }, "Answers come from the findings with fixed rules. No internet and no AI."), h("form", { class: "row", onsubmit: e => { e.preventDefault(); run(start); } }, h("div", { class: "grow" }, q), start), h("p", { class: "small" }, " "),
+    h("div", { class: "chips" }, ["What should I do?", "What starts after a restart?", "Were passwords stolen?", "Who did it talk to?"].map(t => h("button", { onclick: () => { q.value = t; run(start); } }, t))), out));
 }
 function nist(a) {
-  const rows = kind => a.nist.filter(r => r.kind === kind).map(r => h("div", { class: "f" }, h("b", null, r.id), ` ${r.name} `, h("span", { class: "mut" }, `(${r.findings} finding${r.findings === 1 ? "" : "s"}, worst: `), level(r.worst), h("span", { class: "mut" }, ")")));
+  const rows = kind => { const list = a.nist.filter(r => r.kind === kind); return table([["Number", r => h("b", null, r.id), null, "fit"], ["Name", r => r.name], ["Findings", r => r.findings, r => r.findings, "fit"], ["Worst", r => level(r.worst), null, "fit"]], list); };
   return [h("p", { class: "mut" }, `Our own mapping to ${state.standards.csf}, ${state.standards.controls} and ${state.standards.ir}. It guides follow-up. It does not prove compliance.`),
-    a.nist.length ? h("div", { class: "two" }, h("div", null, h("h2", null, "CSF 2.0 outcomes"), rows("csf")), h("div", null, h("h2", null, "SP 800-53 controls"), rows("controls"))) : h("p", null, "No suspicious findings to map.")];
+    a.nist.length ? h("div", { class: "two" }, panel("CSF 2.0 outcomes", rows("csf")), panel("SP 800-53 controls", rows("controls"))) : h("p", null, "No suspicious findings to map.")];
 }
 function claude(ids) {
   const q = h("textarea", { id: "cq", placeholder: "Optional: ask Claude something specific", "aria-label": "Question for Claude", oninput: () => { send.disabled = true; } });
@@ -227,22 +710,15 @@ function claude(ids) {
     const r = await call("ai", { ids, question: q.value });
     msg.hidden = true; out.textContent = r.text + (r.incomplete ? "\n\n[The answer was cut off.]" : "") + "\n\n" + r.model; out.hidden = label.hidden = false;
   }) }, "Send to Claude");
-  return [h("p", null, "This is the only part that uses the internet. It sends a summary with names, private addresses and passwords masked. It never sends files or raw evidence. Your Anthropic account is billed."),
-    state.ai_ready ? null : h("p", { class: "note" }, "To use it, set ANTHROPIC_API_KEY in the terminal and start this page again. You can still preview what would be sent."), q,
-    h("div", { class: "row" }, h("button", { onclick: e => busy(e.currentTarget, async () => { const r = await call("preview", { ids, question: q.value }); pre.textContent = JSON.stringify(r.request, null, 2); pre.hidden = false; send.disabled = !state.ai_ready; }) }, "Show exactly what will be sent"), send), label, out, pre].filter(Boolean);
+  return panel("Claude advice", h("div", { class: "pad" }, h("p", null, "This is the only part that uses the internet. It sends a summary with names, private addresses and passwords masked. It never sends files or raw evidence. Your Anthropic account is billed."),
+    state.ai_ready ? null : h("p", { class: "note" }, "To use it, set ANTHROPIC_API_KEY in the terminal and start this page again. You can still preview what would be sent."), q, h("p", { class: "small" }, " "),
+    h("div", { class: "row" }, h("button", { onclick: e => busy(e.currentTarget, async () => { const r = await call("preview", { ids, question: q.value }); pre.textContent = JSON.stringify(r.request, null, 2); pre.hidden = false; send.disabled = !state.ai_ready; }) }, "Show exactly what will be sent"), send), label, out, pre));
 }
 
-// ---- compare ----------------------------------------------------------
-function compareView() {
-  const pick = id => h("select", { id, "aria-label": id }, state.cases.map(c => h("option", { value: c.id }, `${c.target} · ${when(c.at)} · ${c.tool}`)));
-  const a = pick("Older"), b = pick("Newer"), out = h("pre", { hidden: true });
-  if (b.options.length > 1) b.selectedIndex = 1;
-  show(h("button", { onclick: () => home().catch(e => say(e.message)) }, "Back to all results"), h("h1", null, "What changed?"),
-    h("p", { class: "mut" }, "Choose two results from the same computer or file."),
-    h("div", { class: "two" }, h("label", null, "Older", a), h("label", null, "Newer", b)),
-    h("div", { class: "row" }, h("button", { class: "main", onclick: e => busy(e.currentTarget, async () => { out.textContent = (await call("compare", { ids: [a.value, b.value] })).text; out.hidden = false; }) }, "Compare")), out);
-}
-home().catch(e => show(h("h1", null, "The page could not start"), h("p", null, e.message)));
+bar();
+document.getElementById("rail").addEventListener("click", () => { msg.hidden = true; });
+addEventListener("hashchange", route);
+load().then(route).catch(e => show(head("The page could not start", e.message)));
 }
 </script>
 </body>

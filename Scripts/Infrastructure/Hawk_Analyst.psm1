@@ -249,41 +249,45 @@ function Get-HawkAnswer {
         $lines += "Next steps for ${name}:"; $i = 0; foreach ($s in (Get-Analysis $case).next_steps) { $i++; $lines += "  $i. $s" }
         return $lines -join "`n"
     }
-    if ($q -match 'nist|csf|control|complian|\bgrc\b|audit') {
+    if ($q -match 'nist|csf|control|complian|\bgrc\b|audit' -and $q -notmatch 'command.and.control') {
         $lines += "NIST areas related to the findings on ${name}:"
         foreach ($r in @(Get-Nist $case) | Select-Object -First 14) { $lines += '  {0,-9} {1} ({2} finding(s))' -f $r.id, $r.name, $r.findings }
         return ($lines + 'This is guidance for follow-up, not a compliance result.') -join "`n"
     }
-    if ($q -match '\bwhen\b|timeline|first|order') { $picked = @($pool | Where-Object { $_.time } | Sort-Object { $_.time }); $topic = 'findings in time order' }
-    if (-not $topic -and $q -match 'safe|malicious|serious|worst|critical|bad|summary|happen|compromis|hacked') {
-        $a = Get-Analysis $case; $lines += "${name}: $($a.headline) ($($a.confidence))"; $picked = $pool; $topic = 'most serious findings'
-    }
-    if (-not $topic) {
-        foreach ($r in @(
-            @('\bget in\b|\bgot in\b|entry|initial|how did|come from|infect', 'how it may have started', 'initial-access'),
-            @('persist|restart|reboot|startup|start up|autostart|come back|survive|stay', 'what keeps running after a restart', 'persistence'),
-            @('password|credential|account|\buser|login|logon|sign.?in', 'accounts and passwords', 'credential-access', 'privilege-escalation'),
-            @('network|connect|\bip\b|domain|server|c2|talk|internet|address', 'network activity', 'command-and-control', 'exfiltration'),
-            @('spread|other machine|lateral|move', 'movement to other machines', 'lateral-movement'),
-            @('hide|hidden|stealth|disguis', 'hiding', 'stealth'),
-            @('disabl|antivirus|defender|\blogs?\b|clear', 'security tools and logs', 'defense-impairment'),
-            @('steal|stolen|data|leak|exfil', 'data theft', 'exfiltration', 'collection', 'credential-access'),
-            @('ransom|encrypt|damage|destroy|miner|mining', 'damage', 'impact'),
-            @('run|execut|\bdoes\b|\bdo to\b|capab', 'what it runs', 'execution', 'command-and-control', 'stealth'))) {
-            if ($q -match $r[0]) { $picked = @($pool | Where-Object { $_.tactic -and $r[2..9] -contains $_.tactic }); $topic = $r[1]; break }
-        }
-    }
-    if (-not $picked.Count -and -not $topic) {
-        $stop = 'the a an is are was were did do does how what when where who why which it this that any there of in on to and or for with from by be been have has i we me my show tell about find found list all'.Split()
-        $words = @([regex]::Matches($q, '[\w.\-\\/:]{3,}') | ForEach-Object { $_.Value } | Where-Object { $stop -notcontains $_ })
-        $n = 0
+    $lines += @($Know.glossary | Where-Object { $q -match $_[0] } | ForEach-Object { $_[1] })
+    $topics = @($Know.topics | Where-Object { $q -match $_.ask })
+    if ($topics.Count -gt 1 -or $lines.Count) { $topics = @($topics | Where-Object { -not $_.alone }) }
+    $words = @([regex]::Matches($q, '[\w.\-\\/:]{3,}') | ForEach-Object { $_.Value.Trim('.') } | Where-Object { $Know.stop -cnotcontains $_ })
+    $inOrder = $q -match '\bwhen\b|timeline|\bfirst\b|\border\b|\bbeg[ia]n'; $n = 0
+    if (-not $topics.Count -and $q -match '\bclean\b|harmless|\bsafe\b|malicious|serious|worst|critical|\bbad\b|summary|happen|compromis|hacked') {
+        $a = Get-Analysis $case; $lines += "${name}: $($a.headline) ($($a.confidence))"
+        if ($q -match '\bclean\b|harmless|\bsafe\b') { return $lines -join "`n" }
+        $picked = $pool; $topic = 'most serious findings'
+    } elseif ($topics.Count) {
+        $topic = @($topics | Select-Object -First 3 | ForEach-Object { $_.name }) -join ' and '
+        $hits = @(foreach ($f in $pool) { $n++; $title = $f.title.ToLowerInvariant(); $text = "$title $($f.detail)".ToLowerInvariant(); $score = 0
+            foreach ($t in $topics) {
+                $score += if ($title -match $t.find) { 6 } elseif ($text -match $t.find) { 2 } else { 0 }
+                if ($f.tactic -and @($t.tactics) -contains $f.tactic) { $score += 2 }
+            }
+            foreach ($w in $words) { if ($text.Contains($w)) { $score++ } }
+            [pscustomobject]@{ S = -$score; R = -(Get-Rank $f); N = $n; F = $f } })
+        $best = -($hits | Measure-Object S -Minimum).Minimum
+        $picked = @($hits | Where-Object { -$_.S -ge 2 -and -$_.S * 2 -ge $best } | Sort-Object S, R, N | ForEach-Object { $_.F })
+    } elseif ($inOrder) { $picked = @($pool | Where-Object { $_.time }); $topic = 'findings in time order' }
+    elseif (-not $lines.Count) {
         $hits = foreach ($f in $case.findings) { $n++; $score = 0; $text = "$($f.title) $($f.detail)".ToLowerInvariant()
             foreach ($w in $words) { if ($text.Contains($w)) { $score++ } }
             if ($score) { [pscustomobject]@{ S = -$score; R = -(Get-Rank $f); N = $n; F = $f } } }
         if ($hits) { $picked = @($hits | Sort-Object S, R, N | ForEach-Object { $_.F }); $topic = 'records that mention your words' }
     }
+    if ($inOrder -and $picked.Count) {
+        $n = 0; $few = if ($topics.Count) { 20 } else { $picked.Count }
+        $picked = @($picked | Select-Object -First $few | ForEach-Object { $n++; [pscustomobject]@{ T = $(if ($_.time) { $_.time } else { '9' }); N = $n; F = $_ } } | Sort-Object T, N | ForEach-Object { $_.F })
+    }
     if (-not $picked.Count) {
-        return ($lines + "Nothing in the findings answers this$(if ($topic) { " (looked for: $topic)" }). That means it was not seen, not that it did not happen.") -join "`n"
+        if ($lines.Count) { return $lines -join "`n" }
+        return "Nothing in the findings answers this$(if ($topic) { " (looked for: $topic)" }). That means it was not seen, not that it did not happen."
     }
     $lines += "From the evidence ($topic):"
     foreach ($f in $picked | Select-Object -First 10) { $lines += "  [$($f.severity)] $($f.title)  ($($f.id), $name$(if ($f.time) { ", $($f.time)" }))" }

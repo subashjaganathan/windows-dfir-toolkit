@@ -2,6 +2,35 @@
 
 ## v1.0 - deleted files, original evidence and a collection report
 
+- **New: look at everything that was collected.** After a collection the evidence folder holds `OPEN-RESULT.html`: a timeline
+  of everything, the programs with their connections, a page for each topic, a search, and what happened around any
+  moment. You can mark lines and write comments. It opens by double-click without internet or installation.
+  `-NoViewer` leaves it out, `Build-Viewer.ps1` makes it later.
+- **New: times of all files, file changes and registry keys** as lists (`EventTimes_*`), so they are part of the timeline.
+- Fixed: text logs in UTF-16 without a mark, such as those of AnyDesk, are read correctly.
+- **New: tools to look through a case by hand.** The local page, the commands and the connected assistant can show what
+  happened around a record on every computer, put equal records of a minute into one line, filter by user, time and
+  pattern, show the program tree, mark records for the report, compare a case with a list of indicators, and leave out
+  known good files. The indicator check says when something could not be checked.
+- **New: one result for a whole case.** `case` reads every file once: the collections, the files they copied, and logs from
+  firewalls and other systems. It lists what was not read and why, finds large transfers, password guessing that worked and
+  mass renaming, and compares the clocks of the machines. `review` approves or rejects findings, also on the local page,
+  where you can add your own. `result` writes one story from approved findings only, answers four questions, and marks each
+  point confirmed, likely, possible or not visible by fixed rules.
+- An AI assistant connected over MCP can now search the single records and suggest findings. A suggestion without an exact
+  quote from the evidence is refused, and nothing counts until a person approves it.
+- Account names that appear only in raw logs are masked for the assistant too.
+- `ask` finds the findings that fit the question best, understands more questions and explains some terms.
+- **New look for the local page.** A console with a side menu, light and dark colours, findings on a time axis, a MITRE
+  ATT&CK view, filters, a panel with the source records of each finding, a search over all records, and a list of every
+  evidence file. It still works without the internet.
+- **New: collection window.** `START-COLLECTION.cmd`, and `START-WINDOWS.cmd` on the USB kit, open a window: case, name,
+  what to collect, where to save, then the progress of each step and the result with reasons. It uses what belongs to
+  Windows. Without a desktop, or with `-Text`, the questions are asked in the console as before.
+- A running collection can be stopped after a step. What was saved is still listed, hashed and packed, and the rest can be
+  collected later.
+- The Linux screen of the USB kit shows one line for each step with its result and time instead of the whole log. The full
+  text is saved beside the evidence folder.
 - **New: collection report.** `COLLECTION_REPORT_<case>.html` lists every item, whether it was collected, partly
   collected or not, the reason, and what to do. A failed step is tried a second time by itself. It has numbered
   sections, the case and system details, how to check the hashes and a handover table, and prints on A4.

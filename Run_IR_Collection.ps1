@@ -36,6 +36,9 @@
         # Everything, plus a full image of the disk (hours; the evidence drive must be larger than the disk)
         .\Run_IR_Collection.ps1 -OutputPath E:\Evidence\CASE1 -DiskImage PhysicalDrive0
 
+        # Without the page OPEN-RESULT.html (build it later on your own computer with Build-Viewer.ps1)
+        .\Run_IR_Collection.ps1 -NoViewer
+
         # Skip modules
         .\Run_IR_Collection.ps1 -Skip Browser,SRUM,MFT
 
@@ -61,13 +64,14 @@ param(
     [string]$Recollect = "",
     [switch]$WithSkipped,
     [string]$DiskImage = "",
-    [switch]$SealSensitive
+    [switch]$SealSensitive,
+    [switch]$NoViewer
 )
 
 $ErrorActionPreference = "Continue"
 
 # Exit codes (stable - automation, EDR live response and the .exe launcher rely on them):
-#   0  all scripts completed      2  one or more scripts failed (partial collection)
+#   0  all scripts completed      2  one or more scripts failed, or it was stopped (partial collection)
 #   3  evidence packaging failed  4  PowerShell in ConstrainedLanguage mode - nothing collected
 #
 # Constrained Language Mode (AppLocker / WDAC enforcing on unsigned scripts) blocks the .NET
@@ -230,6 +234,7 @@ Write-MasterLog "Profile      : $(if ($Phase -eq 'All') { $Profile } else { 'n/a
 Write-MasterLog "Days Lookback: $DaysBack"
 Write-MasterLog "Toolkit Root : $ToolkitRoot"
 Write-MasterLog "Output Path  : $OutputBase"
+if ($env:DFIR_STARTED_FROM) { Write-MasterLog "Started from : $env:DFIR_STARTED_FROM" }
 if ($OutputOnSystemDrive) {
     Write-MasterLog "Output is on the system drive ($SysDrive) - collection writes can overwrite deleted-file evidence. Prefer -OutputPath on external media." "WARN"
 }
@@ -260,6 +265,7 @@ try {
         Hostname        = $env:COMPUTERNAME
         StartedAtUTC    = ([DateTime]::UtcNow).ToString("o")
         CollectorPID    = $PID
+        StartedFrom     = $(if ($env:DFIR_STARTED_FROM) { $env:DFIR_STARTED_FROM } else { "command line" })
         ParentPID       = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction SilentlyContinue).ParentProcessId
         RunAsUser       = "$env:USERDOMAIN\$env:USERNAME"
         PSVersion       = $PSVersionTable.PSVersion.ToString()
@@ -418,6 +424,8 @@ foreach ($I in @($Collection.Items.Values | Where-Object { $Planned -notcontains
     }
 }
 
+Save-CollectionProgress $Collection
+
 $Results      = [System.Collections.Generic.List[PSCustomObject]]::new()
 $StartTime    = Get-Date
 $TotalScripts = 0
@@ -460,12 +468,17 @@ function Invoke-CollectionScript([string]$PhaseName, [string]$ScriptName, [strin
     $Results.Add([PSCustomObject]@{ Phase=$PhaseName; Script=$ScriptName; Status=$State; DurationSec=$I.DurationSec; Error=$(if ($Why) { $Why } else { $null }) })
 }
 
+# The start window puts this file here when somebody asks to stop. The running step ends first, the rest is
+# "not started", and the reports and the evidence list are still written, so nothing is left half done.
+$StopFile = "$OutputBase\_stop"; $Stopped = $false
 foreach ($PhaseName in $ExecutionPlan.Keys) {
+    if ($Stopped) { break }
     Write-MasterLog "--- Phase: $PhaseName ---" "HEAD"
     foreach ($ScriptRelPath in $ExecutionPlan[$PhaseName]) {
         $ScriptName = Split-Path $ScriptRelPath -Leaf
         $ScriptFile = Join-Path $ToolkitRoot ("Scripts\" + $ScriptRelPath + ".ps1")
 
+        if (Test-Path -LiteralPath $StopFile) { $Stopped = $true; Write-MasterLog "Stopped on request before $ScriptName. What is left was not collected." "WARN"; break }
         $ShouldSkip = $false
         foreach ($SkipPattern in $Skip) { if ($ScriptName -match $SkipPattern) { $ShouldSkip = $true; break } }
         if ($ShouldSkip) {
@@ -487,11 +500,12 @@ foreach ($PhaseName in $ExecutionPlan.Keys) {
 }
 
 # A second try for what failed for no lasting reason. A missing tool, missing rights or a full disk are left to the analyst.
-foreach ($I in @($Collection.Items.Values | Where-Object { Test-CollectionRetry $_ })) {
+foreach ($I in @($Collection.Items.Values | Where-Object { -not $Stopped -and (Test-CollectionRetry $_) })) {
     Write-MasterLog "Trying again: $($I.Id)" "WARN"
     $File = @($ExecutionPlan[$I.Phase] | Where-Object { (Split-Path $_ -Leaf) -eq $I.Id }) | Select-Object -First 1
     if ($File) { Invoke-CollectionScript $I.Phase $I.Id (Join-Path $ToolkitRoot "Scripts\$File.ps1") }
 }
+Remove-Item -LiteralPath $StopFile -Force -ErrorAction SilentlyContinue
 $env:DFIR_SECRETS_PASSWORD = $null     # not needed any more
 $Completed = @($Results | Where-Object { $_.Status -in "Success", "Partial" }).Count
 $Failed    = @($Results | Where-Object { $_.Status -in "Failed", "NotFound" }).Count
@@ -669,6 +683,32 @@ if ($env:DFIR_PACKAGE -ne "0") {
     } catch { Write-MasterLog "Evidence packaging failed: $_" "WARN"; $PackagePath = $null }
 }
 
+# Viewer - the page to look at everything that was collected. Last of all: the evidence is listed, hashed and
+# packed by now, and the viewer only reads it. A problem here is no problem of the collection.
+$Viewer = $null
+$Builder = Join-Path $PSScriptRoot 'Build-Viewer.ps1'
+if (-not $NoViewer -and $env:DFIR_VIEWER -ne '0' -and (Test-Path -LiteralPath $Builder)) {
+    Write-MasterLog "--- Building the viewer ---" "HEAD"
+    try {
+        $Free = try { (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($OutputBase))).AvailableFreeSpace } catch { [long]::MaxValue }
+        if ($Free -lt 1GB) { throw 'less than 1 GB is free on the evidence drive' }
+        # A process of its own, so that its memory and any fault end with it.
+        $ViewerRun = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Builder`" `"$($OutputBase.TrimEnd('\'))`""
+        $ViewerRun.UseShellExecute = $false
+        [void]$ViewerRun.EnvironmentVariables.Remove('DFIR_SECRETS_PASSWORD')
+        $ViewerJob = [Diagnostics.Process]::Start($ViewerRun)
+        $Limit = 30; if ($env:DFIR_VIEWER_MINUTES -match '^\d{1,4}$') { $Limit = [int]$env:DFIR_VIEWER_MINUTES }
+        if (-not $ViewerJob.WaitForExit($Limit * 60000)) {
+            $ViewerJob.Kill(); $ViewerJob.WaitForExit()
+            Remove-Item -LiteralPath "$OutputBase\Hawk_View" -Recurse -Force -ErrorAction SilentlyContinue
+            throw "it was stopped after $Limit minutes"
+        }
+        if ($ViewerJob.ExitCode -ne 0 -or -not (Test-Path -LiteralPath "$OutputBase\OPEN-RESULT.html")) { throw 'the reason is above' }
+        $Viewer = "$OutputBase\OPEN-RESULT.html"
+        Write-MasterLog "Viewer: $Viewer (made from the sealed evidence, not part of it)" "OK"
+    } catch { Write-MasterLog "The viewer was not built: $($_.Exception.Message). The evidence is complete without it. On your own computer: .\Build-Viewer.ps1 <this folder>" "WARN" }
+}
+
 # Summary
 Write-Host ""
 Write-Host "+==============================================================+" -ForegroundColor Magenta
@@ -686,6 +726,7 @@ Write-Host "  Manifest      : $ManifestFile"  -ForegroundColor Green
 if ($PackagePath) { Write-Host "  Evidence Zip  : $PackagePath" -ForegroundColor Green }
 Write-Host "  Master Log    : $MasterLog"     -ForegroundColor Green
 if ($CollectionDoc) { Write-Host "  Read first    : $($Collection.Html)" -ForegroundColor Green }
+if ($Viewer) { Write-Host "  See everything: $Viewer  (best on your own PC)" -ForegroundColor Green }
 if ($SummaryFile) {
     Write-Host "  Then          : $SummaryFile" -ForegroundColor Green
     Write-Host "  On your own PC: .\hawk.ps1 summary | ask | compare | platform | ui" -ForegroundColor Cyan
@@ -694,7 +735,7 @@ Write-Host ""
 
 Write-MasterLog "=== COMPLETE | $Completed OK | $Failed Failed | Runtime: ${TotalRuntime}m | Files: $($EvidenceFiles.Count) ===" "HEAD"
 
-$ExitCode = if ($env:DFIR_PACKAGE -ne "0" -and -not $PackagePath) { 3 } elseif ($Failed -gt 0) { 2 } else { 0 }
+$ExitCode = if ($env:DFIR_PACKAGE -ne "0" -and -not $PackagePath) { 3 } elseif ($Failed -gt 0 -or $Stopped) { 2 } else { 0 }
 Write-MasterLog "Exit code: $ExitCode (0 complete, 2 partial, 3 packaging failed)"
 $global:PSDefaultParameterValues.Remove('Get-CimInstance:OperationTimeoutSec')
 if ($null -ne $ConsoleMode) { [void][HawkConsole.Native]::SetConsoleMode($ConsoleIn, ($ConsoleMode -bor 0x80)) }
