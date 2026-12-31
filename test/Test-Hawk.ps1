@@ -75,6 +75,12 @@ try {
         $null = & $py -I $core review $caseDir --approve $id --by 'Test Analyst'
         $one = (& $py -I $core result $caseDir) -join "`n"
         Assert 'only an approved finding is in the case result' ($none -match 'Nothing has been approved yet' -and $one.Contains($id) -and $one -match 'Test Analyst') $one
+        $out = Join-Path $tmp 'reports'
+        $null = & $py -I $core report $caseDir --approve --by 'Test Analyst' -o $out
+        $final = [IO.File]::ReadAllText("$out\Final-Report.html"); $hidden = [IO.File]::ReadAllText("$out\Team-Report-Names-Hidden.html")
+        Assert 'the final report is approved and names its source' ($final.Contains('Approved by Test Analyst on') -and $final.Contains('firewall.log, line 1')) 'Final-Report.html'
+        Assert 'the version without names shows none' (-not $hidden.Contains('10.20.30.40') -and -not $hidden.Contains('Test Analyst') -and $hidden.Contains('203.0.113.50')) 'Team-Report-Names-Hidden.html'
+        Assert 'eight files are written' (@(Get-ChildItem $out -File).Count -eq 8) $out
     } else { Write-Host '  [SKIP] Python not found: agreement, AI preview and MCP not tested' -ForegroundColor Yellow }
 
     # Reports: right computer, evidence kept when its name contains "report"/"ioc", HTML escaped.

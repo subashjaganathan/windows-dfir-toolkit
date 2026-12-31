@@ -4,3 +4,4 @@ Tools/hawk_* text eol=lf
 *.sh text eol=lf
 *.cmd text eol=crlf
 *.gz binary
+*.png binary

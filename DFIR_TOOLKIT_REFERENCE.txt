@@ -46,7 +46,7 @@ Key Features:
   - Auto-adapts collection for Workstation vs Server OS
   - Read-only forensic-safe collection
   - Full chain of custody with NTP time verification
-  - NIST 800-61, NIST 800-86, ISO 27037 compliant
+  - Follows the order of NIST SP 800-86 and RFC 3227 (no certificate)
   - Run all scripts OR individual scripts OR phases
   - Auto-downloads WinPmem for live RAM capture
 
@@ -969,24 +969,12 @@ INFRASTRUCTURE (1 script)
     Command  : .\Scripts\Infrastructure\Autoruns_Master_Summary.ps1
 
 ================================================================================
-9. STANDARDS COVERAGE
+9. GUIDELINES
 ================================================================================
 
-Standard                    Coverage    Key Areas
---------------------------  ---------   ----------------------------------------
-NIST SP 800-86 (Forensics)  90%         Evidence preservation, chain of custody,
-                                        SHA256 integrity, order of volatility
-ISO/IEC 27037 (Evidence)    95%         Collection, preservation, documentation,
-                                        investigator identification, NTP verify
-MITRE ATT&CK Framework      78%         12 tactics, 40+ techniques covered
-ISO/IEC 27035 (IR Mgmt)     65%         Evidence preservation, incident logging,
-                                        forensic readiness, chain of custody
-NIST SP 800-61 (IR)         60%         Detection, analysis, documentation phases
-CIS Controls v8             60%         Asset inventory, log management, accounts,
-                                        network monitoring, malware defense
-SANS PICERL                 40%         Preparation and Identification phases
-PCI DSS                     50%         Log collection, integrity, IR procedures
-GDPR Breach Investigation   55%         Evidence documentation, breach timeline
+The collection follows the order of volatility of NIST SP 800-86 and RFC 3227.
+This is not a certificate. docs/reference.md, chapter Standards, says what each
+guideline asks for, what the toolkit does, and what is left to you.
 
 ================================================================================
 10. MITRE ATT&CK COVERAGE

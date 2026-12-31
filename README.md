@@ -19,7 +19,7 @@ connection is required.
 |---|---|
 | 1. Collect | Evidence is taken in order of volatility, following NIST SP 800-86 and RFC 3227: connections, memory, running programs, event logs, then the disk. Locked files are read through a shadow copy |
 | 2. Analyse | Event logs are checked against more than 2,700 Sigma rules, and findings from different sources are linked and mapped to MITRE ATT&CK. You approve what counts |
-| 3. Report | A collection report, an analysis report, a timeline and a list of indicators. Every evidence file has a SHA-256 value. `.\hawk.ps1 case` and `.\hawk.ps1 result` turn several machines and logs into [one story](docs/guide.md#one-case-from-many-machines-and-logs) |
+| 3. Report | A collection report, an analysis report, a timeline and a list of indicators. Every evidence file has a SHA-256 value. `.\hawk.ps1 case` and `.\hawk.ps1 report` turn several machines and logs into [one story](docs/guide.md#one-case-from-many-machines-and-logs), as a final report and a report for the team |
 
 ## Requirements
 
@@ -43,6 +43,8 @@ Allow 2 GB of free space, or the size of the memory plus 10 GB for a memory imag
    ```
 
 4. Read `COLLECTION_REPORT_IR-2026-001.html` first, then open `OPEN-RESULT.html` to look at everything.
+
+![Collection window while it collects](docs/pictures/collection-window.png)
 
 ## Collection modes
 
@@ -75,6 +77,29 @@ reads them in. The page and its folder `Hawk_View` belong together. They are mad
 never change it. Open them on your own computer rather than on the one under investigation. Leave the page out with
 `-NoViewer` and make it later with `.\Build-Viewer.ps1 <folder>`.
 
+![OPEN-RESULT.html: timeline of a collection](docs/pictures/collection-page.png)
+
+## Analyse and report
+
+`.\hawk.ps1 case D:\Cases` reads the collections and logs of a case, and `.\hawk.ps1 ui D:\Cases` opens a page on your own computer. There
+you look through the records, and approve or reject each finding.
+
+![Overview of a case](docs/pictures/console-overview.png)
+
+![Findings waiting for a decision or approved](docs/pictures/console-findings.png)
+
+From the approved findings come two reports, as Word files and web pages. The final report starts with one page for a
+manager:
+
+![Final report: first page for a manager, then findings with their records](docs/pictures/report-final.png)
+
+The report for the team tells the case step by step, with a timeline, indicators, detection ideas and MITRE ATT&CK. A
+second version hides computer names, accounts and private addresses.
+
+![Report for the team: key points, summary, and evidence below each finding](docs/pictures/report-team.png)
+
+The [guide](docs/guide.md#one-case-from-many-machines-and-logs) explains every step. The pictures show an invented practice case.
+
 ## Files with passwords
 
 Files that hold passwords or keys, such as the SAM registry file or saved browser logins, are named in the report but
@@ -98,6 +123,13 @@ collection. See the [guide](docs/guide.md#usb-kit).
 - Overwritten data cannot be recovered, and malware in the kernel can hide from any live tool. Take a memory or disk
   image in such cases.
 - Findings are leads for an analyst to verify, not conclusions.
+
+## Tests
+
+`.\test\Run-AllTests.ps1` checks the toolkit with planted evidence, damaged files and harmless look-alikes. The end of a
+run:
+
+![Result of the tests](docs/pictures/tests.png)
 
 ## Documentation
 

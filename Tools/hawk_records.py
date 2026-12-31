@@ -1331,7 +1331,7 @@ def build(root, out, evidence, logs, sigma=True, shifts=None, say=lambda s: None
         for ip in e["addresses"]:
             owner[ip] = e["host"] if owner.get(ip, e["host"]) == e["host"] else "%s or %s" % (owner[ip], e["host"])
         for f in e["findings"]:
-            for ip in set(re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", f["text"])):
+            for ip in set(re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)", f["text"])):
                 if _outside(ip):
                     bad.setdefault(ip, []).append(f["id"])
     folders = [e["folder"] for e in evidence]
@@ -1484,6 +1484,9 @@ class Store:
         cond, args = self._where(**what)
         cond += (" AND " if cond else " WHERE ") + "r.sha != '' AND r.sha IN (SELECT sha FROM known.good)"
         return self._all("SELECT count(*) FROM records r LEFT JOIN files f ON f.id = r.file" + cond, args, what.get("match"))[0][0]
+
+    def users(self):
+        return [r[0] for r in self._all("SELECT DISTINCT user FROM records WHERE user != ''")]
 
     def programs(self, host):
         names = ("record", "seen", "pid", "parent", "parent_name", "name", "path", "command", "user", "started", "sha", "signed", "file")

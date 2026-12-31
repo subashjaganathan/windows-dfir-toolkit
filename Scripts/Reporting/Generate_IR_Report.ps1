@@ -7,7 +7,7 @@
     professional HTML report with full findings, risk scoring,
     MITRE ATT&CK mapping, IOC extraction, and chain of custody.
 .STANDARDS
-    NIST SP 800-61 Rev. 3, SANS PICERL, ISO/IEC 27035, MITRE ATT&CK v20.1
+    NIST SP 800-61 Rev. 3, MITRE ATT&CK v20.1
 .VERSION
     1.0
 #>
@@ -1218,7 +1218,7 @@ th.sortable .arrow{opacity:.5;font-size:9px;margin-left:4px}
     <div class="small" style="opacity:.75">$CovCollected of $CovTotal evidence types</div>
   </div>
   <div style="width:1px;height:44px;background:rgba(255,255,255,.3)"></div>
-  <div class="desc">Threat Score reflects active-compromise indicators only (log clearing, web shells, DCSync, C2, IOC matches, ...). Security Posture reflects hardening gaps (WDigest, LSASS PPL, patches, ...) and does NOT raise the threat level. Designed to support: NIST SP 800-61, ISO 27035, MITRE ATT&amp;CK v20.1.</div>
+  <div class="desc">Threat Score reflects active-compromise indicators only (log clearing, web shells, DCSync, C2, IOC matches, ...). Security Posture reflects hardening gaps (WDigest, LSASS PPL, patches, ...) and does NOT raise the threat level. Designed to support: NIST SP 800-61, MITRE ATT&amp;CK v20.1.</div>
 </div>
 
 <div class="verdict-limit"><strong>How far this verdict reaches:</strong> $(HtmlEnc $VerdictLimit)</div>
@@ -1467,7 +1467,7 @@ $InternalHtml
   <div class="info-row"><div class="k">Toolkit</div><div class="v">Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) - MIT License</div></div>
   <div class="info-row"><div class="k">Evidence Integrity</div><div class="v">SHA256 hash per artifact + master manifest</div></div>
   <div class="info-row"><div class="k">Collection Method</div><div class="v">Live collection on the running computer, designed to change as little as possible, most short-lived evidence first (RFC 3227)</div></div>
-  <div class="info-row"><div class="k">Designed To Support</div><div class="v">NIST SP 800-61 Rev. 3, NIST SP 800-86, ISO/IEC 27035, ISO/IEC 27037, RFC 3227. Not certified or audited against any of them. Techniques named after MITRE ATT&amp;CK v20.1</div></div>
+  <div class="info-row"><div class="k">Designed To Support</div><div class="v">NIST SP 800-61 Rev. 3, NIST SP 800-86, RFC 3227. Not certified or audited against any of them. Techniques named after MITRE ATT&amp;CK v20.1</div></div>
   <div class="info-row"><div class="k">Artifacts Collected</div><div class="v">$($Evidence.Count) types | $($EvidenceFiles.Count) files | Evidence directory: $(HtmlEnc $BasePath)</div></div>
 </div>
 <div style="padding:0 18px 18px;font-size:13px;color:#334155">
@@ -1546,7 +1546,7 @@ HOST EXAMINED   : $Hostname
 OPERATING SYSTEM: $(Show $OSCaption 'SystemInformation') (Build $(Show $OSBuild 'SystemInformation'))
 DOMAIN          : $(Show $DomainName 'SystemInformation') ($(Show $DomainRole 'SystemInformation'))
 REPORT GENERATED: $GenDateUtc UTC
-SUPPORTS        : NIST SP 800-61 Rev. 3, SANS PICERL, ISO 27035, MITRE ATT&CK v20.1
+SUPPORTS        : NIST SP 800-61 Rev. 3, MITRE ATT&CK v20.1
 ================================================================================
 
 THREAT LEVEL    : $RiskLevel (Threat Score: $RiskScore / 100, from $ThreatFindingCount active-threat finding(s))

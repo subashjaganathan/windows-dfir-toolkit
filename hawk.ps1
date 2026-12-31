@@ -18,6 +18,7 @@
     .\hawk.ps1 known CASE_DIR --add FILE         known good files that searches can leave out
     .\hawk.ps1 review CASE_DIR                  approve or reject findings
     .\hawk.ps1 result CASE_DIR -o result.docx   one result from approved findings
+    .\hawk.ps1 report CASE_DIR -o REPORT_DIR    final report and report for the team, Word and web page
     .\hawk.ps1 mcp --root CASES_DIR             server for AI assistants: they read, and suggest findings
 
     summary, ask, compare, view and logs also work without Python. The rest needs Python 3.6 or newer.

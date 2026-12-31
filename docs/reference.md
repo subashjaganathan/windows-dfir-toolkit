@@ -616,7 +616,6 @@ also depends on the person who runs the collection.
 |---|---|---|---|
 | NIST SP 800-86 | Volatile data first, in a set order; hashes; a record of what was done | Steps above, SHA-256 manifest, log of every step, collection report | The decision to shut down or not; written procedures |
 | RFC 3227 | Order of volatility; do not trust programs on the system; record clock drift; work on copies | Steps above, clock and time source recorded, `Verify-Evidence.ps1`. Uses the PowerShell of the examined computer | Chain of custody on paper, safe storage |
-| ISO/IEC 27037 | Identification, collection, acquisition and preservation of digital evidence | Case number, investigator, time and tool version in each evidence file | Handling, transport, competence of the examiner |
 | NIST SP 800-61 | Evidence for the analysis of an incident | Findings, timeline, indicators, summary | Containment, recovery, lessons learned |
 | MITRE ATT&CK | Common names for techniques | Technique IDs on findings | Judging each finding |
 

@@ -361,7 +361,7 @@ def decide(root, picks, decision, by, comment=""):
 
 # ---- how strong the evidence is: fixed rules, no AI ------------------------------------------
 
-_NAMED = re.compile(r"(?i)(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])|\b[0-9a-f]{64}\b|[\w\-.]+\.(?:exe|dll|ps1|vbs|js|hta|bat|sh|py|docm?|xlsm?|lnk|zip|7z)\b|/(?:var/tmp|tmp|dev/shm)/[\w.\-]+")
+_NAMED = re.compile(r"(?i)(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)|\b[0-9a-f]{64}\b|[\w\-.]+\.(?:exe|dll|ps1|vbs|js|hta|bat|sh|py|docm?|xlsm?|lnk|zip|7z)\b|/(?:var/tmp|tmp|dev/shm)/[\w.\-]+")
 
 
 def things(f, accounts=()):
@@ -387,9 +387,28 @@ def _proof(db, host, f, accounts):
     return None
 
 
+# Findings that only count events. The events themselves are in the records of the same computer.
+_COUNTED = {"T1685.005": (("EventID",), r"EventID\W{1,3}(?:1102|104)\b"), "T1685": (("EventID",), r"EventID\W{1,3}(?:5001|5010|5012)\b"),
+            "T1490": ((), r"(?i)delete\s+shadows|shadowcopy\s+delete|delete\s+(?:catalog|systemstatebackup)|recoveryenabled\W+no"),
+            "T1059.001": (("EventID",), r"EventID\W{1,3}4104\b")}
+
+
+def _events_of(db, host, f):
+    """The records of the events that a finding such as '1 event log clearing event(s) detected' counts, or []."""
+    count = re.search(r"(?:^|\()(\d+) ", f["title"])
+    tech = f["techniques"][0] if f["techniques"] else ""
+    if f["source"] != "RiskFindings" or f["time"] or not count or tech not in _COUNTED:
+        return []
+    words, rx = _COUNTED[tech]
+    rows = [r for r in db.search(words, host=host, limit=5000, match=re.compile(rx))[1] if r["time"]]
+    # One event can stand in the collection and in an exported log. Ordinary scripts are recorded too, so for those the number has to fit.
+    return rows if tech != "T1059.001" or len({r["time"][:16] for r in rows}) == int(count.group(1)) else []
+
+
 def strength(f, approved, accounts=(), proof=lambda f: None):
     """(label, reason) for one approved finding."""
     others = [(h, o) for h, o in approved if o is not f and o["source"] != f["source"]]
+    home = next((h for h, o in approved if o is f), "")
     base = lambda x: {t.split(".")[0] for t in x["techniques"]}
     if f.get("origin"):
         kinds = {q["kind"] for q in f["quotes"]}
@@ -407,7 +426,8 @@ def strength(f, approved, accounts=(), proof=lambda f: None):
     dated = bool(core._stamp(f["time"])) and not f.get("time_kind")
     if f["source"] in _DIRECT and dated and not signs:
         return "confirmed", "a record of the event (%s)" % _source(f)
-    same = [o["id"] for h, o in others if o["source"] in _DIRECT and core._stamp(o["time"]) and base(o) & base(f) and things(o, accounts) & things(f, accounts)]
+    # The same computer and the same file or address. An account alone is no proof: its owner does many things.
+    same = [o["id"] for h, o in others if h == home and o["source"] in _DIRECT and core._stamp(o["time"]) and base(o) & base(f) and things(o) & things(f)]
     if same and not signs:
         return "confirmed", "a record of the event in %s" % ", ".join(same[:3])
     r = None if signs else proof(f)
@@ -440,17 +460,20 @@ def result(root, draft=False):
         raise core.HawkError("This case has not been read yet. Run: hawk case FOLDER")
     rows = to_review(cases)
     use = [(c, f) for c, f, s in rows if s == "approved" or draft and s == "waiting" and not f.get("origin") and core._rank(f) >= 2]
-    approved = [(c["host"], f) for c, f in use]
+    db, approved = store(root), []
+    for c, f in use:
+        seen = _events_of(db, c["host"], f)
+        approved.append((c["host"], dict(f, time=seen[0]["time"], records=[int(r["record"][1:]) for r in seen[:20]]) if seen else f))
     accounts = {a.lower().split("\\")[-1] for c in cases for a in c["accounts"]} - core._COMMON_USERS - core._PLAIN_WORDS
     accounts = {a for a in accounts if len(a) > 2}
     ahead = {k.lower(): v for k, v in doc["ahead"].items()}
-    facts, db = [], store(root)
+    facts = []
     for host, f in approved:
         label, why = strength(f, approved, accounts, lambda f: _proof(db, host, f, accounts))
         moved = f["time"]
         if ahead.get(host.lower()) and _t(moved):
             moved = records._epoch(records._seconds(moved[:19] + "Z") - ahead[host.lower()])
-        facts.append({"host": host, "id": f["id"], "title": f["title"], "time": _t(moved), "own_time": _t(f["time"]), "level": f["severity"], "label": label, "why": why, "tactic": f["tactic"],
+        facts.append({"host": host, "id": f["id"], "title": f["title"], "time": _t(moved), "own_time": _t(f["time"]), "second": f["time"][:19], "level": f["severity"], "label": label, "why": why, "tactic": f["tactic"],
                       "tech": f["techniques"], "detail": f["detail"], "source": f["source"], "origin": f.get("origin", ""), "could_be": f.get("could_be", ""),
                       "quotes": f.get("quotes") or [], "records": f.get("records") or [], "time_kind": f.get("time_kind", ""), "decision": f.get("decision") or {}})
     facts.sort(key=lambda x: (x["time"] or "9", -core.SEV.index(x["level"])))
@@ -551,8 +574,9 @@ def questions(facts, cases, kinds):
     live = [f for f in facts if (f["tactic"] == "command-and-control" or re.search(r"(?i)\bis (talking|connected|running)|running now", f["title"])) and f["source"] in _LIVE]
     stay = [f for f in facts if f["tactic"] == "persistence" and f not in live]
     if live or stay:
-        when = max((m for c in cases for m in [_t(c["collected_at"])] if m and c["tool"] != core.MEMORY), default="")
-        put("inside", "Treat it as yes. When the evidence was collected (%s UTC), %s." % (when, "a program of the attacker was still running or connected" if live else "ways to come back were still in place"),
+        there = {f["host"].lower() for f in live or stay}             # a later scan of a file is no collection
+        when = max((m for c in cases for m in [_t(c["collected_at"])] if m and c["tool"] not in (core.MEMORY, "Hawk Malware Scan") and c["host"].lower() in there), default="")
+        put("inside", "Treat it as yes. When the evidence was collected%s, %s." % (" (%s UTC)" % when if when else "", "a program of the attacker was still running or connected" if live else "ways to come back were still in place"),
             _best(live) if live else "likely", "This is the state at the time of the collection. Later clean-up is not visible here.", [_say(f) for f in live + stay], [f["id"] for f in live + stay])
     else:
         put("inside", "No approved finding shows a running program, a connection or a way back.", "not visible", "That does not prove that they are gone.")

@@ -41,7 +41,7 @@ button{background:var(--panel);border:1px solid var(--firm);border-radius:4px;mi
 button.main{background:var(--go);border-color:var(--go);color:var(--goink)}button.main:hover{filter:brightness(1.1);color:var(--goink)}button.plain{border-color:transparent;background:none;color:var(--go);padding:4px 8px}button:disabled{opacity:.5;cursor:default}
 main select,main input[type=text],main input[type=search],main textarea,#side select,#side input,#side textarea{background:var(--panel);border:1px solid var(--firm);border-radius:4px;min-height:32px;padding:4px 10px;width:100%}
 textarea{min-height:72px;resize:vertical}input[type=checkbox]{width:16px!important;height:16px;min-height:0!important;margin:0;vertical-align:-3px;accent-color:var(--go)}
-label{display:block;margin:10px 0;font-weight:600}label>input,label>select,label>textarea{font-weight:400;margin-top:4px}label.in{display:flex;align-items:center;gap:7px;margin:0;font-weight:400;white-space:nowrap}label.in>input{margin:0}
+label{display:block;margin:10px 0;font-weight:600}label>input,label>select,label>textarea{font-weight:400;margin-top:4px}label.in{display:flex;align-items:center;gap:7px;margin:0;font-weight:400;white-space:nowrap}label.in>input{margin:0;flex:none}.pad>label.in{white-space:normal;margin:4px 0}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.grow{flex:1 1 220px}.push{margin-left:auto}
 ol,ul{padding-left:22px;margin:6px 0 10px}li{margin:5px 0;max-width:90ch;overflow-wrap:anywhere}
 
@@ -112,6 +112,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border:1p
 <svg data-n="marks" viewBox="0 0 20 20"><path d="M5.500 3h9v14L10 13.500 5.500 17z"/></svg>
 <svg data-n="indicators" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 12.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM10 1v4M10 15v4M1 10h4M15 10h4"/></svg>
 <svg data-n="evidence" viewBox="0 0 20 20"><path d="M2.500 5h5l1.800 2h8.200v9h-15z"/></svg>
+<svg data-n="reports" viewBox="0 0 20 20"><path d="M6.500 5.500v-3h7l3 3v9h-3M3.500 5.500h7l3 3v9h-10zM6 11h5M6 14h5"/></svg>
 <svg data-n="result" viewBox="0 0 20 20"><path d="M4.500 2.500h8l3 3v12h-11zM7 11l2 2 4-4.500"/></svg>
 <svg data-n="scan" viewBox="0 0 20 20"><path d="M10 2.500l6.500 2.300v5c0 3.800-2.700 6.600-6.500 7.700-3.800-1.100-6.500-3.900-6.500-7.700v-5z"/></svg>
 <svg data-n="compare" viewBox="0 0 20 20"><path d="M3 7h12l-3-3M17 13H5l3 3"/></svg>
@@ -195,7 +196,7 @@ function table(cols, rows, { sort = null, up = false, open = null, limit = 100, 
 
 // ---- frame -------------------------------------------------------------
 const MENU = [["", ["overview", "Overview"]], ["Investigate", ["findings", "Findings"], ["timeline", "Timeline"], ["attack", "MITRE ATT&CK"], ["computers", "Computers"], ["records", "Search records"], ["programs", "Program tree"], ["marks", "Marks"], ["indicators", "Indicator check"], ["evidence", "Evidence files"]],
-  ["Report", ["result", "Case result"]], ["Tools", ["scan", "Scan files"], ["compare", "Compare"], ["collect", "Collect evidence"]]];
+  ["Report", ["result", "Case result"], ["reports", "Reports"]], ["Tools", ["scan", "Scan files"], ["compare", "Compare"], ["collect", "Collect evidence"]]];
 function frame(now) {
   rail.replaceChildren(...MENU.flatMap(([title, ...items]) => [title ? h("h2", null, title) : null, ...items.map(([id, name]) => h("a", { href: "#" + id, "aria-current": id === now ? "page" : null }, icon(id), name,
     id === "findings" && count("waiting") ? h("i", { title: "Waiting for a decision" }, count("waiting")) : null))]).filter(Boolean),
@@ -221,7 +222,7 @@ async function load() {
   [state, rev] = await Promise.all([call("cases"), call("review")]);
   for (const f of rev.rows) f.uid = f.case + "|" + f.id;
 }
-const VIEWS = { overview, findings: () => findingsView(), timeline: timelineView, attack: attackView, computers: computersView, records: recordsView, programs: programsView, marks: marksView, indicators: indicatorsView, evidence: evidenceView, result: () => resultView(false), draft: () => resultView(true), scan: scanView, compare: compareView, collect: () => collectView(), own: ownView };
+const VIEWS = { overview, findings: () => findingsView(), timeline: timelineView, attack: attackView, computers: computersView, records: recordsView, programs: programsView, marks: marksView, indicators: indicatorsView, evidence: evidenceView, result: () => resultView(false), draft: () => resultView(true), reports: reportsView, scan: scanView, compare: compareView, collect: () => collectView(), own: ownView };
 async function route() {
   const [name, id] = location.hash.slice(1).split("/"); shut(); const mine = ++turn;
   const slow = setTimeout(() => mine === turn && show(h("p", { class: "mut" }, "Loading…")), 700);
@@ -574,6 +575,27 @@ async function resultView(draft) {
     h("div", { class: "two" }, panel("What is not known", h("div", { class: "pad" }, h("ul", null, (r.unknown.length ? r.unknown : ["Nothing was noted."]).map(x => h("li", null, x))))),
       panel("Clocks", h("div", { class: "pad" }, r.clocks.length ? h("ul", null, r.clocks.map(c => h("li", null, `${c.b} compared with ${c.a}: ` + (c.seconds ? `${many(Math.abs(c.seconds), "second")} ${c.seconds > 0 ? "ahead" : "behind"}` : "no difference")))) : h("p", { class: "mut" }, "No connection was recorded by two computers, so their clocks could not be compared.")))),
     h("p", { class: "mut" }, " "), panel("Full report of every finding", h("div", { class: "pad row" }, h("span", { class: "grow mut" }, "All computers and scanned files with all findings, approved or not."), saveButtons(state.cases.map(x => x.id)))));
+}
+// ---- reports ----------------------------------------------------------------
+async function reportsView() {
+  if (!state.read) { notRead("Reports"); return; }
+  const d = await call("texts"), boxes = {}, ready = d.state !== "empty";
+  const hidden = h("input", { type: "checkbox", id: "hide" }), draft = h("input", { type: "checkbox", id: "asdraft" });
+  const get = (kind, word) => fetchReport("&kind=" + kind + (word ? "&format=docx" : "") + (hidden.checked ? "&names=hidden" : "") + (draft.checked ? "&draft=1" : ""));
+  const one = (title, line, kind) => panel(title, h("div", { class: "pad" }, h("p", null, line), h("div", { class: "row" }, h("button", { class: "main", disabled: !ready && !d.waiting, onclick: () => get(kind, true) }, "Save Word file"), h("button", { disabled: !ready && !d.waiting, onclick: () => get(kind) }, "Save web page"))));
+  const field = k => { const one = ["title", "handling"].includes(k); const t = boxes[k] = h(one ? "input" : "textarea", { type: one ? "text" : null, maxlength: "8000" }); t.value = d.texts[k]; return h("label", null, d.labels[k], t); };
+  const save = approve => async () => {
+    if (!analyst.trim()) { document.querySelector("#bar .who").focus(); throw new Error("Enter your name at the top first. The report is signed."); }
+    const r = await call("texts", { by: analyst, approve, fields: Object.fromEntries(Object.entries(boxes).map(([k, t]) => [k, t.value])) });
+    await reportsView(); say(approve ? "The report is approved. " + r.line + "." : "Texts saved.");
+  };
+  show(head("Reports", d.line + (/[.]$/.test(d.line) ? "" : "."), h("button", { onclick: () => get("indicators") , disabled: !d.indicators }, "Save indicators (CSV)"), h("button", { class: "main", disabled: !ready, onclick: e => busy(e.currentTarget, save(true)) }, "Approve the report")),
+    d.waiting ? h("p", { class: "mut" }, `${many(d.waiting, "finding")} waiting for a decision, not in the reports. `, link("findings", "Open findings")) : null,
+    h("div", { class: "two" }, h("div", null, one("Final report", "The first page is for a manager, in plain words. The technical part follows, with the source of every finding.", "final")), h("div", null, one("Report for the team", "The case step by step, with timeline, indicators, detection ideas and MITRE ATT&CK. For other analysts.", "team"))),
+    h("section", { class: "panel pad" }, h("label", { class: "in" }, hidden, "Hide computer names, accounts and private addresses, for passing on outside the case team"), h("label", { class: "in" }, draft, "Draft: also use findings that nobody has approved")),
+    panel("Texts written by you (optional)", h("div", { class: "pad" }, h("p", { class: "mut" }, "Without your own words the reports use texts made from the approved findings. Any later change of the case or of a text takes the approval away."), h("div", { class: "two" }, field("title"), field("handling")), field("summary"), field("story"), field("actor"), field("lessons"),
+      h("div", { class: "row" }, h("button", { class: "main", onclick: e => busy(e.currentTarget, save(false)) }, "Save texts")))),
+    d.texts.history.length ? panel("Who changed the report", table([["Time (UTC)", x => when(x.at), x => x.at, "fit"], ["By", x => x.by, x => x.by, "fit"], ["What", x => x.what]], [...d.texts.history].reverse(), { limit: 50 })) : null);
 }
 function ownView() {
   if (!state.read) { notRead("Add own finding"); return; }

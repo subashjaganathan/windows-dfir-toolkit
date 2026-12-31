@@ -13,6 +13,7 @@ it never runs a sample and never changes evidence.
     case      read every file of a case once: collections, copied files, firewall and other logs
     review    list what waits for a decision, approve or reject
     result    one result for the whole case, from approved findings only
+    report    the final report and the report for the team, as Word files and web pages
     platform  one page that brings several machines and scans together
     ui        an easy local web page for all of the above
     mcp       let an AI assistant read the cases over the Model Context Protocol
@@ -89,6 +90,13 @@ def _case_tools():
 def _work_tools():
     mod = _module("hawk_work")
     mod.case, mod.records = _case_tools(), _module("hawk_records")
+    mod.core = mod.case.core
+    return mod
+
+
+def _report_tools():
+    mod = _module("hawk_report")
+    mod.work, mod.case, mod.records = _work_tools(), _case_tools(), _module("hawk_records")
     mod.core = mod.case.core
     return mod
 
@@ -178,7 +186,7 @@ def _new_case(tool, path):
 def _private_ips(text):
     """Internal addresses in a text. They name machines; they are not proof of anything."""
     out = set()
-    for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", str(text or "")):
+    for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)", str(text or "")):
         try:
             a = ipaddress.ip_address(ip)
         except ValueError:
@@ -1178,6 +1186,12 @@ class Masker:
             self.back[self.map[key]] = value
         return self.map[key]
 
+    def host(self, name):
+        """A computer, also by its short name. A computer known only by its address has none."""
+        self.add("HOST", name)
+        if not re.match(r"[\d.]+$", name):
+            self.add("HOST", name.split(".")[0])
+
     def decode(self, text, depth=0):
         """Show encoded text in readable form, so that masking sees what it hides."""
         def show(m):
@@ -1211,8 +1225,7 @@ class Masker:
         """Learn the names in whole cases, so a name is hidden wherever it appears."""
         for c in cases:
             if c["tool"] != "Hawk Malware Scan":
-                self.add("HOST", c["host"])
-                self.add("HOST", c["host"].split(".")[0])
+                self.host(c["host"])
             for f in c["findings"]:
                 self.learn(f["detail"])
                 self.learn(f["title"])
@@ -1232,9 +1245,9 @@ class Masker:
         text = re.sub(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+", lambda m: self.add("EMAIL", m.group()), text)
         text = re.sub(r"(?i)\b[\w\-]+(?:\.[\w\-]+)*\.(?:local|lan|corp|internal|intra|home|localdomain|ad)\b",
                       lambda m: self.add("INTERNAL-NAME", m.group()), text)
-        text = re.sub(r"\bS-1-5-21(?:-\d+){3,4}\b", lambda m: self.add("SID", m.group()), text)
+        text = re.sub(r"\bS-1-5-21(?:-\d+){2,4}\b", lambda m: self.add("SID", m.group()), text)
         text = re.sub(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", lambda m: self.add("MAC", m.group()), text)
-        text = re.sub(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", self._ip, text)
+        text = re.sub(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)", self._ip, text)
         text = re.sub(r"(?i)(?<![\w:])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):[0-9a-f:]{2,}",
                       lambda m: self.add("PRIVATE-IP", m.group()), text)
         for value in sorted((v for k, v in self.back.items() if k.startswith(("HOST", "USER", "DOMAIN"))),
@@ -1580,7 +1593,7 @@ def links_between(cases):
             for u in re.findall(r"https?://[^\s\"'<>\\)\]]+", s):
                 if re.match(r"https?://[\w.\-:]+(?:/|$)", u) and urlsplit(u).hostname:
                     add("address", urlsplit(u).hostname.lower(), i, [f["id"]])
-            for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", s):
+            for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)", s):
                 try:
                     # Documentation addresses count too: training cases use them.
                     if ipaddress.ip_address(ip).is_global or ip.startswith(("192.0.2.", "198.51.100.", "203.0.113.")):
@@ -1812,8 +1825,8 @@ class _Doc:
         self.body = []
 
     @staticmethod
-    def run(text, bold=False, colour="", size=0):
-        props = ("<w:b/>" if bold else "") + ("<w:color w:val='%s'/>" % colour if colour else "") + (
+    def run(text, bold=False, colour="", size=0, font=""):
+        props = ("<w:rFonts w:ascii='%s' w:hAnsi='%s' w:cs='%s'/>" % (font, font, font) if font else "") + ("<w:b/>" if bold else "") + ("<w:color w:val='%s'/>" % colour if colour else "") + (
             "<w:sz w:val='%d'/>" % size if size else "")
         lines = _wt(text).split("\n")
         return "<w:r>%s%s</w:r>" % ("<w:rPr>%s</w:rPr>" % props if props else "", "<w:br/>".join(
@@ -1834,21 +1847,25 @@ class _Doc:
         for i in items:
             self.para(i, style="ListBullet")
 
-    def table(self, widths, header, rows):
-        """widths in percent. A cell is text or a list of runs."""
+    def page(self):
+        """What follows starts on a new page."""
+        self.body.append("<w:p><w:r><w:br w:type='page'/></w:r></w:p>")
+
+    def table(self, widths, header, rows, fill=None):
+        """widths in percent. A cell is text or a list of runs. fill: colours of cells by (row, column), the header is row 0."""
         total = 9638                                       # text width of A4 with 2 cm margins, in twentieths of a point
         w = [total * x // 100 for x in widths]
 
-        def cell(value, i, top):
+        def cell(value, i, top, colour):
             runs = value if isinstance(value, list) else [self.run(value, bold=top)]
             return ("<w:tc><w:tcPr><w:tcW w:w='%d' w:type='dxa'/>%s</w:tcPr>%s</w:tc>"
-                    % (w[i], "<w:shd w:val='clear' w:color='auto' w:fill='E4EBF7'/>" if top else "", self._p(runs, "TableText")))
+                    % (w[i], "<w:shd w:val='clear' w:color='auto' w:fill='%s'/>" % colour if colour else "", self._p(runs, "TableHead" if top and header else "TableText")))
         out = ["<w:tbl><w:tblPr><w:tblStyle w:val='HawkTable'/><w:tblW w:w='%d' w:type='dxa'/><w:tblLayout w:type='fixed'/></w:tblPr><w:tblGrid>%s</w:tblGrid>"
                % (total, "".join("<w:gridCol w:w='%d'/>" % x for x in w))]
         for n, row in enumerate(([header] if header else []) + rows):
             top = bool(header) and n == 0
             out.append("<w:tr><w:trPr><w:cantSplit/>%s</w:trPr>%s</w:tr>" % (
-                "<w:tblHeader/>" if top else "", "".join(cell(v, i, top or (not header and i == 0)) for i, v in enumerate(row))))
+                "<w:tblHeader/>" if top else "", "".join(cell(v, i, top or (not header and i == 0), "E4EBF7" if top or (not header and i == 0) else (fill or {}).get((n, i), "")) for i, v in enumerate(row))))
         self.body.append("".join(out) + "</w:tbl>" + self._p([], "TableText"))
 
     def bytes(self, title, author):
@@ -1863,6 +1880,12 @@ class _Doc:
                   + style("Heading1", "heading 1", "Normal", "<w:keepNext/><w:spacing w:before='360' w:after='100'/><w:outlineLvl w:val='0'/>", "<w:b/>" + ink + "<w:sz w:val='32'/>")
                   + style("Heading2", "heading 2", "Normal", "<w:keepNext/><w:spacing w:before='240' w:after='80'/><w:outlineLvl w:val='1'/>", "<w:b/>" + ink + "<w:sz w:val='25'/>")
                   + style("ListBullet", "List Bullet", "Normal", "<w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr><w:spacing w:after='50'/>", "")
+                  + style("TableHead", "Table Head", "TableText", "<w:keepNext/>", "")
+                  + style("Short", "Short Heading", "Heading1", "<w:keepNext/><w:spacing w:before='140' w:after='60'/><w:outlineLvl w:val='0'/>", "<w:sz w:val='27'/>")
+                  + style("Step", "Step", "Normal", "<w:spacing w:after='30' w:line='240' w:lineRule='auto'/><w:ind w:left='360' w:hanging='360'/>", "<w:sz w:val='21'/>")
+                  + style("Claim", "Claim", "Normal", "<w:keepNext/><w:pBdr><w:top w:val='single' w:sz='4' w:space='6' w:color='B9C6DC'/></w:pBdr><w:spacing w:before='200' w:after='40'/>", "<w:sz w:val='23'/>")
+                  + style("Keep", "Keep With Next", "Normal", "<w:keepNext/>", "")
+                  + style("Evidence", "Evidence", "Normal", "<w:keepLines/><w:shd w:val='clear' w:color='auto' w:fill='F3F6FB'/><w:spacing w:before='40' w:after='80' w:line='240' w:lineRule='auto'/><w:ind w:left='240'/>", "<w:sz w:val='19'/>")
                   + style("TableText", "Table Text", "Normal", "<w:spacing w:before='30' w:after='30' w:line='240' w:lineRule='auto'/>", "<w:sz w:val='19'/>")
                   + "<w:style w:type='table' w:styleId='HawkTable'><w:name w:val='Hawk Table'/><w:tblPr><w:tblBorders>"
                   + "".join("<w:%s w:val='single' w:sz='4' w:space='0' w:color='B9C6DC'/>" % s for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
@@ -2097,7 +2120,7 @@ class McpServer:
                 hosts = {k["host"] for k in tools.store(self.root).kinds()}
                 for h in hosts:
                     if h:
-                        self.masker.add("HOST", h.split(".")[0])
+                        self.masker.host(h)
                 for name in tools.store(self.root).people():
                     if name.lower() not in _PLAIN_WORDS:
                         self.masker.add("USER", name)
@@ -2716,6 +2739,18 @@ class UiServer:
             tools = _case_tools()
             r = tools.result(self.root, body.get("draft") is True)
             return {k: r[k] for k in ("headline", "questions", "facts", "marked", "unknown", "waiting", "draft", "machines", "clocks")}
+        if name == "texts":                                  # the texts and the approval of the report
+            tools = _report_tools()
+            fields = body.get("fields")
+            if isinstance(fields, dict) or body.get("approve") is True:
+                with self.writing:
+                    tools.save(self.root, text("by"), body.get("approve") is True, **{str(k): str(v) for k, v in (fields or {}).items()})
+            try:
+                m = tools.model(self.root, hashes=False)
+                now = {"state": m["state"], "line": tools._state(m), "facts": len(m["facts"]), "waiting": m["waiting"], "indicators": len(m["indicators"])}
+            except HawkError as exc:
+                now = {"state": "empty", "line": str(exc), "facts": 0, "waiting": 0, "indicators": 0}
+            return dict(now, texts=tools.texts(self.root), labels=tools.FIELDS)
         ids = body.get("ids")
         question = str(body.get("question") or "")[:2000]
         if name == "case":
@@ -2813,8 +2848,19 @@ class _UiHandler(BaseHTTPRequestHandler):
                 query["table"][0] if query.get("table", [""])[0] in ("marks", "indicators") else "records")),))
         elif parts.path == "/report":
             try:
-                word = query.get("format") == ["docx"]
-                if query.get("result"):
+                word, name = query.get("format") == ["docx"], "hawk-report"
+                if query.get("kind"):
+                    tools, hidden = _report_tools(), query.get("names") == ["hidden"]
+                    m, kind = tools.model(self.app.root, query.get("draft") == ["1"], hidden), query["kind"][0]
+                    name = {"final": "Final-Report", "team": "Team-Report", "indicators": "Indicators"}.get(kind, "")
+                    if not name:
+                        raise HawkError("There is no such report.")
+                    name += "-Names-Hidden" if hidden else ""
+                    if kind == "indicators":
+                        self._send(200, tools.to_csv(m), "text/csv; charset=utf-8", (("Content-Disposition", "attachment; filename=%s.csv" % name),))
+                        return
+                    page = (tools.to_docx if word else tools.to_html)(m, kind)
+                elif query.get("result"):
                     tools = _case_tools()
                     page = (tools.to_docx if word else tools.to_html)(tools.result(self.app.root, query.get("result") == ["draft"]))
                 else:
@@ -2824,7 +2870,7 @@ class _UiHandler(BaseHTTPRequestHandler):
                 self._send(404, str(exc), "text/plain; charset=utf-8")
                 return
             self._send(200, page, "application/vnd.openxmlformats-officedocument.wordprocessingml.document" if word else "text/html; charset=utf-8",
-                       (("Content-Disposition", "attachment; filename=hawk-report." + ("docx" if word else "html")),))
+                       (("Content-Disposition", "attachment; filename=%s.%s" % (name, "docx" if word else "html")),))
         else:
             self._send(404, "Not found", "text/plain; charset=utf-8")
 
@@ -3069,6 +3115,24 @@ def _result_command(args):
     return 0
 
 
+def _report_command(args):
+    tools = _report_tools()
+    fields = {k: getattr(args, k) for k in tools.FIELDS if getattr(args, k) is not None}
+    for k, v in fields.items():
+        if v[:1] == "@":                                     # a longer text from a file
+            with open(v[1:], encoding="utf-8-sig") as fh:
+                fields[k] = fh.read()
+    if fields or args.approve:
+        doc = tools.save(args.root, args.by, args.approve, **fields)
+        print("Saved in %s." % os.path.join(args.root, NOTES_FOLDER, tools.TEXTS) + (" The report is approved by %s." % doc["approved"]["by"] if args.approve else ""))
+        if not args.output:
+            return 0
+    folder = args.output or os.path.join(args.root, _case_tools().FOLDER, "Reports")
+    names = tools.write_all(args.root, folder, args.draft)
+    print("%d files written to %s\n  %s" % (len(names), folder, "\n  ".join(names)))
+    return 0
+
+
 def build_parser(prog="hawk"):
     p = argparse.ArgumentParser(prog=prog, description="Explain, question, compare and combine Hawk results. "
                                                        "Offline unless you add --ai.")
@@ -3192,6 +3256,14 @@ def build_parser(prog="hawk"):
     s.add_argument("root")
     s.add_argument("-o", "--output", metavar="FILE", help="write it to a file: .html, .docx or .txt")
     s.add_argument("--draft", action="store_true", help="also use the tool's own findings that nobody has approved yet")
+    s = sub.add_parser("report", help="write the final report and the report for the team, as Word files and web pages, and the indicators as a table")
+    s.add_argument("root")
+    s.add_argument("-o", "--output", metavar="FOLDER", default="", help="folder for the files (default: Hawk_Case/Reports in the case)")
+    s.add_argument("--draft", action="store_true", help="also use the tool's own findings that nobody has approved yet")
+    s.add_argument("--by", metavar="NAME", default="", help="your name (needed to write texts or to approve)")
+    s.add_argument("--approve", action="store_true", help="approve the report as it is now. A later change of the case takes the approval away")
+    for k, label in _report_tools().FIELDS.items():
+        s.add_argument("--" + k, metavar="TEXT", help=label + " (@FILE reads it from a file)")
     s = sub.add_parser("ui", help="open an easy web page on this computer")
     s.add_argument("root", nargs="?", default=UI_FOLDER, help="folder that holds your results (default: %(default)s)")
     s.add_argument("--port", type=int, default=8765)
@@ -3276,10 +3348,10 @@ def main(argv=None, prog="hawk", server=McpServer, scan=None):
             view.core, view.records = types.SimpleNamespace(**globals()), _module("hawk_records")
             print("Open this page: %s" % view.make(args.root, args.output, lambda t: sys.stderr.write(t + "\n"), max(0, args.days)))
             return 0
-        if args.cmd in ("case", "review", "result"):
+        if args.cmd in ("case", "review", "result", "report"):
             if not os.path.isdir(args.root):
                 raise HawkError("Not a folder: %s" % args.root)
-            return {"case": _case_command, "review": _review_command, "result": _result_command}[args.cmd](args)
+            return {"case": _case_command, "review": _review_command, "result": _result_command, "report": _report_command}[args.cmd](args)
         if args.cmd in ("search", "indicators", "mark", "known", "tree"):
             if not os.path.isdir(args.root):
                 raise HawkError("Not a folder: %s" % args.root)

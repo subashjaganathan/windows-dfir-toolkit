@@ -171,6 +171,7 @@ as a firewall, proxy, web server or mail gateway.
 .\hawk.ps1 case D:\Cases                            # 1. read every file once
 .\hawk.ps1 ui D:\Cases                              # 2. review the findings on a local page
 .\hawk.ps1 result D:\Cases -o result.docx           # 3. the case result, .html, .docx or .txt
+.\hawk.ps1 report D:\Cases -o D:\Reports            # 4. the final report and the report for the team
 ```
 
 **1. Read.** `case` opens the collections, the files they copied (also inside `.zip` and `.tar.gz`), and the other logs.
@@ -212,6 +213,17 @@ clocks and what is not known. Each point has a label that is set by fixed rules,
 | Likely | Several independent signs agree, or strong signs without a record of the event |
 | Possible | One indirect sign |
 | Not visible | The evidence that would show it is missing. No conclusion is drawn |
+
+**4. Report.** `report` writes two reports from the approved findings, each as Word file and web page. The final report
+starts with one page for a manager, then gives the technical part with the record behind every finding. The report for
+the team tells the case step by step for other analysts, with a timeline, indicators, detection ideas and MITRE ATT&CK.
+A third pair of files is the team report with computer names, accounts and private addresses replaced by labels. Read it
+once more before you pass it on: names in free text and public addresses of your own organisation are not hidden.
+`Indicators.csv` holds addresses, domains, files with hashes and accounts for other tools.
+
+The texts are made from the findings. To use your own, fill in the page "Reports", or add for example
+`--summary "..." --lessons @lessons.txt --by "Your Name"`. `--approve` signs the report as it is now. When the case or a
+text changes later, the report says that it is no longer approved.
 
 `Hawk_Case` holds the content of the evidence in readable form. Protect it like the evidence. Your decisions are in
 `Hawk_Notes`; keep both with the case.
