@@ -2,6 +2,18 @@
 
 ## v1.0 - deleted files, original evidence and a collection report
 
+- **New: attack stories.** Findings on the same computer or address are joined into one story with a name, such as ransomware
+  or data theft. It says how sure that is, what is not visible and what else it could be. A score with reasons shows which
+  computer to look at first.
+- **New: guides, actions and a folder for work by hand.** Six step-by-step guides are filled with what the case holds. A list
+  of actions goes into both reports. `manual` makes a folder with the original files for any other program and tables that
+  open with a double click.
+- **Both reports** now also show the files that were studied, the questions worked through by hand, and which findings came
+  from rules, from a person or from the assistant.
+- **New: copies of files that deserve a malware check** (`Suspect_Files`): unsigned programs that run or start by themselves,
+  and new programs, scripts and macro documents in download and temporary folders. The copies end in `.suspect`. What the
+  antivirus blocked is named.
+- **More attack rules for Windows event logs.** Rules of our own fill gaps that were seen in public recordings of attacks.
 - **Better rules for Linux logs.** 41 new rules, and the audit log is read for what happened to a file (read, changed, emptied,
   deleted) and by which program.
 - **New: look at everything that was collected.** After a collection the evidence folder holds `OPEN-RESULT.html`: a timeline

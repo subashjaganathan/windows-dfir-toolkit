@@ -1,0 +1,1191 @@
+{
+ "about": "Step-by-step guides. The same text is used on the page and by an AI assistant over MCP. \"needs\": kinds of records of which one must be in the case, otherwise the question cannot be answered.",
+ "guides": [
+  {
+   "id": "ransomware",
+   "name": "Ransomware",
+   "when": "Files are locked or renamed, or a ransom note was found.",
+   "steps": [
+    {
+     "question": "When did the locking start, and on which computer first?",
+     "search": [
+      "renamed",
+      ".locked",
+      "restore",
+      "decrypt",
+      "ransom"
+     ],
+     "needs": [
+      "file change",
+      "file time",
+      "deleted file",
+      "download"
+     ],
+     "tactics": [
+      "impact"
+     ],
+     "techniques": [
+      "T1486"
+     ],
+     "normal": "Log rotation and backups also rename many files, but to known endings.",
+     "bad": "Hundreds of files get the same new ending within minutes.",
+     "next": "The first computer is where the program ran. Shares on a file server are often locked from another computer."
+    },
+    {
+     "question": "Were backups and restore points deleted?",
+     "search": [
+      "vssadmin",
+      "shadowcopy",
+      "wbadmin",
+      "bcdedit",
+      "recoveryenabled"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "impact"
+     ],
+     "techniques": [
+      "T1490"
+     ],
+     "normal": "Backup software that manages its own copies.",
+     "bad": "Commands that delete all shadow copies or switch recovery off.",
+     "next": "Disconnect the backup system now and check its newest copies on a separate computer."
+    },
+    {
+     "question": "Was protection switched off before?",
+     "search": [
+      "5001",
+      "5007",
+      "1102",
+      "DisableRealtimeMonitoring",
+      "Set-MpPreference",
+      "setenforce 0"
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "defense-impairment",
+      "stealth"
+     ],
+     "techniques": [
+      "T1562",
+      "T1685",
+      "T1070"
+     ],
+     "normal": "Updates that restart the antivirus for a minute.",
+     "bad": "Protection switched off or logs cleared shortly before the locking.",
+     "next": "The time of this step shows when the attacker had administrator rights."
+    },
+    {
+     "question": "How did they get in?",
+     "search": [
+      "4624",
+      "Accepted password",
+      "Accepted publickey",
+      "failed logon",
+      "logon type 10"
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "initial-access"
+     ],
+     "techniques": [
+      "T1078",
+      "T1133",
+      "T1190",
+      "T1566",
+      "T1110"
+     ],
+     "normal": "Sign-ins from known addresses at working hours.",
+     "bad": "A sign-in from an unknown address, often after many failed ones, or a program started by a mail or Office program.",
+     "next": "Note the first time and the account. Everything before that time is the period to check in backups."
+    },
+    {
+     "question": "Which other computers did they reach?",
+     "search": [
+      "4648",
+      "logon type 3",
+      "ADMIN$",
+      "psexec",
+      "wmic /node",
+      "mstsc",
+      "ssh "
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "lateral-movement"
+     ],
+     "techniques": [
+      "T1021",
+      "T1570",
+      "T1550"
+     ],
+     "normal": "Administrators who always work from the same computer.",
+     "bad": "One account signing in to many computers in a short time.",
+     "next": "Collect evidence from each computer named here before it is cleaned."
+    },
+    {
+     "question": "Were passwords taken?",
+     "search": [
+      "lsass",
+      "ntds.dit",
+      "sekurlsa",
+      "reg save",
+      "/etc/shadow",
+      "Login Data"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "credential-access"
+     ],
+     "techniques": [
+      "T1003",
+      "T1555",
+      "T1552",
+      "T1558"
+     ],
+     "normal": "Backup and security programs that read these places on a schedule.",
+     "bad": "A tool or an unknown program that read lsass, the SAM, NTDS.dit or /etc/shadow.",
+     "next": "Change the passwords of every account that was signed in to this computer."
+    },
+    {
+     "question": "Did data leave?",
+     "search": [
+      "rclone",
+      "megasync",
+      "curl -T",
+      "scp ",
+      "winscp",
+      "sent_bytes",
+      "upload"
+     ],
+     "needs": [
+      "network",
+      "web request",
+      "log",
+      "event"
+     ],
+     "tactics": [
+      "exfiltration",
+      "collection"
+     ],
+     "techniques": [
+      "T1041",
+      "T1048",
+      "T1567",
+      "T1560"
+     ],
+     "normal": "Backups and cloud drives that always send at the same hour.",
+     "bad": "A large transfer to a new address, or files packed shortly before a connection.",
+     "next": "Write down the size, time and address. Ask the legal team early: reporting periods can be short."
+    },
+    {
+     "question": "Did they leave a way to come back?",
+     "search": [
+      "4698",
+      "7045",
+      "4720",
+      "schtasks",
+      "crontab",
+      "systemctl enable",
+      "authorized_keys",
+      "CurrentVersion\\Run"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "persistence"
+     ],
+     "techniques": [
+      "T1053",
+      "T1543",
+      "T1547",
+      "T1136",
+      "T1098",
+      "T1505"
+     ],
+     "normal": "Tasks and services of installed software, created on the day it was installed.",
+     "bad": "A new task, service, account or key created minutes after the first unwanted sign-in.",
+     "next": "List every one. All have to be removed at the same moment, or the attacker returns."
+    }
+   ]
+  },
+  {
+   "id": "phishing",
+   "name": "Phishing",
+   "when": "Somebody opened a harmful mail, link or attachment.",
+   "steps": [
+    {
+     "question": "Which message or link was it?",
+     "search": [
+      "outlook",
+      "Content.Outlook",
+      "mail.google",
+      "attachment",
+      ".eml"
+     ],
+     "needs": [
+      "web page",
+      "download",
+      "web request"
+     ],
+     "tactics": [
+      "initial-access"
+     ],
+     "techniques": [
+      "T1566"
+     ],
+     "normal": "Links in mails from known partners.",
+     "bad": "A new domain, a login page that is not the real one, or a file with two endings.",
+     "next": "Search all mailboxes for the same sender, subject and link."
+    },
+    {
+     "question": "Was a file downloaded or opened?",
+     "search": [
+      "Zone.Identifier",
+      "Downloads",
+      "winword",
+      "excel",
+      "mshta",
+      ".iso",
+      ".lnk"
+     ],
+     "needs": [
+      "file change",
+      "file time",
+      "deleted file",
+      "download"
+     ],
+     "tactics": [
+      "execution"
+     ],
+     "techniques": [
+      "T1204"
+     ],
+     "normal": "Documents without macros from known senders.",
+     "bad": "An Office, archive or script file from the internet that was opened minutes after the mail.",
+     "next": "Check the file with the malware scanner. Keep the original."
+    },
+    {
+     "question": "Did it start another program?",
+     "search": [
+      "powershell",
+      "wscript",
+      "mshta",
+      "cmd.exe /c",
+      "rundll32",
+      "regsvr32"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "execution"
+     ],
+     "techniques": [
+      "T1059",
+      "T1218"
+     ],
+     "normal": "Management software that starts PowerShell.",
+     "bad": "An Office, mail or browser program that started a script program.",
+     "next": "Open the program tree at this time and follow the children."
+    },
+    {
+     "question": "Were a user name and password typed into a false page?",
+     "search": [
+      "login",
+      "signin",
+      "office365",
+      "verify"
+     ],
+     "needs": [
+      "web page",
+      "download",
+      "web request"
+     ],
+     "tactics": [
+      "credential-access"
+     ],
+     "techniques": [
+      "T1056",
+      "T1539"
+     ],
+     "normal": "Login pages of services the person uses every day.",
+     "bad": "A login page at a new domain just after the mail.",
+     "next": "Change the password, end all sessions and check the second factor."
+    },
+    {
+     "question": "Did the computer talk to the attacker?",
+     "search": [
+      "DestinationIp",
+      "EventID: 3",
+      "ESTAB",
+      "CONNECT"
+     ],
+     "needs": [
+      "network",
+      "web request",
+      "log",
+      "event"
+     ],
+     "tactics": [
+      "command-and-control"
+     ],
+     "techniques": [
+      "T1071",
+      "T1105"
+     ],
+     "normal": "Browser connections to large providers.",
+     "bad": "Regular short connections from a script program or an unsigned file.",
+     "next": "Search the firewall log of the whole company for the same address."
+    },
+    {
+     "question": "Did they leave a way to come back?",
+     "search": [
+      "4698",
+      "7045",
+      "4720",
+      "schtasks",
+      "crontab",
+      "systemctl enable",
+      "authorized_keys",
+      "CurrentVersion\\Run"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "persistence"
+     ],
+     "techniques": [
+      "T1053",
+      "T1543",
+      "T1547",
+      "T1136",
+      "T1098",
+      "T1505"
+     ],
+     "normal": "Tasks and services of installed software, created on the day it was installed.",
+     "bad": "A new task, service, account or key created minutes after the first unwanted sign-in.",
+     "next": "List every one. All have to be removed at the same moment, or the attacker returns."
+    }
+   ]
+  },
+  {
+   "id": "stolen-account",
+   "name": "Stolen account",
+   "when": "An account was used by somebody else, or a password leaked.",
+   "steps": [
+    {
+     "question": "From which addresses did the account sign in?",
+     "search": [
+      "4624",
+      "Accepted password",
+      "Accepted publickey",
+      "TargetUserName"
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "initial-access"
+     ],
+     "techniques": [
+      "T1078"
+     ],
+     "normal": "The same few addresses, with the person's working hours.",
+     "bad": "A new country, a hosting provider, or two far places within an hour.",
+     "next": "Ask the person about each unknown sign-in. Do not use the account's own mailbox for the question."
+    },
+    {
+     "question": "Was the password guessed?",
+     "search": [
+      "4625",
+      "Failed password",
+      "authentication failure",
+      "4771"
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "credential-access"
+     ],
+     "techniques": [
+      "T1110"
+     ],
+     "normal": "A few failed tries, then success from the usual address.",
+     "bad": "Many failed tries on one or many accounts from one address, then a success.",
+     "next": "Block the address and check which other accounts it tried."
+    },
+    {
+     "question": "Was the account changed or given more rights?",
+     "search": [
+      "4728",
+      "4732",
+      "4756",
+      "4724",
+      "4738",
+      "usermod",
+      "sudoers"
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "persistence",
+      "privilege-escalation"
+     ],
+     "techniques": [
+      "T1098",
+      "T1078"
+     ],
+     "normal": "Changes made by the help desk with a ticket.",
+     "bad": "New group, new key, new second factor or a forwarding rule without a ticket.",
+     "next": "Undo the change only after it is written down with its time."
+    },
+    {
+     "question": "What did the account do after signing in?",
+     "search": [
+      "4688",
+      "COMMAND=",
+      "sudo",
+      "4663"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "execution",
+      "discovery"
+     ],
+     "techniques": [
+      "T1059",
+      "T1083",
+      "T1087"
+     ],
+     "normal": "The programs this person uses each day.",
+     "bad": "Commands that list accounts, computers and shares in a row.",
+     "next": "Mark the first unusual record. It starts the timeline."
+    },
+    {
+     "question": "Which other computers did they reach?",
+     "search": [
+      "4648",
+      "logon type 3",
+      "ADMIN$",
+      "psexec",
+      "wmic /node",
+      "mstsc",
+      "ssh "
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "lateral-movement"
+     ],
+     "techniques": [
+      "T1021",
+      "T1570",
+      "T1550"
+     ],
+     "normal": "Administrators who always work from the same computer.",
+     "bad": "One account signing in to many computers in a short time.",
+     "next": "Collect evidence from each computer named here before it is cleaned."
+    },
+    {
+     "question": "Were passwords taken?",
+     "search": [
+      "lsass",
+      "ntds.dit",
+      "sekurlsa",
+      "reg save",
+      "/etc/shadow",
+      "Login Data"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "credential-access"
+     ],
+     "techniques": [
+      "T1003",
+      "T1555",
+      "T1552",
+      "T1558"
+     ],
+     "normal": "Backup and security programs that read these places on a schedule.",
+     "bad": "A tool or an unknown program that read lsass, the SAM, NTDS.dit or /etc/shadow.",
+     "next": "Change the passwords of every account that was signed in to this computer."
+    },
+    {
+     "question": "Did data leave?",
+     "search": [
+      "rclone",
+      "megasync",
+      "curl -T",
+      "scp ",
+      "winscp",
+      "sent_bytes",
+      "upload"
+     ],
+     "needs": [
+      "network",
+      "web request",
+      "log",
+      "event"
+     ],
+     "tactics": [
+      "exfiltration",
+      "collection"
+     ],
+     "techniques": [
+      "T1041",
+      "T1048",
+      "T1567",
+      "T1560"
+     ],
+     "normal": "Backups and cloud drives that always send at the same hour.",
+     "bad": "A large transfer to a new address, or files packed shortly before a connection.",
+     "next": "Write down the size, time and address. Ask the legal team early: reporting periods can be short."
+    }
+   ]
+  },
+  {
+   "id": "web-server",
+   "name": "Attack on a web server",
+   "when": "A website was changed, or the web server behaves strangely.",
+   "steps": [
+    {
+     "question": "Which requests came before the first change?",
+     "search": [
+      "POST ",
+      "../",
+      "UNION SELECT",
+      "cmd=",
+      "upload",
+      ".php?"
+     ],
+     "needs": [
+      "web request",
+      "log"
+     ],
+     "tactics": [
+      "initial-access"
+     ],
+     "techniques": [
+      "T1190"
+     ],
+     "normal": "Scanners try random addresses all day and get error 404 or 403.",
+     "bad": "The same address gets errors first, then code 200 for an upload or an unusual page.",
+     "next": "Keep all requests of this address. Search other servers for it."
+    },
+    {
+     "question": "Is there a new or changed script in the web folder?",
+     "search": [
+      "/var/www",
+      "inetpub",
+      "htdocs",
+      "wp-content/uploads",
+      ".aspx",
+      ".jsp"
+     ],
+     "needs": [
+      "file change",
+      "file time",
+      "deleted file",
+      "download"
+     ],
+     "tactics": [
+      "persistence"
+     ],
+     "techniques": [
+      "T1505"
+     ],
+     "normal": "Files changed by an update, all at the same moment.",
+     "bad": "One script with a new date in a folder for pictures or uploads.",
+     "next": "Compare the folder with a clean copy of the same version."
+    },
+    {
+     "question": "Did the web server start other programs?",
+     "search": [
+      "www-data",
+      "w3wp",
+      "apache",
+      "nginx",
+      "httpd"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "execution"
+     ],
+     "techniques": [
+      "T1059",
+      "T1505"
+     ],
+     "normal": "Workers of the web server itself.",
+     "bad": "A shell, curl, wget or whoami started by the account of the web server.",
+     "next": "This is close to proof that commands were run through the website."
+    },
+    {
+     "question": "Did they get administrator rights?",
+     "search": [
+      "sudo",
+      "pkexec",
+      "suid",
+      "4672",
+      "su:"
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "privilege-escalation"
+     ],
+     "techniques": [
+      "T1548",
+      "T1068"
+     ],
+     "normal": "Administrators who use sudo.",
+     "bad": "The web account or a new account becomes root.",
+     "next": "From this time on, do not trust logs on this server alone. Compare with the log server."
+    },
+    {
+     "question": "Were passwords of the application read?",
+     "search": [
+      "wp-config",
+      "web.config",
+      ".env",
+      "database",
+      "mysqldump"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "credential-access",
+      "collection"
+     ],
+     "techniques": [
+      "T1552"
+     ],
+     "normal": "The application reads its own settings.",
+     "bad": "A shell or a download of these files.",
+     "next": "Change the passwords of the database and all keys in these files."
+    },
+    {
+     "question": "Did they leave a way to come back?",
+     "search": [
+      "4698",
+      "7045",
+      "4720",
+      "schtasks",
+      "crontab",
+      "systemctl enable",
+      "authorized_keys",
+      "CurrentVersion\\Run"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "persistence"
+     ],
+     "techniques": [
+      "T1053",
+      "T1543",
+      "T1547",
+      "T1136",
+      "T1098",
+      "T1505"
+     ],
+     "normal": "Tasks and services of installed software, created on the day it was installed.",
+     "bad": "A new task, service, account or key created minutes after the first unwanted sign-in.",
+     "next": "List every one. All have to be removed at the same moment, or the attacker returns."
+    },
+    {
+     "question": "Did data leave?",
+     "search": [
+      "rclone",
+      "megasync",
+      "curl -T",
+      "scp ",
+      "winscp",
+      "sent_bytes",
+      "upload"
+     ],
+     "needs": [
+      "network",
+      "web request",
+      "log",
+      "event"
+     ],
+     "tactics": [
+      "exfiltration",
+      "collection"
+     ],
+     "techniques": [
+      "T1041",
+      "T1048",
+      "T1567",
+      "T1560"
+     ],
+     "normal": "Backups and cloud drives that always send at the same hour.",
+     "bad": "A large transfer to a new address, or files packed shortly before a connection.",
+     "next": "Write down the size, time and address. Ask the legal team early: reporting periods can be short."
+    }
+   ]
+  },
+  {
+   "id": "data-theft",
+   "name": "Data theft",
+   "when": "Data may have left the company, by an attacker or an insider.",
+   "steps": [
+    {
+     "question": "Which files were opened or searched?",
+     "search": [
+      "4663",
+      "RecentDocs",
+      "find ",
+      "dir /s",
+      "grep -r",
+      ".docx",
+      ".xlsx"
+     ],
+     "needs": [
+      "file change",
+      "file time",
+      "deleted file",
+      "download"
+     ],
+     "tactics": [
+      "collection",
+      "discovery"
+     ],
+     "techniques": [
+      "T1005",
+      "T1039",
+      "T1083"
+     ],
+     "normal": "The files this person works with.",
+     "bad": "Many files of other teams in a short time.",
+     "next": "Write down folders, not only files. The owner of the folder knows how sensitive it is."
+    },
+    {
+     "question": "Were files packed?",
+     "search": [
+      "7z",
+      "rar a",
+      "tar -c",
+      "Compress-Archive",
+      ".zip"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "collection"
+     ],
+     "techniques": [
+      "T1560"
+     ],
+     "normal": "Backups and software packages.",
+     "bad": "A new archive with a password, in a temporary folder.",
+     "next": "The list of files in the archive answers what was taken."
+    },
+    {
+     "question": "Was a USB disk or phone connected?",
+     "search": [
+      "USBSTOR",
+      "usb",
+      "MountPoints2",
+      "6416"
+     ],
+     "needs": [
+      "setting",
+      "registry",
+      "collected",
+      "text file"
+     ],
+     "tactics": [
+      "exfiltration",
+      "collection"
+     ],
+     "techniques": [
+      "T1052",
+      "T1025"
+     ],
+     "normal": "A keyboard, mouse or the company's own stick.",
+     "bad": "A disk that was connected for the first time close to the copying.",
+     "next": "Note its serial number and ask for the device."
+    },
+    {
+     "question": "Was a cloud drive or mail used?",
+     "search": [
+      "drive.google",
+      "dropbox",
+      "wetransfer",
+      "mega.nz",
+      "onedrive",
+      "gmail"
+     ],
+     "needs": [
+      "web page",
+      "download",
+      "web request"
+     ],
+     "tactics": [
+      "exfiltration"
+     ],
+     "techniques": [
+      "T1567"
+     ],
+     "normal": "The company's own cloud drive.",
+     "bad": "A private account or a file sharing site.",
+     "next": "Ask the provider or the proxy log for the size."
+    },
+    {
+     "question": "Did data leave?",
+     "search": [
+      "rclone",
+      "megasync",
+      "curl -T",
+      "scp ",
+      "winscp",
+      "sent_bytes",
+      "upload"
+     ],
+     "needs": [
+      "network",
+      "web request",
+      "log",
+      "event"
+     ],
+     "tactics": [
+      "exfiltration",
+      "collection"
+     ],
+     "techniques": [
+      "T1041",
+      "T1048",
+      "T1567",
+      "T1560"
+     ],
+     "normal": "Backups and cloud drives that always send at the same hour.",
+     "bad": "A large transfer to a new address, or files packed shortly before a connection.",
+     "next": "Write down the size, time and address. Ask the legal team early: reporting periods can be short."
+    },
+    {
+     "question": "Were traces removed?",
+     "search": [
+      "1102",
+      "wevtutil cl",
+      "history -c",
+      "shred",
+      "sdelete",
+      "CCleaner"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "stealth",
+      "defense-impairment"
+     ],
+     "techniques": [
+      "T1070",
+      "T1685"
+     ],
+     "normal": "Cleaning programs that run each week.",
+     "bad": "Logs or histories removed right after the copying.",
+     "next": "The missing time is a finding too. Fill it from the server or the firewall log."
+    }
+   ]
+  },
+  {
+   "id": "malware",
+   "name": "Malware on one computer",
+   "when": "The antivirus or the scanner found something, or a program looks wrong.",
+   "steps": [
+    {
+     "question": "What is the file, and is it really harmful?",
+     "search": [
+      "MALW-",
+      "antivirus",
+      "quarantine",
+      "1116",
+      "threat"
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "execution"
+     ],
+     "techniques": [
+      "T1204"
+     ],
+     "normal": "Unsigned tools of developers and administrators.",
+     "bad": "The scanner gives several strong reasons, not only one.",
+     "next": "Open the finding and read the reasons. Check the SHA-256, never upload a private file to a public site."
+    },
+    {
+     "question": "Did it run, and when for the first time?",
+     "search": [
+      "Prefetch",
+      "Amcache",
+      "4688",
+      "EventID: 1;",
+      "UserAssist"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "execution"
+     ],
+     "techniques": [
+      "T1059",
+      "T1204"
+     ],
+     "normal": "It was downloaded but never started.",
+     "bad": "A program start or prefetch entry with its name.",
+     "next": "The first start is the beginning of the timeline."
+    },
+    {
+     "question": "Where did it come from?",
+     "search": [
+      "Zone.Identifier",
+      "HostUrl",
+      "Downloads",
+      "curl",
+      "wget",
+      "certutil"
+     ],
+     "needs": [
+      "web page",
+      "download",
+      "web request"
+     ],
+     "tactics": [
+      "initial-access",
+      "command-and-control"
+     ],
+     "techniques": [
+      "T1105",
+      "T1566",
+      "T1189"
+     ],
+     "normal": "The website of the maker.",
+     "bad": "A sharing site, an address without a name, or a mail attachment.",
+     "next": "Search other computers for the same source."
+    },
+    {
+     "question": "What did it start or change?",
+     "search": [
+      "4698",
+      "7045",
+      "CurrentVersion\\Run",
+      "crontab",
+      "systemd"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "persistence"
+     ],
+     "techniques": [
+      "T1053",
+      "T1543",
+      "T1547"
+     ],
+     "normal": "An update task of a known maker.",
+     "bad": "It wrote itself into a start place.",
+     "next": "Follow the program tree downwards from the file."
+    },
+    {
+     "question": "With whom did it talk?",
+     "search": [
+      "EventID: 3",
+      "ESTAB",
+      "SYN",
+      "DestinationIp"
+     ],
+     "needs": [
+      "network",
+      "web request",
+      "log",
+      "event"
+     ],
+     "tactics": [
+      "command-and-control"
+     ],
+     "techniques": [
+      "T1071",
+      "T1095"
+     ],
+     "normal": "Update servers of the maker.",
+     "bad": "An address that no other program uses.",
+     "next": "Put the address into the indicator check and search the whole case."
+    },
+    {
+     "question": "Were passwords taken?",
+     "search": [
+      "lsass",
+      "ntds.dit",
+      "sekurlsa",
+      "reg save",
+      "/etc/shadow",
+      "Login Data"
+     ],
+     "needs": [
+      "program start",
+      "event",
+      "audit",
+      "command",
+      "registry"
+     ],
+     "tactics": [
+      "credential-access"
+     ],
+     "techniques": [
+      "T1003",
+      "T1555",
+      "T1552",
+      "T1558"
+     ],
+     "normal": "Backup and security programs that read these places on a schedule.",
+     "bad": "A tool or an unknown program that read lsass, the SAM, NTDS.dit or /etc/shadow.",
+     "next": "Change the passwords of every account that was signed in to this computer."
+    },
+    {
+     "question": "Which other computers did they reach?",
+     "search": [
+      "4648",
+      "logon type 3",
+      "ADMIN$",
+      "psexec",
+      "wmic /node",
+      "mstsc",
+      "ssh "
+     ],
+     "needs": [
+      "event",
+      "log",
+      "audit",
+      "logon"
+     ],
+     "tactics": [
+      "lateral-movement"
+     ],
+     "techniques": [
+      "T1021",
+      "T1570",
+      "T1550"
+     ],
+     "normal": "Administrators who always work from the same computer.",
+     "bad": "One account signing in to many computers in a short time.",
+     "next": "Collect evidence from each computer named here before it is cleaned."
+    }
+   ]
+  }
+ ]
+}

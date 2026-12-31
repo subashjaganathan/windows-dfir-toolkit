@@ -94,6 +94,20 @@ def _work_tools():
     return mod
 
 
+def _skill_tools():
+    mod = _module("hawk_skills")
+    mod.case, mod.records = _case_tools(), _module("hawk_records")
+    mod.core = mod.case.core
+    return mod
+
+
+def _manual_tools():
+    mod = _module("hawk_manual")
+    mod.skills, mod.case, mod.records = _skill_tools(), _case_tools(), _module("hawk_records")
+    mod.core = mod.case.core
+    return mod
+
+
 def _report_tools():
     mod = _module("hawk_report")
     mod.work, mod.case, mod.records = _work_tools(), _case_tools(), _module("hawk_records")
@@ -620,7 +634,7 @@ def discover(root, limit=200):
     for base, dirs, files in os.walk(root):
         depth = os.path.relpath(base, root).count(os.sep)
         # Files copied from the examined machine could pose as evidence of another case.
-        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "Hawk_Case", "Hawk_Notes", "PathFiles_", "RawFiles_", "DeletedFiles_", "LiveFiles_", "RawLogs_")))[:500] if depth < 4 else []
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "Hawk_Case", "Hawk_Notes", "Hawk_Manual", "Hawk_Studies", "PathFiles_", "RawFiles_", "DeletedFiles_", "LiveFiles_", "SuspectFiles_", "RawLogs_")))[:500] if depth < 4 else []
         if any(f.endswith(".json") for f in files):
             try:
                 load(base)
@@ -894,6 +908,8 @@ def answer(cases, question):
     elif topics:
         topic = " and ".join(t["name"] for t in topics[:3])
         scored = [(_question_score(f, topics, words), c, f) for c, f in pool]
+        single = [x for x in scored if x[2]["source"] != "linked findings"]     # one exact finding answers better than a story of ten
+        scored = single if any(s >= 2 for s, _, _ in single) else scored
         best = max([s for s, _, _ in scored] or [0])
         scored = [x for x in scored if x[0] >= 2 and x[0] * 2 >= best]
         picked = [(c, f) for _, c, f in sorted(scored, key=lambda x: (-x[0], -_rank(x[2])))]
@@ -2092,6 +2108,15 @@ class McpServer:
                  _schema(["host"], host={"type": "string"}, source={"type": "string", "description": "One of the sources in the answer: a list of running programs, or log for recorded starts. Default: the newest list."}), self._tree)
         self.add("indicator_results", "What the last check of the case against the analyst's indicator list found: where, not found, or not possible to check.", _schema(),
                  lambda a: _work_tools().checked(self.root) or "No indicator list was checked yet.")
+        self.add("attack_story", "Start here. For every computer the priority from 0 to 100 with each reason, and the findings that belong together as numbered steps of one attack. "
+                 "The priority is no probability. A story is a suggestion of fixed rules that a person still has to check.", _schema(), self._story)
+        self.add("guide", "Step-by-step guide for an investigation, filled with what this case holds: findings, number of matching records, and whether a question can be answered "
+                 "at all. Without a name: the list of guides and the one that fits. Work through the steps in order with search_records, and hand in what you find with suggest_finding.",
+                 _schema(name={"type": "string", "description": "For example ransomware."}), self._guide)
+        self.add("malware_checks", "What the malware scanner said about the suspicious files of this case, and the studies of single files: code, behaviour in a sealed machine, opinions "
+                 "and the decision of a person.", _schema(), self._malware)
+        self.add("list_actions", "What has to be done, by whom and until when, and what the findings ask for in addition.", _schema(), lambda a: {
+            "actions": _skill_tools().actions(self.root), "proposed": _skill_tools().proposed_actions(self.root, self._whole())})
         self.add("list_marks", "Records that the analyst marked, with the comments.", _schema(), lambda a: self._whole() and [
             {k: m.get(k, "") for k in ("record", "host", "time", "kind", "what", "note", "text", "file")} for m in _work_tools().marks(self.root)][:300])
         if suggest:
@@ -2109,7 +2134,23 @@ class McpServer:
         self.add("list_suggestions", "Suggestions so far and what the analyst decided about them, with the reason.", _schema(), self._suggestions)
         self.whole_at, self.whole_cases = None, []
 
+    def _story(self, a):
+        cases, skills = self._whole(), _skill_tools()
+        return {"computers": sorted((dict(skills.score(c), host=c["host"], tool=c["tool"]) for c in cases if c["tool"] != MEMORY), key=lambda s: -s["score"]),
+                "stories": [{k: v for k, v in s.items() if k != "case"} for s in skills.stories(cases)], "fitting_guide": skills.suggest_guide(cases)}
+
+    def _guide(self, a):
+        cases, skills = self._whole(), _skill_tools()
+        if not a.get("name"):
+            return {"guides": [{"name": g["id"], "for": g["name"], "when": g["when"], "steps": len(g["steps"])} for g in skills.guides().values()], "fits_this_case": skills.suggest_guide(cases)}
+        return skills.work_through(self.root, a["name"], cases)
+
     # -- the whole case: `hawk case` has read it once
+    def _malware(self, _):
+        self._whole()
+        got = _read_json(os.path.join(self.root, _case_tools().FOLDER, "case.json")).get("malware") or {"text": "The files were not checked."}
+        return dict(got, studies=_skill_tools().studies(self.root, got))
+
     def _whole(self):
         """Every result with the findings from the records, read again when a file of the case changed."""
         tools = _case_tools()
@@ -2730,6 +2771,30 @@ class UiServer:
             words = text("words").lower()
             rows = [f for f in rows if (not body.get("open") or f["status"] != "read") and words in (f["path"] + " " + f["kind"] + " " + f["reason"]).lower()]
             return {"total": len(rows), "rows": rows[:500], "kinds": sorted({k["kind"] for k in kinds}), "hosts": sorted({k["host"] for k in kinds if k["host"]})}
+        if name in ("story", "guides", "guide", "actions"):
+            self.refresh()
+            skills = _skill_tools()
+            with self.lock:
+                cases = [_case_tools().with_decisions(c) for c in self.cases.values()]
+            if name == "story":
+                path = os.path.join(self.root, _case_tools().FOLDER, "case.json")
+                return {"computers": sorted((dict(skills.score(c), host=c["host"], tool=c["tool"]) for c in cases if c["tool"] != MEMORY), key=lambda s: -s["score"]),
+                        "stories": [{k: v for k, v in s.items() if k != "case"} for s in skills.stories(cases)], "guide": skills.suggest_guide(cases),
+                        "malware": (_read_json(path).get("malware") if os.path.isfile(path) else None) or {}, "studies": _skill_tools().studies(self.root, _read_json(path).get("malware") if os.path.isfile(path) else None)}
+            if name == "guides":
+                own = skills.answers(self.root)
+                return {"best": skills.suggest_guide(cases), "guides": [{"id": g["id"], "name": g["name"], "when": g["when"], "steps": len(g["steps"]),
+                                                                          "answered": sum(1 for n in range(len(g["steps"])) if "%s.%d" % (g["id"], n + 1) in own)} for g in skills.guides().values()]}
+            if name == "guide":
+                return skills.work_through(self.root, text("name"), cases)
+            return {"actions": skills.actions(self.root), "proposed": skills.proposed_actions(self.root, cases)}
+        if name == "answer":
+            with self.writing:
+                _skill_tools().answer_step(self.root, text("name"), body.get("step") if isinstance(body.get("step"), int) else 0, text("answer"), text("note"), text("by"))
+            return {}
+        if name == "action":
+            with self.writing:
+                return {"id": _skill_tools().save_action(self.root, text("by"), text("id"), text("what"), text("who"), text("until"), text("state") or "open", text("source"), body.get("remove") is True)}
         if name == "own":
             tools = _case_tools()
             with self.writing:
@@ -2998,7 +3063,7 @@ def _pairs(items, seconds):
 
 def _case_command(args):
     tools = _case_tools()
-    doc = tools.read(args.root, _pairs(args.zone, False), _pairs(args.clock, True), not args.no_rules, _module("hawk_logs"), lambda s: sys.stderr.write(s + "\n"), max(0, args.days))
+    doc = tools.read(args.root, _pairs(args.zone, False), _pairs(args.clock, True), not args.no_rules, _module("hawk_logs"), lambda s: sys.stderr.write(s + "\n"), max(0, args.days), not args.no_scan)
     files = tools.store(args.root).files()
     print("Read %d files with %d records in %d s." % (len(files), doc["records"], doc["seconds"]))
     print("  " + ", ".join("%d %s" % (n, s) for s, n in sorted(doc["files"].items())))
@@ -3014,12 +3079,79 @@ def _case_command(args):
             print("           %s" % p)
     for c in doc["clocks"]:
         print("\nClocks: %s compared with %s: %+d seconds (%d connection(s) seen by both)" % (c["b"], c["a"], c["seconds"], c["connections"]))
+    print("\nMalware check: %s" % doc["malware"]["text"])
     print("\nNew findings from the records:")
     for f in doc["findings"]:
         print("  [%s] %s  (%s, %s)" % (f["severity"], f["title"], f["id"], f["host"]))
     n = sum(len(r["doc"]["Findings"]) for r in doc["rules"])
     print("  %d match(es) of community attack rules on %d computer(s)" % (n, len(doc["rules"])) if n else "  No match of the community attack rules." if not args.no_rules else "")
-    print("\nNext: hawk review FOLDER, or hawk ui FOLDER for the page.")
+    cases = tools.whole(args.root)[0]
+    _print_scores(cases)
+    print("\nNext: hawk review FOLDER, hawk guide FOLDER, or hawk ui FOLDER for the page.")
+    return 0
+
+
+def _print_scores(cases):
+    skills = _skill_tools()
+    rows = sorted(((skills.score(c), c) for c in cases if c["tool"] != MEMORY), key=lambda x: -x[0]["score"])
+    print("\nWhat to look at first (0 to 100; no probability and no proof):")
+    for s, c in rows:
+        print("  %3d  %-18s %s" % (s["score"], s["band"], c["host"]))
+        for p, text in s["reasons"][:8]:
+            print("       %+4d  %s" % (p, _clean(text, 200)) if p else "             %s" % _clean(text, 200))
+    for s in skills.stories(cases):
+        print("\n%s\n%s on %s. %s" % (s["name"].upper(), s["sure"].capitalize(), ", ".join(s["hosts"]), " ".join(s["because"])))
+        for n, x in enumerate(s["steps"]):
+            print("  %2d. %-19s %-16s %s: %s (%s)" % (n + 1, x["time"].replace("T", " ") or "no time", x["host"], x["plain"], _clean(x["title"], 140), x["id"]))
+        for m in s["missing"]:
+            print("  Not visible: %s" % m)
+        print("  It could also be: %s" % s["could_be"])
+
+
+def _skill_command(args):
+    skills, tools = _skill_tools(), _case_tools()
+    root = os.path.realpath(args.root)
+    cases = tools.whole(root)[0]
+    if args.cmd == "score":
+        if args.json:
+            print(json.dumps([dict(skills.score(c), host=c["host"], tool=c["tool"]) for c in cases if c["tool"] != MEMORY], indent=1))
+        else:
+            _print_scores(cases)
+    elif args.cmd == "guide":
+        if not args.name:
+            best = skills.suggest_guide(cases)
+            for g in skills.guides().values():
+                print("%-15s %s %s%s" % (g["id"], g["name"] + ".", g["when"], "  <- fits this case" if g["id"] == best else ""))
+            print("\nWork through one: hawk guide FOLDER NAME")
+            return 0
+        if args.step:
+            skills.answer_step(root, args.name, args.step, {"remove": ""}.get(args.answer, args.answer), args.note, args.by)
+        g = skills.work_through(root, args.name, cases)
+        print("%s. %s\n%d of %d steps answered." % (g["name"], g["when"], g["answered"], len(g["steps"])))
+        for s in g["steps"]:
+            print("\n%d. %s  [%s]" % (s["step"], s["question"], s["state"]))
+            if s["answer"]:
+                print("   ANSWER: %s. %s (%s, %s)" % (skills.ANSWERS[s["answer"]["answer"]], _clean(s["answer"]["note"], 300), s["answer"]["by"], s["answer"]["at"][:16]))
+            for f in s["findings"]:
+                print("   - [%s] %s %s: %s (%s)" % (f["level"], f["time"].replace("T", " ") or "no time", f["host"], _clean(f["title"], 160), f["id"]))
+            found = ["%s: %d" % (x["words"], x["records"]) for x in s["searches"] if x["records"]]
+            if found:
+                print("   Records with these words: %s" % ", ".join(found))
+            print("   Normal: %s\n   Bad:    %s\n   Next:   %s" % (s["normal"], s["bad"], s["next"]))
+    else:
+        if args.what or args.id:
+            old = next((a for a in skills.actions(root) if a["id"] == args.id), {})
+            print("Saved: %s" % skills.save_action(root, args.by, args.id, args.what or old.get("what", ""), old.get("who", "") if args.who is None else args.who, old.get("until", "") if args.until is None else args.until,
+                                                   args.state or old.get("state", "open"), "", args.remove))
+        rows = skills.actions(root)
+        for a in rows:
+            print("%-4s %-8s %-10s %-20s %s" % (a["id"], skills.STATES[a["state"]], a["until"] or "no date", a["who"] or "nobody yet", _clean(a["what"], 200)))
+        print("%d action(s)" % len(rows))
+        new = skills.proposed_actions(root, cases)
+        if new:
+            print("\nThe findings ask for these steps too:")
+            for a in new[:15]:
+                print("  %-10s %s" % (a["when"], _clean(a["what"], 200)))
     return 0
 
 
@@ -3203,7 +3335,30 @@ def build_parser(prog="hawk"):
     s.add_argument("--clock", action="append", default=[], metavar="COMPUTER=+120", help="seconds by which the clock of a computer runs ahead (minus: behind)")
     s.add_argument("--days", type=int, default=0, help="file times: so many days before the collection (default 30)")
     s.add_argument("--no-rules", action="store_true", help="skip the community attack rules")
+    s.add_argument("--no-scan", action="store_true", help="do not check the suspicious files with the malware scanner")
     s.add_argument("--files", action="store_true", help="list every file that was not read, with the reason")
+    s = sub.add_parser("manual", help="make a folder for work by hand: the original files for other programs, and tables that open with a double click")
+    s.add_argument("root")
+    s.add_argument("-o", "--output", default="", metavar="FOLDER", help="default: Hawk_Manual in the case folder")
+    s = sub.add_parser("score", help="which computer to look at first, with every reason")
+    s.add_argument("root")
+    s.add_argument("--json", action="store_true")
+    s = sub.add_parser("guide", help="step-by-step guides for an investigation, filled with what the case holds")
+    s.add_argument("root")
+    s.add_argument("name", nargs="?", default="", help="without a name: the list of guides")
+    s.add_argument("--step", type=int, default=0, help="save an answer to this step")
+    s.add_argument("--answer", choices=("yes", "no", "unclear", "remove"), default="unclear")
+    s.add_argument("--note", default="")
+    s.add_argument("--by", default="", help="your name")
+    s = sub.add_parser("actions", help="what has to be done, by whom and until when. The list is part of the reports")
+    s.add_argument("root")
+    s.add_argument("--what", default="", help="add this, or the new text of --id")
+    s.add_argument("--id", default="", help="change this action, for example A3")
+    s.add_argument("--who", default=None)
+    s.add_argument("--until", default=None, help="2027-01-31")
+    s.add_argument("--state", choices=("open", "doing", "done"), default="")
+    s.add_argument("--remove", action="store_true")
+    s.add_argument("--by", default="", help="your name")
     s = sub.add_parser("search", help="search the records of a case that was read")
     s.add_argument("root")
     s.add_argument("words", nargs="*", help="words that must all be in the record")
@@ -3354,6 +3509,16 @@ def main(argv=None, prog="hawk", server=McpServer, scan=None):
             if not os.path.isdir(args.root):
                 raise HawkError("Not a folder: %s" % args.root)
             return {"case": _case_command, "review": _review_command, "result": _result_command, "report": _report_command}[args.cmd](args)
+        if args.cmd == "manual":
+            if not os.path.isdir(args.root):
+                raise HawkError("Not a folder: %s" % args.root)
+            got = _manual_tools().make(os.path.realpath(args.root), args.output, lambda t: sys.stderr.write(t + "\n"))
+            print("%d tables, a timeline with %d rows, %d original files (%d unpacked).\nOpen: %s" % (got["tables"], got["rows"], got["originals"], got["unpacked"], os.path.join(got["folder"], "START-HERE.html")))
+            return 0
+        if args.cmd in ("score", "guide", "actions"):
+            if not os.path.isdir(args.root):
+                raise HawkError("Not a folder: %s" % args.root)
+            return _skill_command(args)
         if args.cmd in ("search", "indicators", "mark", "known", "tree"):
             if not os.path.isdir(args.root):
                 raise HawkError("Not a folder: %s" % args.root)

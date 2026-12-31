@@ -39,7 +39,7 @@ p{margin:0 0 8px;max-width:80ch}.mut{color:var(--mut)}.small{font-size:12.5px}
 button,select,input,textarea{font:inherit;color:inherit}
 button{background:var(--panel);border:1px solid var(--firm);border-radius:4px;min-height:32px;padding:4px 14px;cursor:pointer;font-weight:600}button:hover{border-color:var(--go);color:var(--go)}
 button.main{background:var(--go);border-color:var(--go);color:var(--goink)}button.main:hover{filter:brightness(1.1);color:var(--goink)}button.plain{border-color:transparent;background:none;color:var(--go);padding:4px 8px}button:disabled{opacity:.5;cursor:default}
-main select,main input[type=text],main input[type=search],main textarea,#side select,#side input,#side textarea{background:var(--panel);border:1px solid var(--firm);border-radius:4px;min-height:32px;padding:4px 10px;width:100%}
+main select,main input[type=text],main input[type=search],main input[type=date],main textarea,#side select,#side input,#side textarea{background:var(--panel);border:1px solid var(--firm);border-radius:4px;min-height:32px;padding:4px 10px;width:100%}
 textarea{min-height:72px;resize:vertical}input[type=checkbox]{width:16px!important;height:16px;min-height:0!important;margin:0;vertical-align:-3px;accent-color:var(--go)}
 label{display:block;margin:10px 0;font-weight:600}label>input,label>select,label>textarea{font-weight:400;margin-top:4px}label.in{display:flex;align-items:center;gap:7px;margin:0;font-weight:400;white-space:nowrap}label.in>input{margin:0;flex:none}.pad>label.in{white-space:normal;margin:4px 0}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.grow{flex:1 1 220px}.push{margin-left:auto}
@@ -79,6 +79,12 @@ td.fit,th.fit{width:1%;white-space:nowrap;overflow-wrap:normal}td .link{border:0
 .matrix{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(118px,1fr);gap:8px;padding:14px 16px}.matrix h3{font-size:13px;min-height:40px;margin:0 0 6px}.matrix h3 span{display:block;font-weight:400;color:var(--mut)}
 .tech{display:block;width:100%;text-align:left;font-weight:400;padding:7px 9px;margin-bottom:6px;font-size:12.5px;line-height:1.35;color:var(--pillfg);border-color:transparent}.tech b{display:block}.tech.critical{background:var(--criticalbg);color:var(--criticalfg)}.tech.high{background:var(--highbg)}.tech.medium{background:var(--mediumbg)}.tech.low{background:var(--lowbg)}.tech:hover{color:inherit;border-color:var(--ink)}.tech:not(.critical):hover{color:var(--pillfg)}
 
+/* attack story, priority, guides */
+.steps{list-style:none;margin:0;padding:6px 16px 12px}.steps li{display:grid;grid-template-columns:30px 142px minmax(0,1fr);gap:10px;margin:0;padding:9px 0;max-width:none;position:relative}.steps li:not(:last-child)::before{content:"";position:absolute;left:14px;top:36px;bottom:-9px;width:2px;background:var(--line)}
+.steps .no{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:600;color:var(--pillfg)}.steps .no.f-critical{color:var(--criticalfg)}li .link{border:0;background:none;padding:0;min-height:0;text-align:left;color:inherit;font-weight:600}li .link:hover{color:var(--go);text-decoration:underline}
+.prio{display:grid;grid-template-columns:54px minmax(0,1fr);gap:4px 14px;padding:12px 16px;border-bottom:1px solid var(--line)}.prio:last-child{border-bottom:0}.prio>b{font-size:26px;line-height:1.1;font-weight:600;text-align:right}.prio .way{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:6px 0}.prio .way i{display:block;height:100%}
+td.fit select{width:auto}.prio table{margin-top:6px}.prio td{padding:4px 8px;border:0}.prio summary{cursor:pointer;color:var(--go);font-weight:600}.gstep{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 24px}@media(max-width:900px){.gstep{grid-template-columns:minmax(0,1fr)}.steps li{grid-template-columns:30px minmax(0,1fr)}.steps li>:nth-child(3){grid-column:2}}
+
 /* side panel */
 #side{position:fixed;inset:52px 0 0 auto;width:min(620px,100vw);background:var(--panel);border-left:1px solid var(--firm);box-shadow:-10px 0 34px var(--shade);z-index:6;display:flex;flex-direction:column}#side header{padding:14px 18px 12px;border-bottom:1px solid var(--line)}#side header h2{font-size:17px;line-height:1.35;margin-top:8px;overflow-wrap:anywhere}#side .body{overflow-y:auto;padding:14px 18px;flex:1}#side footer{border-top:1px solid var(--line);padding:12px 18px;background:var(--soft)}#side .body section{margin-bottom:18px}
 #side header button,.icon{padding:4px 7px;min-height:30px}
@@ -104,6 +110,9 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border:1p
 <svg data-n="hawk" viewBox="0 0 26 26"><path d="M2 5c6 .4 9.600 2.600 11 6.500C14.400 7.600 18 5.400 24 5c-1 6-4 9.500-8 11l-3 6-3-6C6 14.500 3 11 2 5z"/></svg>
 <svg data-n="overview" viewBox="0 0 20 20"><path d="M3 3h6v8H3zM11 3h6v5h-6zM11 11h6v6h-6zM3 14h6v3H3z"/></svg>
 <svg data-n="findings" viewBox="0 0 20 20"><path d="M10 3l8 14H2zM10 8.500v4M10 14.700v.1"/></svg>
+<svg data-n="story" viewBox="0 0 20 20"><path d="M5 5.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM15 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5 18.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6.800 4.400l6.400 4.200M13.200 11.400l-6.400 4.200"/></svg>
+<svg data-n="guides" viewBox="0 0 20 20"><path d="M10 5c-2-1.500-4.500-1.700-7-1.500v11.500c2.500-.2 5 0 7 1.500 2-1.500 4.500-1.700 7-1.500V3.500c-2.500-.2-5 0-7 1.500zM10 5v11.500"/></svg>
+<svg data-n="actions" viewBox="0 0 20 20"><path d="M3 5l1.500 1.500L7 4M3 10.500L4.500 12 7 9.500M3 16l1.500 1.500L7 15M10 5.500h7M10 11h7M10 16.500h7"/></svg>
 <svg data-n="timeline" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6v4.200l2.800 1.800"/></svg>
 <svg data-n="attack" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM3 8h14M7.700 4v12M12.300 4v12"/></svg>
 <svg data-n="computers" viewBox="0 0 20 20"><path d="M2.500 4h15v9.500h-15zM7 17h6M10 13.500V17"/></svg>
@@ -195,8 +204,8 @@ function table(cols, rows, { sort = null, up = false, open = null, limit = 100, 
 }
 
 // ---- frame -------------------------------------------------------------
-const MENU = [["", ["overview", "Overview"]], ["Investigate", ["findings", "Findings"], ["timeline", "Timeline"], ["attack", "MITRE ATT&CK"], ["computers", "Computers"], ["records", "Search records"], ["programs", "Program tree"], ["marks", "Marks"], ["indicators", "Indicator check"], ["evidence", "Evidence files"]],
-  ["Report", ["result", "Case result"], ["reports", "Reports"]], ["Tools", ["scan", "Scan files"], ["compare", "Compare"], ["collect", "Collect evidence"]]];
+const MENU = [["", ["overview", "Overview"]], ["Investigate", ["story", "Attack story"], ["guides", "Guides"], ["findings", "Findings"], ["timeline", "Timeline"], ["attack", "MITRE ATT&CK"], ["computers", "Computers"], ["records", "Search records"], ["programs", "Program tree"], ["marks", "Marks"], ["indicators", "Indicator check"], ["evidence", "Evidence files"]],
+  ["Report", ["result", "Case result"], ["actions", "Action list"], ["reports", "Reports"]], ["Tools", ["scan", "Scan files"], ["compare", "Compare"], ["collect", "Collect evidence"]]];
 function frame(now) {
   rail.replaceChildren(...MENU.flatMap(([title, ...items]) => [title ? h("h2", null, title) : null, ...items.map(([id, name]) => h("a", { href: "#" + id, "aria-current": id === now ? "page" : null }, icon(id), name,
     id === "findings" && count("waiting") ? h("i", { title: "Waiting for a decision" }, count("waiting")) : null))]).filter(Boolean),
@@ -222,7 +231,7 @@ async function load() {
   [state, rev] = await Promise.all([call("cases"), call("review")]);
   for (const f of rev.rows) f.uid = f.case + "|" + f.id;
 }
-const VIEWS = { overview, findings: () => findingsView(), timeline: timelineView, attack: attackView, computers: computersView, records: recordsView, programs: programsView, marks: marksView, indicators: indicatorsView, evidence: evidenceView, result: () => resultView(false), draft: () => resultView(true), reports: reportsView, scan: scanView, compare: compareView, collect: () => collectView(), own: ownView };
+const VIEWS = { overview, story: storyView, guides: () => guidesView(location.hash.slice(1).split("/")[1] || ""), actions: actionsView, findings: () => findingsView(), timeline: timelineView, attack: attackView, computers: computersView, records: recordsView, programs: programsView, marks: marksView, indicators: indicatorsView, evidence: evidenceView, result: () => resultView(false), draft: () => resultView(true), reports: reportsView, scan: scanView, compare: compareView, collect: () => collectView(), own: ownView };
 async function route() {
   const [name, id] = location.hash.slice(1).split("/"); shut(); const mine = ++turn;
   const slow = setTimeout(() => mine === turn && show(h("p", { class: "mut" }, "Loading…")), 700);
@@ -559,6 +568,70 @@ async function evidenceView() {
   };
   show(head("Evidence files", `${many(files(state.read.files), "file")} in this case. ${many(state.read.files.read || 0, "file")} read in full. For every other file the reason is given.`, readButton()), h("section", { class: "panel" }, h("div", { class: "pad row" }, h("div", { class: "grow" }, q), h("label", { class: "in" }, only, "Only files that were not fully read"), info), box));
   await draw();
+}
+
+// ---- attack story and priority --------------------------------------------
+const byId = (host, id) => rev.rows.find(f => f.id === id && f.host.toLowerCase() === host.toLowerCase());
+const opener = (host, id, text) => h("button", { class: "link", onclick: () => { const f = byId(host, id); if (f) details(f); else say("This finding is no longer in the case."); } }, text);
+const shade = n => n >= 70 ? "critical" : n >= 45 ? "high" : n >= 20 ? "medium" : "low";
+const prio = s => { const bar = h("i", { class: "f-" + shade(s.score) }); bar.style.width = s.score + "%";
+  return h("div", { class: "prio" }, h("b", { class: "num" }, s.score), h("div", null, h("div", { class: "row" }, h("b", null, s.host || "unknown"), h("span", { class: "mut" }, cap(s.band))), h("div", { class: "way" }, bar),
+    h("details", null, h("summary", null, "Why"), h("table", null, h("tbody", null, s.reasons.map(([p, t]) => h("tr", null, h("td", { class: "fit num" }, p ? (p > 0 ? "+" : "") + p : ""), h("td", null, t)))))))); };
+async function storyView() {
+  const d = await call("story"), pcs = d.computers.filter(c => c.tool !== "Hawk Malware Scan"), scans = d.computers.filter(c => c.tool === "Hawk Malware Scan");
+  show(head("Attack story", "Findings that belong together, in the order in which they happened. Fixed rules make the story; a person decides whether it is true.", d.guide ? link("guides/" + d.guide, "Open the guide that fits", "main") : null),
+    d.stories.length ? d.stories.map(s => panel(s.name, [h("div", { class: "pad" }, h("p", null, h("b", null, cap(s.sure)), " on " + s.hosts.join(", ") + ", " + when(s.start) + " to " + when(s.end) + " UTC."), h("ul", null, s.because.map(b => h("li", null, b)))),
+        h("ol", { class: "steps" }, s.steps.map((x, i) => h("li", null, h("span", { class: "no f-" + x.level }, i + 1), h("span", null, h("span", { class: "num" }, x.time ? x.time.replace("T", " ") : "no time"), h("div", { class: "small mut" }, x.host)), h("div", null, h("div", { class: "small mut" }, "The attacker " + x.plain), opener(x.host, x.id, x.title))))),
+        h("div", { class: "pad" }, s.missing.length ? h("p", null, h("b", null, "Not visible: "), s.missing.join(" ")) : null, h("p", null, h("b", null, "It could also be: "), s.could_be))], level(s.level)))
+      : panel("", none("No findings belong together as one attack. Look at the priority below: a single serious finding can still be real.")),
+    h("div", { class: "two" }, panel("Computers: what to look at first", [h("p", { class: "small mut pad" }, "0 to 100. It says where to look first. It is no probability and no proof."), pcs.length ? pcs.map(prio) : none("No collection of a computer is in this folder.")]),
+      h("div", null, panel("Quick malware check", [h("div", { class: "pad" }, h("p", null, d.malware.text || "The files of the case have not been read yet."), h("p", { class: "small mut" }, "This check ran no file.")), (d.malware.files || []).length ? table([["Result", f => { const s = (d.studies || []).find(x => x.sha256 === f.sha256); return [f.verdict || "not checked", s ? h("div", { class: "small" }, "Studied: " + RESULT[s.result][0].toLowerCase()) : null]; }, f => f.verdict || "", "fit"], ["File", f => [h("span", { class: "mono" }, f.path || f.file), h("div", { class: "small mut" }, [f.host, (f.why || []).join(", "), f.error].filter(Boolean).join(". "))], f => f.path || f.file]], d.malware.files, { limit: 30 }) : null]),
+        (d.studies || []).length ? panel("Files studied in depth", d.studies.map(studied)) : null,
+        scans.length ? panel("Scanned files", scans.map(prio)) : null)));
+}
+
+const RESULT = { harmful: ["Harmful", "critical"], suspicious: ["Suspicious", "medium"], nothing: ["Nothing harmful found", "info"], known: ["Known software", "info"] };
+const HOW = { scan: "scanned", reputation: "hash looked up", code: "code read", behaviour: "run in a sealed machine" };
+function studied(s) {
+  const r = RESULT[s.result];
+  return h("div", { class: "pad" }, h("p", null, h("span", { class: "tag " + (s.result === "harmful" ? "bad" : s.result === "suspicious" ? "possible" : "") }, r[0]), " ", h("b", null, s.name), s.family ? " (" + s.family + ")" : ""),
+    h("p", { class: "small mut" }, [s.where.map(w => w.host + ": " + w.path).join("; "), s.done.map(k => HOW[k]).join(", "), s.decision.by ? "decided by " + s.decision.by.replace(/\.$/, "") : "not decided by a person yet, how sure the rules are: " + s.sure].filter(Boolean).join(". ") + "."),
+    s.did.length ? h("ul", null, s.did.slice(0, 8).map(x => h("li", null, x.title))) : s.reasons.length ? h("ul", null, s.reasons.slice(0, 5).map(x => h("li", null, x))) : null,
+    s.opinions.map(o => h("p", null, h("b", null, "Opinion of " + o.by + ": "), RESULT[o.result][0] + ". " + o.reasons)),
+    h("p", { class: "small mut" }, "All details: " + s.folder + "/REPORT.html"));
+}
+
+// ---- guides ----------------------------------------------------------------
+async function guidesView(id) {
+  if (!state.read) { notRead("Guides"); return; }
+  if (!id) {
+    const d = await call("guides");
+    show(head("Guides", "Step by step through an investigation. Every step shows what this case holds, what is normal and what is not."),
+      panel("", table([["Guide", g => [h("button", { class: "link" }, g.name), h("div", { class: "small mut" }, g.when)], g => g.name], ["", g => g.id === d.best ? h("span", { class: "tag likely" }, "Fits this case") : null, g => g.id === d.best ? 0 : 1, "fit"], ["Answered", g => `${g.answered} of ${g.steps}`, g => g.answered, "fit"]], d.guides, { sort: 1, up: true, open: g => go("guides/" + g.id) })));
+    return;
+  }
+  const g = await call("guide", { name: id }), told = { yes: "Yes, found", no: "No sign", unclear: "Cannot be said" };
+  const again = async () => { const y = scrollY; await guidesView(id); scrollTo(0, y); };
+  const step = s => { const note = h("input", { type: "text", maxlength: "1000", placeholder: "What you saw, for the report", "aria-label": "Note for step " + s.step, value: s.answer ? s.answer.note : "" });
+    const save = v => h("button", { "aria-pressed": String(!!s.answer && s.answer.answer === v), onclick: e => busy(e.target, async () => { await call("answer", { name: id, step: s.step, answer: s.answer && s.answer.answer === v && s.answer.note === note.value ? "" : v, note: note.value, by: theirName() }); await again(); }) }, told[v]);
+    return panel(s.step + ". " + s.question, h("div", { class: "pad" }, h("div", { class: "gstep" }, h("div", null, h("h3", null, "In this case"), s.findings.length ? h("ul", null, s.findings.map(f => h("li", null, level(f.level), " ", opener(f.host, f.id, f.title), h("div", { class: "small mut" }, f.host + ", " + (f.time ? when(f.time) : "no time")))), s.more_findings ? h("li", null, many(s.more_findings, "more finding")) : null) : h("p", null, cap(s.state) + "."),
+          h("div", { class: "chips" }, s.searches.filter(x => x.records).map(x => h("button", { onclick: () => askFor({ words: x.words }) }, `${x.words}: ${x.records.toLocaleString("en")}`)))),
+        h("div", null, h("h3", null, "Normal"), h("p", null, s.normal), h("h3", null, "Not normal"), h("p", null, s.bad), h("h3", null, "Then"), h("p", null, s.next))),
+      h("div", { class: "row under" }, h("div", { class: "grow" }, note), h("div", { class: "chips" }, ["yes", "no", "unclear"].map(save))), s.answer ? h("p", { class: "small mut" }, `Answered by ${s.answer.by}, ${when(s.answer.at)} UTC. It is part of both reports.`) : null), h("span", { class: "tag " + (s.answer ? "read" : s.can_be_answered ? "waiting" : "") }, s.answer ? told[s.answer.answer] : s.can_be_answered ? "Open" : "No evidence for this")); };
+  show(head(g.name, `${g.when} ${g.answered} of ${g.steps.length} steps answered.`, link("guides", "All guides")), g.steps.map(step));
+}
+
+// ---- action list --------------------------------------------------------------
+async function actionsView() {
+  const d = await call("actions"), names = { open: "Open", doing: "In work", done: "Done" }, late = a => a.until && a.state !== "done" && a.until < new Date().toISOString().slice(0, 10);
+  const put = async a => { await call("action", { ...a, by: theirName() }); const y = scrollY; await actionsView(); scrollTo(0, y); };
+  const what = h("input", { type: "text", maxlength: "500" }), who = h("input", { type: "text", maxlength: "120" }), until = h("input", { type: "date" });
+  const field = (a, k, type, label) => h("input", { type, value: a[k], "aria-label": label + " of " + a.id, onchange: e => put({ ...a, [k]: e.target.value }).catch(x => say(x.message)) });
+  show(head("Action list", "What has to be done, by whom and until when. The list is part of both reports."),
+    panel("Actions", table([["Number", a => a.id, a => +a.id.slice(1), "fit"], ["What", a => [h("div", null, a.what), h("div", { class: "small mut" }, `Changed by ${a.by}, ${when(a.at)} UTC`)], a => a.what], ["Who", a => field(a, "who", "text", "Who"), a => a.who], ["Until", a => [field(a, "until", "date", "Date"), late(a) ? h("div", { class: "small" }, h("b", null, "Overdue")) : null], a => a.until || "9", "fit"],
+        ["State", a => { const s = h("select", { "aria-label": "State of " + a.id, onchange: () => put({ ...a, state: s.value }).catch(x => say(x.message)) }, Object.entries(names).map(([v, t]) => h("option", { value: v, selected: v === a.state }, t))); return s; }, a => a.state, "fit"], ["", a => h("button", { class: "plain", onclick: e => busy(e.target, () => put({ ...a, remove: true })) }, "Remove"), null, "fit"]], d.actions, { empty: "Nothing is on the list yet. Take a step from below, or write your own." })),
+    panel("Add an action", h("form", { class: "pad filters", onsubmit: e => { e.preventDefault(); busy(e.submitter, () => put({ what: what.value, who: who.value, until: until.value })); } }, h("label", null, "What has to be done", what), h("label", null, "Who", who), h("label", null, "Until", until), h("button", { class: "main" }, "Add"))),
+    panel("The findings ask for these steps", table([["When", a => a.when, null, "fit"], ["Computer", a => a.host, a => a.host, "fit opt"], ["Step", a => a.what, a => a.what], ["", a => h("button", { onclick: e => busy(e.target, () => put({ what: a.what, source: "findings" })) }, "Put on the list"), null, "fit"]], d.proposed, { empty: "Nothing more." })));
 }
 
 // ---- case result --------------------------------------------------------

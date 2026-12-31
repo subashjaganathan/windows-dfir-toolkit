@@ -56,7 +56,7 @@ param(
                  "Credentials","Execution","Persistence","DefenseEvasion","Privilege",
                  "LateralMovement","ThreatHunting","Browser","TPM_SecureBoot",
                  "WindowsHello","ActiveDirectory","CloudArtifacts","USB_Devices",
-                 "Certificates","WSL_HyperV","Email_Office","Reporting","Live_State","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths","Deleted_Files","Raw_Artifacts")]
+                 "Certificates","WSL_HyperV","Email_Office","Reporting","Live_State","RAM_Dump","Pagefile","Patch_Level","AV_EDR","Scheduled_Task_XML","PS_Transcripts","AppX_UWP","LSA_Secrets","GPO_Cache","Backup_VSS","Defender_History","LAPS","Logon_Deep","IIS_WebShell","AI_Attack","Office365","NTDS","SQL_Server","Kerberoasting","DCSync","NetCapture","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths","Suspect_Files","Deleted_Files","Raw_Artifacts")]
     [string]$Phase = "All",
     [ValidateSet("Full","Triage","Everything")]
     [string]$Profile = "Full",
@@ -341,6 +341,8 @@ $ExecutionPlan = [ordered]@{
     # Recycle Bin, networks, routes, clipboard and per-user program traces.
     "Activity_Traces" = @("FileSystem_Advanced\Activity_Traces")
     "Forensic_Paths" = @("FileSystem_Advanced\Forensic_Paths")
+    # Copies of programs that ran, start by themselves or came in recently. Uses the lists made above.
+    "Suspect_Files" = @("FileSystem_Advanced\Suspect_Files")
     "USB_Devices" = @("USB_Devices\USB_Device_History")
     "LateralMovement" = @("LateralMovement\Lateral_Movement")
     "ThreatHunting" = @("ThreatHunting\ThreatHunting")
@@ -402,7 +404,7 @@ if ($Recollect) {
 # Of the original files only priority 1. The registry files and $MFT belong to it.
 $TriagePhases = @("Live_State","EventLogs_Raw","Memory","Execution","Network","Network_Advanced","Execution_Artifacts",
                   "System","EventLogs","Persistence","Registry","FileSystem_Advanced","Raw_Artifacts","DefenseEvasion","Privilege","AV_EDR","Defender_History",
-                  "Logon_Deep","LateralMovement","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths")
+                  "Logon_Deep","LateralMovement","Anti_Forensics","Log_Rules","Program_History","Activity_Traces","Forensic_Paths","Suspect_Files")
 if ($Profile -eq "Triage" -and $Phase -eq "All") {
     foreach ($Name in @($ExecutionPlan.Keys)) {
         if ($TriagePhases -notcontains $Name) { $ExecutionPlan.Remove($Name) }

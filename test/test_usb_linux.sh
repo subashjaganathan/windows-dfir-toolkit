@@ -21,7 +21,7 @@ is "... and nothing is made there" no "$([ -e "$W/disk" ] && echo yes || echo no
 bash "$S" --unattended --case C --investigator t --mode memory > "$W/log" 2>&1; c=$?
 [ "$(awk '/^MemTotal/ { print int($2 / 1048576) }' /proc/meminfo)" -lt 4 ] || is "memory copy on FAT32 is refused" 11 $c
 bash "$S" --unattended --case '2026/01 x' --investigator t --mode quick > "$W/log" 2>&1; is "quick collection from the stick" 0 $?
-is "evidence drive found by itself" 13 "$(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c '^COLLECTOR .*: OK')"
+is "evidence drive found by itself" 14 "$(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c '^COLLECTOR .*: OK')"
 is "the Linux toolkit accepts its own files" 1 "$(cat "$W"/ev/Evidence/*/COLLECTION_MANIFEST_*.txt | grep -c 'TOOLKIT VERIFY: PASS')"
 is "kit unchanged afterwards, on record" 1 "$(grep -c '"UnchangedAfter":true' "$W"/ev/Evidence/*.kit.json)"
 bash "$S" --unattended --mode again > "$W/log" 2>&1; is "option 4, nothing missing: nothing is done" "0 1" "$? $(grep -c 'Nothing is missing' "$W/log")"
@@ -32,7 +32,7 @@ cp -r "$K" "$W/c"; chmod -R u+w "$W/c"
 # On a screen, from a stick without write protection: one line for each step, and nothing is left in the kit.
 TERM=xterm script -qefc "bash '$W/c/start-linux.sh' --unattended --case S --investigator t --mode quick --evidence '$W/ev/Evidence'" /dev/null < /dev/null > "$W/log" 2>&1
 is "a writable stick stays unchanged" "0 0" "$? $(grep -c 'ADDED\|CHANGED' "$W/log")"
-is "the screen shows every step with its result" 13 "$(tr '\r' '\n' < "$W/log" | sed 's/\x1b\[[0-9;]*m//g' | grep -cE '^ +[0-9]+/13 +(Collected|Partly|not here) ')"
+is "the screen shows every step with its result" 14 "$(tr '\r' '\n' < "$W/log" | sed 's/\x1b\[[0-9;]*m//g' | grep -cE '^ +[0-9]+/14 +(Collected|Partly|not here) ')"
 is "... and the full text is saved" 1 "$(grep -l 'Running collector 02' "$W"/ev/Evidence/S_*.log | wc -l | tr -d ' ')"
 bad() { bash "$W/c/start-linux.sh" --unattended --case C --investigator t --mode quick --evidence "$W/ev/Evidence" > "$W/log" 2>&1; }
 echo '#' >> "$W/c/Kit/Linux/collect.sh"; bad; is "changed file: nothing runs" "10 1" "$? $(grep -c 'CHANGED.*collect.sh' "$W/log")"

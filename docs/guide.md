@@ -203,6 +203,28 @@ The indicator check has three answers: found, not found, and could not be checke
 collected to say so, for example when no list of all files exists. `--csv FILE` writes the result of a search, of the
 marks or of the check into a table.
 
+**Which computer first, and what kind of attack.** The page "Attack story" joins single findings on the same computer or
+address into one story, names the kind of attack, and says how sure that is, what is not visible and what else it could
+be. `.\hawk.ps1 score D:\Cases` puts the computers in order. Every point of a score has a reason you can read. A story counts as
+"likely" at most: it is made from the findings, so it proves nothing by itself.
+
+**Guides.** `.\hawk.ps1 guide D:\Cases` proposes one of six step-by-step guides: ransomware, phishing, stolen account, web server,
+data theft, malware. `.\hawk.ps1 guide D:\Cases ransomware` shows its questions with the findings and searches that fit. Save your
+answer with `--step 2 --answer yes --note "..." --by "Your Name"`. Answers become part of both reports.
+
+**Work with other programs.** `.\hawk.ps1 manual D:\Cases` makes the folder `Hawk_Manual`. Double-click `START-HERE.html` in it. It
+holds the original files byte for byte, tables that open in a spreadsheet, a timeline in the layout of Timesketch, and a
+list with the SHA-256 of every original and the programs that open it. It can become as large as the evidence. Files that
+could be harmful stay in their archive.
+
+**Actions.** `.\hawk.ps1 actions D:\Cases --what "Change the password of backupsvc" --who "Account team" --until 2027-01-31 --by "Your Name"`
+keeps the list of what has to be done. It is part of both reports.
+
+**Suspicious files.** The collection saves copies of files that deserve a check, such as unsigned programs that start by
+themselves, and new programs, scripts and macro documents in download and temporary folders. The ending `.suspect` keeps them from starting.
+[Hawk Malware Scan](https://github.com/subashjaganathan/hawk-malware-scan) checks them: `hawk study FILE -o D:\Cases`. The
+result appears in the case and in both reports.
+
 **3. Result.** Only approved findings go in, and the records you marked for the report. It answers four questions: how did they get in, are they still inside, what
 left the network, and from which date is it safe to restore. Then come the story in order of time, the computers, the
 clocks and what is not known. Each point has a label that is set by fixed rules, not by a person or an AI:
@@ -217,7 +239,8 @@ clocks and what is not known. Each point has a label that is set by fixed rules,
 **4. Report.** `report` writes two reports from the approved findings, each as Word file and web page. The final report
 starts with one page for a manager, then gives the technical part with the record behind every finding. The report for
 the team tells the case step by step for other analysts, with a timeline, indicators, detection ideas and MITRE ATT&CK.
-A third pair of files is the team report with computer names, accounts and private addresses replaced by labels. Read it
+Both have a part about studied files and a part that shows what was found by rules, by hand and with the assistant, and who
+approved it. A third pair of files is the team report with computer names, accounts and private addresses replaced by labels. Read it
 once more before you pass it on: names in free text and public addresses of your own organisation are not hidden.
 `Indicators.csv` holds addresses, domains, files with hashes and accounts for other tools.
 
@@ -245,7 +268,7 @@ so read the preview before using it on a sensitive case.
 
 The toolkits include an [MCP](https://modelcontextprotocol.io/) server. An assistant can list cases, read summaries and
 findings, compare collections and check logs against the rules. After `case` it can also search the single records, see
-the program tree, your marks and the result of the indicator check, and hand in suggestions. Each suggestion must quote its record word for word. The server checks the quote and refuses
+the program tree, your marks the result of the indicator check, the attack stories, the guides and the malware results, and hand in suggestions. Each suggestion must quote its record word for word. The server checks the quote and refuses
 anything that is not in the evidence. What it accepts waits for your approval like any other finding. The assistant cannot
 start a collection, change evidence or approve anything. With `--read-only` it cannot hand in suggestions either. Add
 this to the configuration of your MCP client:

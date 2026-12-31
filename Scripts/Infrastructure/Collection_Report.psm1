@@ -41,6 +41,7 @@ MFT_USN_Collection|Files|File table and change journal|$MFT, $LogFile, $UsnJrnl|
 Raw_Artifacts|Files|Original files behind the evidence|Links, history, tasks, caches, quarantine of every user|A
 FileSystem_Artifacts|Files|Recent and suspicious files|Temporary folders, hidden streams|
 Forensic_Paths|Files|Known attack places|Folders and settings that attackers use|A
+Suspect_Files|Files|Suspicious files for the malware check|Copies of unsigned programs that run, start by themselves or are new|A
 Activity_Traces|Files|Recycle Bin and user activity|Deleted items, networks, clipboard, folders used|A
 Backup_VSS_Deep|Files|Shadow copies and backups|What is left to restore from|A
 AppX_UWP_Apps|Files|Store apps|Installed app packages|A

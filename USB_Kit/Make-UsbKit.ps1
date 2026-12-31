@@ -87,7 +87,7 @@ function Copy-Part([string]$From, [string[]]$Names, [string]$To) {
         $Files = if (Test-Path -LiteralPath $Src -PathType Container) { @(Get-ChildItem -LiteralPath $Src -Recurse -File -Force) } else { @(Get-Item -LiteralPath $Src) }
         foreach ($F in $Files) {
             # Only what the toolkit consists of: no captures, caches or tools somebody left there.
-            if ($F.FullName -match '\\__pycache__\\' -or $F.Extension -notin '.ps1', '.psm1', '.cs', '.json', '.html', '.py', '.sh', '.conf', '.txt', '.md', '.toolkit', '.gz', '.tsv', '.awk', '.yml', '') { continue }
+            if ($F.FullName -match '\\__pycache__\\' -or $F.Extension -notin '.ps1', '.psm1', '.cs', '.json', '.html', '.py', '.sh', '.conf', '.txt', '.md', '.toolkit', '.gz', '.tsv', '.awk', '.yml', '.rules', '') { continue }
             if ($F.Name -like 'avml*' -or $F.Name -like 'busybox*') { continue }
             $Dst = Join-Path $To $F.FullName.Substring($From.Length + 1)
             [void][IO.Directory]::CreateDirectory((Split-Path $Dst -Parent))
@@ -108,7 +108,7 @@ else { $Read = $Read -replace '(?s)\r?\nLINUX\r?\n.*?(?=\r?\nCHOOSE)', '' }
 [IO.File]::WriteAllText("$Target\READ-ME-FIRST.txt", $Read)
 if ($LinuxToolkit) {
 # Shell scripts with Windows line ends do not run on Linux.
-foreach ($F in @(Get-ChildItem -LiteralPath "$Kit\Linux" -Recurse -File | Where-Object { $_.Extension -in '.sh', '.conf', '.toolkit', '.py', '.tsv', '.awk', '.yml' }) + (Get-Item "$Target\start-linux.sh")) {
+foreach ($F in @(Get-ChildItem -LiteralPath "$Kit\Linux" -Recurse -File | Where-Object { $_.Extension -in '.sh', '.conf', '.toolkit', '.py', '.tsv', '.awk', '.yml', '.rules' }) + (Get-Item "$Target\start-linux.sh")) {
     $B = [IO.File]::ReadAllText($F.FullName); if ($B.Contains("`r`n")) { [IO.File]::WriteAllText($F.FullName, $B.Replace("`r`n", "`n")) }
 }
 # The Linux tests stay at home, so its own list must not name them: every collection would report a changed toolkit.

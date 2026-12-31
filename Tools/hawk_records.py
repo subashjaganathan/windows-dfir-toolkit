@@ -32,7 +32,7 @@ DAYS = 30                               # file times: every file changed so many
 PROGRAM_DAYS = 365                      # ... and new programs, scripts and archives so many
 VERSION = "2"                           # of the store. A store of an older version is read again.
 MAX_PARTS = 25                          # records of one text file without times
-OWN_FOLDERS = ("Hawk_Case", "Hawk_Notes", "Hawk_View")
+OWN_FOLDERS = ("Hawk_Case", "Hawk_Notes", "Hawk_View", "Hawk_Manual", "Hawk_Studies")
 READ, PART, CLOSED = "read", "read in part", "not read"
 
 # ---- times ------------------------------------------------------------------
@@ -689,6 +689,8 @@ class Reader:
             return "download record", READ, ""
         if "/cryptneturlcache/content/" in low:
             return "downloaded content", CLOSED, "Its address and time are in the MetaData folder, which is read."
+        if name.endswith(".suspect"):
+            return "program", CLOSED, "A copy of a suspicious file. Check it with the malware scanner."
         if head[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"%PDF"):
             return "document or package", CLOSED, "Check it with the malware scanner."
         if name.endswith((".png", ".jpg", ".jpeg", ".gif", ".ico", ".mp4", ".mov", ".mp3", ".wav", ".webp", ".heic")):
@@ -1207,6 +1209,62 @@ def _outside(ip):
         return False
 
 
+# Commands that ask a question about the computer. One alone is ordinary work; many different ones in a row are a stranger who looks around.
+_LOOK = (("who am I", r"(?:whoami|id|quser|logname)"), ("which system is this", r"(?:uname|hostnamectl|lsb_release|systeminfo|ver)|cat /etc/(?:issue|os-release|\S*-release)|hostname"),
+         ("which accounts exist", r"cat /etc/(?:passwd|group|shadow)|getent passwd|net1? (?:user|localgroup|group|accounts)|lastlog|last|w|who"), ("what may I do", r"sudo -l|whoami /(?:priv|all)|find / .*-perm"),
+         ("which network is this", r"(?:ifconfig|ipconfig|route|arp)|ip (?:a|addr|address|r|route|n|neigh)"), ("which connections are open", r"(?:netstat|ss)"),
+         ("which programs run", r"(?:ps|tasklist|pstree)|top -b"), ("which other computers are there", r"net1? view|nltest|cat /etc/hosts|nbtstat|(?:nmap|arp-scan)|dsquery"),
+         ("which protection is there", r"wmic .*antivirus|sc(?:\.exe)? query windefend|systemctl status (?:auditd|falcon-sensor|clamav\S*)|getenforce|aa-status|netsh advfirewall"),
+         ("which tasks are planned", r"crontab -l|schtasks(?:\.exe)? /query|cat /etc/crontab"))
+_LOOKS = [(what, re.compile(r"(?i)^(?:%s)(?=\s|$)" % rx)) for what, rx in _LOOK]
+_LINE = re.compile(r"(?i)\bCommandLine: ([^;]+)|\bNewProcessName: ([^;]+)|\bCOMMAND=(.+)$")
+_ARG = re.compile(r'\ba(\d{1,2})=("[^"]*"|[0-9A-Fa-f]+)(?=\s|$)')
+
+
+def _commands(kind, text):
+    """The commands in one record, each without the folder of the program."""
+    if "EXECVE" in text:
+        args = [v[1:-1] if v[0] == '"' else bytes.fromhex(v).decode("utf-8", "replace") if len(v) % 2 == 0 else v for _, v in _ARG.findall(text)]
+        line = " ".join(args)
+    elif kind == "command":
+        line = text
+    else:
+        m = _LINE.search(text)
+        line = next((g for g in m.groups() if g), "") if m else ""
+    for part in re.split(r"\s*(?:;|&&|\|\||\|)\s*", line[:2000]):
+        part = re.sub(r"(?i)^\W*(?:sudo\s+(?!-l)|(?:/usr)?/bin/(?:ba|da|z)?sh\s+-c\s+|(?:ba|da|z)?sh\s+-c\s+|\S*cmd(?:\.exe)?[\"']?\s+/[ck]\s+)?[\"']*", "", part)
+        first, _, rest = part.partition(" ")
+        first = re.sub(r"(?i)\.exe[\"']*$", "", re.split(r"[\\/]", first.strip("\"'"))[-1])
+        if first:
+            yield (first + " " + rest).strip().strip("\"'")
+
+
+def looked_around(db):
+    """(host, user, first time, last time, questions, record numbers): at least five different questions within five minutes."""
+    rows, out = {}, []
+    for rid, host, t, kind, user, at, text in db.execute("SELECT id, host, time, kind, user, file, text FROM records WHERE kind IN ('command', 'audit', 'program start') OR kind = 'log' AND (text LIKE '%EXECVE%' OR text LIKE '%COMMAND=%') "
+                                                         "OR kind = 'event' AND (text LIKE '%Sysmon/Operational event 1:%' OR text LIKE 'Security event 4688:%') ORDER BY file, id"):
+        for line in _commands(kind, text):
+            for what, rx in _LOOKS:
+                if rx.match(line):
+                    # Without a time (a history), records count as close when they lie close together in the file.
+                    rows.setdefault((host, user if t else "%s\n%d" % (user, at), bool(t)), []).append((_seconds(t) if t else rid, rid, t, what, line))
+                    break
+    for (host, user, dated), r in sorted(rows.items(), key=lambda x: str(x[0])):
+        r.sort()
+        i = 0
+        while i < len(r):
+            j = i
+            while j < len(r) and r[j][0] - r[i][0] <= (300 if dated else 25):
+                j += 1
+            asked = list(dict.fromkeys(x[3] for x in r[i:j]))
+            if len(asked) >= 5:
+                out.append((host, user.split("\n")[0], r[i][2], r[j - 1][2], asked, [x[1] for x in r[i:j]], [x[4] for x in r[i:j]]))
+                break                       # one finding for each account is enough
+            i += 1
+    return out
+
+
 def judge(db, owner, bad, unplaced=()):
     """Findings from the records alone. `owner`: address -> computer. `bad`: address -> IDs of findings that name it.
     `unplaced`: collected computers whose own address is not in the evidence."""
@@ -1282,6 +1340,13 @@ def judge(db, owner, bad, unplaced=()):
         if len(r) >= 20 and not re.match(r"(?i)\.(\d+|\d{4}-?\d\d-?\d\d.*|gz|xz|bz2|zst|zip|bak|old|orig|tmp|part)$", end):      # log rotation, backups
             add("RENAME", host + end, host, "%d files were renamed to end in %s (log of the file server)" % (len(r), end), "critical",
                 "First %s, last %s UTC. Files that all get the same new ending within minutes are the main sign of ransomware." % (r[0][0], r[-1][0]), ["T1486"], "impact", r[0][0], [i for _, i in r])
+    # 5. Somebody who looks around: many different questions about the computer in a row
+    for n, (host, user, a, b, asked, ids, lines) in enumerate(looked_around(db)):
+        again = any(f["id"] == _number("LOOK", host + user) for f in out)
+        add("LOOK", host + user + (str(n) if again else ""), host, "Somebody looked around: %d different questions about this computer in a row%s" % (len(asked), ", as " + user if user else ""), "medium",
+            "Asked: %s. Commands: %s. %s An administrator asks one or two of these; somebody who is new here asks all." % (
+                ", ".join(asked), "; ".join(dict.fromkeys(x[:80] for x in lines[:12])), "First %s, last %s UTC." % (a, b) if a else "The history has no times."),
+            ["T1082", "T1033", "T1087", "T1016", "T1057"], "discovery", a, ids)
     return out
 
 
@@ -1359,6 +1424,19 @@ def build(root, out, evidence, logs, sigma=True, shifts=None, say=lambda s: None
     db.close()
     os.replace(temp, target)
     return {"findings": found, "clocks": clocks, "rules": rules, "files": files, "records": rd.count, "full": rd.full}
+
+
+def tell(folder, files, reasons):
+    """Another tool has looked at files that this one leaves closed. `reasons`: path -> what it found."""
+    db = sqlite3.connect(os.path.join(folder, "records.db"))
+    try:
+        for f in files:
+            if f["path"] in reasons and f["status"] == CLOSED:
+                f["status"], f["reason"] = READ, reasons[f["path"]]
+                db.execute("UPDATE files SET status = ?, reason = ? WHERE path = ?", (READ, f["reason"], f["path"]))
+        db.commit()
+    finally:
+        db.close()
 
 
 # ---- reading the store --------------------------------------------------------------------------

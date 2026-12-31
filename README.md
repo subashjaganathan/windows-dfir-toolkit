@@ -18,7 +18,7 @@ connection is required.
 | Stage | What happens |
 |---|---|
 | 1. Collect | Evidence is taken in order of volatility, following NIST SP 800-86 and RFC 3227: connections, memory, running programs, event logs, then the disk. Locked files are read through a shadow copy |
-| 2. Analyse | Event logs are checked against more than 2,700 Sigma rules, and findings from different sources are linked and mapped to MITRE ATT&CK. You approve what counts |
+| 2. Analyse | Event logs are checked against more than 2,700 Sigma rules, and findings from different sources are linked and mapped to MITRE ATT&CK, joined into [attack stories](docs/guide.md#one-case-from-many-machines-and-logs), and worked through by hand or with an AI assistant. You approve what counts |
 | 3. Report | A collection report, an analysis report, a timeline and a list of indicators. Every evidence file has a SHA-256 value. `.\hawk.ps1 case` and `.\hawk.ps1 report` turn several machines and logs into [one story](docs/guide.md#one-case-from-many-machines-and-logs), as a final report and a report for the team |
 
 ## Requirements
@@ -87,6 +87,9 @@ you look through the records, and approve or reject each finding.
 ![Overview of a case](docs/pictures/console-overview.png)
 
 ![Findings waiting for a decision or approved](docs/pictures/console-findings.png)
+
+`.\hawk.ps1 manual D:\Cases` makes a folder with the original files for any other program and tables that open with a double
+click. `.\hawk.ps1 guide D:\Cases` leads through the investigation step by step.
 
 From the approved findings come two reports, as Word files and web pages. The final report starts with one page for a
 manager:

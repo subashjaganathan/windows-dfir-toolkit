@@ -70,9 +70,10 @@ def _machines(root):
     return out
 
 
-def read(root, zones=None, ahead=None, sigma=True, logs=None, say=lambda s: None, days=0):
+def read(root, zones=None, ahead=None, sigma=True, logs=None, say=lambda s: None, days=0, scan=True):
     """Read everything below `root`. `zones`: computer -> seconds east of UTC for times without a zone.
-    `ahead`: computer -> seconds by which its clock runs ahead. `days`: so far back file times become records. Returns the saved summary."""
+    `ahead`: computer -> seconds by which its clock runs ahead. `days`: so far back file times become records.
+    `scan`: check the suspicious files with the malware scanner when it is there. Returns the saved summary."""
     root = os.path.realpath(root)
     evidence = []
     for folder, c in _machines(root):
@@ -83,11 +84,15 @@ def read(root, zones=None, ahead=None, sigma=True, logs=None, say=lambda s: None
     got = records.build(root, os.path.join(root, FOLDER), evidence, logs, sigma, zones, say, days or records.DAYS)
     if not got["files"]:
         raise core.HawkError("There are no files to read in %s." % root)
+    checked = {"state": "off", "text": "The files were not checked for malware (--no-scan).", "files": [], "findings": []}
+    if scan:
+        checked = core._skill_tools().check_files(root, os.path.join(root, FOLDER), got["files"], {e["host"]: e["folder"] for e in evidence}, say)
+        records.tell(os.path.join(root, FOLDER), got["files"], {f["file"]: "Checked by the malware scanner without running it: %s." % f["verdict"] for f in checked["files"] if f.get("verdict")})
     counts = {}
     for f in got["files"]:
         counts[f["status"]] = counts.get(f["status"], 0) + 1
     doc = {"hawk_case": 1, "version": core.CORE_VERSION, "read_at": _now(), "seconds": int(time.time() - started), "files": counts, "records": got["records"],
-           "findings": got["findings"], "clocks": got["clocks"], "zones": zones or {}, "ahead": ahead or {}, "days": days or records.DAYS,
+           "findings": got["findings"] + checked["findings"], "malware": {k: checked[k] for k in ("state", "text", "files")}, "clocks": got["clocks"], "zones": zones or {}, "ahead": ahead or {}, "days": days or records.DAYS,
            "rules": [{"host": h, "doc": d} for h, d in got["rules"] if d["Findings"]]}
     text = json.dumps(doc, indent=1, default=sorted)
     path = os.path.join(root, FOLDER, "case.json")
@@ -179,13 +184,16 @@ def whole(root, notes=True):
             cases.append(c)
         return c
 
-    for f in (doc or {}).get("findings") or []:
+    tools = core._skill_tools()
+    for f in tools.with_studies((doc or {}).get("findings") or [], tools.studies(root, (doc or {}).get("malware"))):
         c = place(f["host"])
         # The same password guessing is often in the event log and in an exported log.
         address = re.search(r"from (\S+?),? ", f["title"] + " ")
         if f["id"].startswith("GUESS-") and address and any("T1110" in o["techniques"] and address.group(1) in o["title"] + o["detail"] for o in c["findings"]):
             continue
-        c["findings"].append(_extra(f, "case records"))
+        c["findings"].append(_extra(f, "malware scan" if f["id"].startswith("MALW-") else "case records"))
+        if f.get("time_kind"):
+            c["findings"][-1]["time_kind"] = f["time_kind"]
     for r in (doc or {}).get("rules") or []:
         c = place(r["host"])
         have = {f["id"] for f in c["findings"]}
@@ -200,9 +208,14 @@ def whole(root, notes=True):
         x = _extra(f, "AI suggestion" if f["origin"] == AI else "analyst", f["origin"])
         x.update(suspicious=False, by=f.get("by", ""), added_at=f.get("at", ""), quotes=f.get("quotes") or [], could_be=f.get("could_be", ""))
         c["findings"].append(x)
-    if notes:
-        cases = [with_decisions(c) for c in cases]
-    return cases, doc
+    # The story leaves out what a person rejected, also when the caller wants the findings without decisions.
+    decided = [with_decisions(c) for c in cases]
+    tools.add_stories(decided)
+    if not notes:
+        for c, d in zip(cases, decided):
+            c["findings"] += [f for f in d["findings"] if f["id"].startswith("CHAIN-")]
+        return cases, doc
+    return [with_decisions(c) if any(f["id"].startswith("CHAIN-") for f in c["findings"]) else c for c in decided], doc
 
 
 def with_decisions(case):
@@ -407,7 +420,10 @@ def _events_of(db, host, f):
 
 def strength(f, approved, accounts=(), proof=lambda f: None):
     """(label, reason) for one approved finding."""
-    others = [(h, o) for h, o in approved if o is not f and o["source"] != f["source"]]
+    if f["source"] == "linked findings":
+        return "likely", "put together by fixed rules from single findings; each of them has its own strength"
+    # A story is made from the findings, so it cannot support one of them.
+    others = [(h, o) for h, o in approved if o is not f and o["source"] not in (f["source"], "linked findings")]
     home = next((h for h, o in approved if o is f), "")
     base = lambda x: {t.split(".")[0] for t in x["techniques"]}
     if f.get("origin"):
@@ -436,6 +452,8 @@ def strength(f, approved, accounts=(), proof=lambda f: None):
     near = [o["id"] for _, o in others if things(o, accounts) & things(f, accounts)]
     if near:
         return "likely", "agrees with %s" % ", ".join(near[:4])
+    if f["id"].startswith("MALW-") and "In a sealed machine it did this" in f["detail"]:
+        return "likely", "the file is in the evidence, and it was watched in a sealed machine"
     if signs:
         return "likely" if f["source"] in _DIRECT and dated else "possible", "signs, not a record of the event itself"
     return "possible", "one sign, no second source"
@@ -443,7 +461,7 @@ def strength(f, approved, accounts=(), proof=lambda f: None):
 
 def _source(f):
     return {"CorrelationFindings": "several collected records together", "LogRuleFindings": "event log", "RiskFindings": "collected records", "AntiForensics": "event log",
-            "case records": "logs of the case", "processes": "running programs", "network": "open connections"}.get(f["source"], f["source"])
+            "case records": "logs of the case", "linked findings": "several findings together", "malware scan": "malware scanner", "processes": "running programs", "network": "open connections"}.get(f["source"], f["source"])
 
 
 # ---- the result ------------------------------------------------------------------------------
@@ -477,6 +495,7 @@ def result(root, draft=False):
                       "tech": f["techniques"], "detail": f["detail"], "source": f["source"], "origin": f.get("origin", ""), "could_be": f.get("could_be", ""),
                       "quotes": f.get("quotes") or [], "records": f.get("records") or [], "time_kind": f.get("time_kind", ""), "decision": f.get("decision") or {}})
     facts.sort(key=lambda x: (x["time"] or "9", -core.SEV.index(x["level"])))
+    single = [f for f in facts if f["source"] != "linked findings"]          # a story repeats them, it adds no event
     kinds = db.kinds()
     marked = []
     for m in core._work_tools().marks(root):
@@ -489,24 +508,24 @@ def result(root, draft=False):
     closed = [f for f in db.files() if f["status"] != "read" and f["kind"] not in ("program", "text")]
     out = {"made_at": _now(), "read_at": doc["read_at"], "draft": draft, "facts": facts, "marked": marked, "waiting": sum(1 for _, _, s in rows if s == "waiting"),
            "rejected": [{"host": c["host"], "id": f["id"], "title": f["title"], "level": f["severity"], "decision": f["decision"]} for c, f, s in rows if s == "rejected"],
-           "machines": _machines_of(cases, facts), "clocks": doc["clocks"], "ahead": doc["ahead"], "files": doc["files"], "records": doc["records"], "closed": closed,
+           "machines": _machines_of(cases, single), "clocks": doc["clocks"], "ahead": doc["ahead"], "files": doc["files"], "records": doc["records"], "closed": closed,
            "missing": [{"address": ip, "in": ids[:4]} for ip, ids in core.not_collected([dict(c, findings=[f for _, f in use if _ is c]) for c in cases])],
            "links": [{"value": r["value"], "why": r["why"], "on": core._seen_on(r, cases)} for r in core.links_between(
                [dict(c, findings=[f for x, f in use if x is c]) for c in cases if c["tool"] != "Hawk Malware Scan"])] if facts else []}
-    out["questions"] = questions(facts, cases, kinds)
+    out["questions"] = questions(single, cases, kinds)
     # A finding that still waits can change an answer. The reader has to know which.
     used = {(f["host"], f["id"]) for f in facts}
     more = [{"host": c["host"], "id": f["id"], "title": f["title"], "time": _t(f["time"]), "level": f["severity"], "label": "possible", "why": "", "tactic": f["tactic"], "tech": f["techniques"],
-             "detail": f["detail"], "source": f["source"]} for c, f, s in rows if s == "waiting" and core._rank(f) >= 2 and (c["host"], f["id"]) not in used]
+             "detail": f["detail"], "source": f["source"]} for c, f, s in rows if s == "waiting" and core._rank(f) >= 2 and f["source"] != "linked findings" and (c["host"], f["id"]) not in used]
     if more:
-        both = questions(sorted(facts + more, key=lambda x: x["time"] or "9"), cases, kinds)
+        both = questions(sorted(single + more, key=lambda x: x["time"] or "9"), cases, kinds)
         waiting = {f["id"] for f in more}
         for q, b in zip(out["questions"], both):
             q["waiting"] = [i for i in b["findings"] if i in waiting]
             if q["waiting"]:
                 q["why"] = (q["why"] + " %d finding(s) that still wait for a decision could change this answer: %s." % (len(q["waiting"]), ", ".join(q["waiting"][:6]))).strip()
-    out["unknown"] = unknown(out, facts, kinds, cases)
-    out["headline"] = headline(facts, out)
+    out["unknown"] = unknown(out, single, kinds, cases)
+    out["headline"] = headline(single, out)
     return out
 
 

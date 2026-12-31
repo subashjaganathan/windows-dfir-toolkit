@@ -116,7 +116,7 @@ def save(root, by, approve=False, **fields):
             doc["by"] = by
             doc["history"].append({"at": case._now(), "by": by, "what": "wrote: " + ", ".join(FIELDS[k] for k in what)})
         if approve:
-            r = case.result(root)
+            r = dict(case.result(root), **_hand_work(root))
             if not r["facts"]:
                 raise core.HawkError("There is nothing to approve yet. Approve findings first.")
             doc["approved"] = {"by": by, "at": case._now(), "of": _print_of(r, doc)}
@@ -130,6 +130,8 @@ def _print_of(r, doc):
     """A fingerprint of everything a person approved. When it changes, the approval no longer counts."""
     facts = [[f["host"], f["id"], f["title"], f["detail"], f["time"], f["label"], f["decision"].get("by"), f["decision"].get("comment")] for f in r["facts"]]
     rest = [[m["host"], m["file"], m["place"], m["note"]] for m in r["marked"]], [[x["host"], x["id"]] for x in r["rejected"]], [doc[k] for k in sorted(FIELDS)]
+    if r["studies"] or r["steps"] or r["actions"]:                 # only then, so that older approvals keep counting
+        rest += ([[s["sha256"], s["result"], s["decision"]] for s in r["studies"]], [[s["guide"], s["step"], s["answer"], s["note"]] for s in r["steps"]], [[a["id"], a["what"], a.get("who"), a.get("until"), a.get("state")] for a in r["actions"]])
     return hashlib.sha256(json.dumps([facts, rest], sort_keys=True).encode("utf-8", "replace")).hexdigest()
 
 
@@ -143,7 +145,9 @@ def _known(tech, i):
 def plain(f, host=None):
     """One finding in words that need no technical knowledge, without saying more than the finding does."""
     text, word = "", "on"
-    if f["tech"] and _known(f["tech"][0], 0):
+    if f["id"].startswith("MALW-"):                       # found is not the same as opened
+        text = "A harmful program or script was found" if f["title"].startswith(("Malware", "Very likely")) else "A suspicious file was found"
+    elif f["tech"] and _known(f["tech"][0], 0):
         text, word = _known(f["tech"][0], 0), _known(f["tech"][0], 1)
         if f["tech"][0].startswith("T1110") and "success" in f["title"].lower():
             text = "Passwords were guessed until one worked"
@@ -199,9 +203,10 @@ def _span(a, b):
 
 def _role(kind, facts, value):
     """What one indicator did, only from the findings that name it."""
+    out = ["harmful or suspicious file"] * any(f["id"].startswith("MALW-") for f in facts)
+    facts = [f for f in facts if not f["id"].startswith("MALW-")]               # found is not the same as opened
     stages = {f["tactic"] for f in facts}
     techs = {t.split(".")[0] for f in facts for t in f["tech"][:1]}
-    out = []
     if kind == "account":
         if any("T1136" in t for f in facts for t in f["tech"]) and any(re.search(r"(?i)account %s created" % re.escape(value), f["title"]) for f in facts):
             out.append("created during the attack")
@@ -317,11 +322,26 @@ def _users(db):
     return {x for x in names if len(x) > 2 and x.lower() not in core._COMMON_USERS | core._PLAIN_WORDS and not x.isdigit()}
 
 
+def _hand_work(root):
+    """What people did in this case besides the findings: studies of files, answers to a guide, the action list."""
+    skills = core._skill_tools()
+    doc, steps = case.summary(root) or {}, []
+    for key, a in sorted(skills.answers(root).items(), key=lambda x: (x[0].split(".")[0], int(x[0].split(".")[-1]) if x[0].split(".")[-1].isdigit() else 0)):
+        gid, _, n = key.rpartition(".")
+        g = skills.guides().get(gid)
+        if g and n.isdigit() and 0 < int(n) <= len(g["steps"]) and a.get("answer"):
+            steps.append({"guide": g["name"], "step": int(n), "question": g["steps"][int(n) - 1]["question"], "answer": skills.ANSWERS.get(a["answer"], str(a["answer"])), "note": core._clean(a.get("note"), 1000), "by": core._clean(a.get("by"), 80)})
+    acts = [{"id": str(a["id"]), "what": core._clean(a["what"], 500), "who": core._clean(a.get("who"), 80), "until": core._clean(a.get("until"), 20), "state": str(a.get("state") or "open")} for a in skills.actions(root)]
+    order = list(skills.STATES)
+    return {"studies": skills.studies(root, doc.get("malware")), "steps": steps, "actions": sorted(acts, key=lambda a: (order.index(a["state"]) if a["state"] in order else 9, a["until"] or "9")), "checked": core._clean((doc.get("malware") or {}).get("text"), 400)}
+
+
 def model(root, draft=False, masked=False, hashes=True):
     """Everything both reports need, as plain data."""
     r, doc, db = case.result(root, draft), texts(root), case.store(root)
     if not r["facts"] and not draft:
         raise core.HawkError("No finding has been approved yet. A report needs at least one: hawk review FOLDER, or the page Findings.")
+    r.update(_hand_work(root))
     now = _print_of(r, doc)                                  # before anything below changes a text
     cases, summary = case.whole(root)
     accounts = {a.lower().split("\\")[-1] for c in cases for a in c["accounts"]} | {x.lower() for x in _users(db)}
@@ -334,11 +354,13 @@ def model(root, draft=False, masked=False, hashes=True):
     m = dict(r, texts=doc, evidence_rules=sum(len(x["doc"]["Findings"]) for x in summary.get("rules") or []), masked=masked, ahead=[[h, s] for h, s in sorted(r["ahead"].items())],
              case=doc["title"] or ", ".join(sorted({c["case"] for c in cases if c["case"]})) or "not named", indicators=indicators(db, r["facts"], cases, accounts),
              tools=sorted({"%s %s" % (c["tool"], c["tool_version"]) if c["tool_version"] else c["tool"] for c in cases if c["tool"] != case.LOGS}))
+    m["stories"] = [f for f in m["facts"] if f["source"] == "linked findings"]
+    m["facts"] = [f for f in m["facts"] if f["source"] != "linked findings"]
     m["evidence_files"] = _files(root, m, db) if hashes else []
     done = doc["approved"]
     m["state"] = "draft" if draft else "approved" if done and done.get("of") == now else "changed" if done else "open"
     m["signed"] = {"by": done.get("by", ""), "at": case._t(done.get("at", ""))} if m["state"] == "approved" else {}
-    dated = [f for f in r["facts"] if f["time"]]
+    dated = [f for f in m["facts"] if f["time"]]
     hits = [f for f in dated if f["tactic"] == "impact"]
     m["first"], m["last"] = (dated[0]["time"], dated[-1]["time"]) if dated else ("", "")
     m["to_impact"] = _span(m["first"], hits[0]["time"]) if hits else ""
@@ -371,7 +393,8 @@ def _mask(m, cases, db):
     for x in m["indicators"]:
         if x["type"] == "account":
             k.add("USER", x["value"])
-    people = set(m["people"]) | {m["texts"]["by"], m["signed"].get("by", "")} | {x["by"] for x in m["marked"]} | {x["decision"].get("by", "") for x in m["rejected"] + m["facts"]}
+    people = set(m["people"]) | {m["texts"]["by"], m["signed"].get("by", "")} | {x["by"] for x in m["marked"]} | {x["decision"].get("by", "") for x in m["rejected"] + m["facts"] + m["studies"]} | {x["by"] for x in m["steps"]}
+    m["actions"] = [dict(a, who="the team" if a["who"] else "") for a in m["actions"]]
     away = [(p, "an analyst") for p in people if p] + [(c["case"], "CASE") for c in cases if len(c["case"]) > 2]
     away.sort(key=lambda x: -len(x[0]))
 
@@ -469,6 +492,56 @@ def _todo(m):
         out.append("Collect evidence from %s. The findings name %s, but nothing was collected there." % (_names([x["address"] for x in m["missing"][:4]]), "it" if len(m["missing"]) == 1 else "them"))
     out.append("Ask your legal and privacy contacts whether this incident has to be reported, to whom and by when.")
     return out[:7]
+
+
+def _together(m):
+    """Stories: what the tool put together from single findings."""
+    return [("h3", "How the findings fit together")] + _claims(m, m["stories"]) if m["stories"] else []
+
+
+def _actions(m):
+    """The action list of the team. Without one, steps that follow from the findings."""
+    if not m["actions"]:
+        return [("ol", _todo(m))]
+    names = core._skill_tools().STATES
+    b = [("table", (54, 20, 13, 13), ("What", "Who", "Until", "State"), [(a["what"], a["who"] or "nobody yet", a["until"] or "no date", names.get(a["state"], a["state"])) for a in m["actions"]])]
+    return b
+
+
+def _malware(m):
+    """Every file that was studied: what it is, what it does, who decided."""
+    if not m["studies"]:
+        return [("p", m["checked"] or "No file was checked for malware.")]
+    words = core._skill_tools()._RESULTS
+    b = [("p", "Quick check: " + m["checked"] + " The files below were studied in depth.")] if m["checked"] else []
+    for s in m["studies"]:
+        rows = [("Result", words[s["result"]] + (", decided by %s%s" % (s["decision"]["by"].rstrip("."), ": " + s["decision"]["reason"] if s["decision"]["reason"] else "") if s["decision"] else ". Not decided by a person yet. How sure the rules are: %s" % s["sure"]))]
+        if s["family"]:
+            rows.append(("Known as", s["family"]))
+        rows += [("Found on", "\n".join("%s: %s" % (w["host"] or "no computer named", w["path"]) for w in s["where"]) or "not in the checked files of this case"), ("Kind", "%s, %s bytes" % (s["type"], "{:,}".format(s["size"]))), ("SHA-256", s["sha256"]),
+                 ("How it was checked", ", ".join({"scan": "scan without running it", "reputation": "hash looked up online", "code": "code read", "behaviour": "run in a sealed machine (%s)" % s["machine"]}[k] for k in s["done"]))]
+        if s["did"]:
+            rows.append(("What it did when it ran", "\n".join("%s%s" % (d["title"], " [%s]" % ", ".join(d["tech"]) if d["tech"] else "") for d in s["did"])))
+        elif s["reasons"]:
+            rows.append(("Signs", "\n".join(s["reasons"][:8])))
+        if s["asked"]:
+            rows.append(("Outside addresses", ", ".join(_defang(x) for x in s["asked"][:12])))
+        for o in s["opinions"]:
+            rows.append(("Opinion of %s" % o["by"], "%s. %s" % (words[o["result"]], o["reasons"])))
+        b += [("h3", s["name"]), ("facts", rows)]
+    return b
+
+
+def _work(m):
+    """Who found what: rules, people, Claude. And which questions a person answered by hand."""
+    rows = {}
+    for f in m["facts"] + m["stories"]:
+        who = "Suggested by Claude, checked and approved by a person" if f["origin"] == case.AI else "Found by a person by hand" if f["origin"] else "Found by fixed rules, approved by a person"
+        rows.setdefault(who, []).append(f["id"])
+    b = [("p", "Every finding in this report was approved by a named person, whoever found it."), ("table", (46, 12, 42), ("How it was found", "Findings", "Which"), [(w, len(ids), ", ".join(ids[:12]) + (" and %d more" % (len(ids) - 12) if len(ids) > 12 else "")) for w, ids in rows.items()])]
+    if m["steps"]:
+        b += [("h3", "Questions that were worked through by hand"), ("table", (42, 14, 30, 14), ("Question", "Answer", "Note", "By"), [(s["question"], s["answer"], s["note"], s["by"]) for s in m["steps"]])]
+    return b
 
 
 def _claims(m, facts):
@@ -608,17 +681,25 @@ def final(m):
     if m["texts"]["summary"]:
         b += _split(m["texts"]["summary"])
     b += [("h", "What happened"), ("table", (20, 64, 16), ("Since (UTC)", "What", "How sure"), happened)]
+    if m["stories"]:
+        b.append(("p", "Together the findings look like this: " + "; ".join(f["title"].split(": ")[0] for f in m["stories"][:2]) + "."))
     if more:
         b.append(("p", "%d more point(s) are in the technical part." % more))
     b += [("h", "Four questions"), ("table", (26, 58, 16), ("Question", "Answer", "How sure"), [(q["question"], _short(m, q), case.LABELS[q["label"]]) for q in m["questions"]]),
-          ("h", "What to do now"), ("ol", _todo(m)), ("break", "")]
+          ("h", "What to do now")] + _actions(m) + [("break", "")]
     b += [("part", "Technical part"), ("h", "1. Computers in this case")] + _computers(m)
     b += [("h", "2. The four questions in detail")] + [("q", q) for q in m["questions"]]
     b += [("h", "3. Timeline")] + _timeline(m)
     b.append(("h", "4. Findings with their sources"))
+    b += _together(m)
     for label, fs in _stages(m):
         b += [("h3", label)] + _claims(m, fs)
     n = 5
+    if m["studies"] or m["checked"]:
+        b += [("h", "%d. Malware" % n)] + _malware(m)
+        n += 1
+    b += [("h", "%d. Work by hand and with Claude" % n)] + _work(m)
+    n += 1
     if m["marked"]:
         b += [("h", "%d. Records marked by the analyst" % n), ("p", "Single records that a person chose for this report. They are quoted as they stand in the evidence."), ("table", (19, 14, 45, 22), ("Time (UTC)", "Computer", "Record", "Comment"), [
             (x["time"] or "no time", x["host"], "%s\n%s, %s%s" % (core._clean(x["text"], 500), x["file"], x["place"], ", " + x["record"] if x.get("record") else ""), "%s%s" % (x["note"] + "\n" if x["note"] else "", x["by"])) for x in m["marked"]])]
@@ -695,6 +776,7 @@ def team(m):
     points += ["Are they still inside? " + _short(m, q["inside"])]
     b = _head(m, "team") + [("h", "1. Key points"), ("ul", points[:6]), ("h", "2. Case summary")] + _story(m) + [("h", "3. The attack step by step")]
     b.append(("p", "Each finding is followed by its evidence: the time in UTC, the computer, the words of the record, and the file and place where it stands."))
+    b += _together(m)
     stages = _stages(m)
     for label, fs in stages:
         b += [("h3", label)] + _claims(m, fs)
@@ -710,7 +792,8 @@ def team(m):
         ("Who", m["texts"]["actor"] or "Not known. The evidence in this case names no group or person."), ("Tools", "%s\nTechniques: %s" % (", ".join(tools) or "No own program was found.", ", ".join(techs) or "none")),
         ("Infrastructure", ", ".join(outside) or "Not known."), ("Victim", "Computers: %s%s" % (_names([x["host"] for x in m["machines"] if x["findings"]]), "\nAccounts: " + ", ".join(names) if names else ""))])]
     b += [("h", "6. Indicators")] + _indicator_table(m) + [("h", "7. Detection ideas")] + _detection(m) + [("h", "8. MITRE ATT&CK")] + _attack(m)
-    b += [("h", "9. What is not known")] + _unknown(m) + [("h", "10. Lessons for the team")]
+    b += [("h", "9. Malware")] + _malware(m) + [("h", "10. Work by hand and with Claude")] + _work(m) + [("h", "11. Actions")] + _actions(m)
+    b += [("h", "12. What is not known")] + _unknown(m) + [("h", "13. Lessons for the team")]
     own = [x.strip(" -*\t") for x in m["texts"]["lessons"].splitlines() if x.strip(" -*\t")]
     b += [("ul", own)] if own else [("p", "General advice for the techniques of this case. Replace it with your own lessons after the review meeting."), ("ul", ["%s [%s]" % (k, ", ".join(f["id"] for f in fs[:3])) for k, fs in _advice(m, 4).items()])]
     return b
