@@ -44,6 +44,13 @@ Add-Type -Namespace HawkTest -Name User -MemberDefinition '[DllImport("user32.dl
 function Answer($Box, [string]$Id) { $b = Until { Part $Box $Id } 5; [void][HawkTest.User]::PostMessage([IntPtr]$b.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) }
 function Windows-Of([int]$Id) { $AE::RootElement.FindAll($TS::Children, (New-Object Windows.Automation.PropertyCondition $AE::ProcessIdProperty, $Id)) }
 
+# The message box of the window. Windows lists it below the window or beside it.
+function Message-Of($W, [int]$Id) {
+    $Box = New-Object Windows.Automation.PropertyCondition $AE::ClassNameProperty, '#32770'
+    $m = $W.FindFirst($TS::Children, $Box); if ($m) { return $m }
+    foreach ($x in Windows-Of $Id) { if ($x.Current.ClassName -eq '#32770') { return $x } }
+}
+
 $T = Join-Path $WorkRoot "hawkwindow_$([Guid]::NewGuid().ToString('N').Substring(0,8))"
 $App = $null
 try {
@@ -63,19 +70,20 @@ try {
     if (-not $W) { throw 'no window' }
     Is '... at normal size' True (Until { $W.Current.BoundingRectangle.Width -gt 600 } 10)
     Is '... and cannot start without a case' False (Part $W 'Start').Current.IsEnabled
-    Is '... and warns about missing rights' True ((Word $W 'Admin') -eq 'No')
+    $Rights = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    Is '... and says whether it has administrator rights' $(if ($Rights) { 'Yes' } else { 'No' }) (Word $W 'Admin')
     Fill $W 'CaseBox' 'Case 7/A'; Fill $W 'NameBox' 'Test Analyst'; Choose $W 'quick'
     Is 'start is possible now' True (Until { (Part $W 'Start').Current.IsEnabled } 10)
     Push $W 'Start'
     Is 'the steps are counted' True (Until { (Word $W 'Count') -match '^([3-9]|\d\d) of \d+ steps' } 90)
     # Closing is refused while it runs.
     $W.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
-    $Note = Until { $W.FindFirst($TS::Children, (New-Object Windows.Automation.PropertyCondition $AE::ClassNameProperty, '#32770')) } 10
+    $Note = Until { (Message-Of $W $App.Id) } 10
     Is 'closing is refused while it runs' True ([bool]$Note)
-    Answer $Note '2'; [void](Until { -not $W.FindFirst($TS::Children, (New-Object Windows.Automation.PropertyCondition $AE::ClassNameProperty, '#32770')) } 5)
+    Answer $Note '2'; [void](Until { -not (Message-Of $W $App.Id) } 5)
     # Stop after this step: the window asks once more.
     Push $W 'Stop'
-    $Note = Until { $W.FindFirst($TS::Children, (New-Object Windows.Automation.PropertyCondition $AE::ClassNameProperty, '#32770')) } 10
+    $Note = Until { (Message-Of $W $App.Id) } 10
     Answer $Note '6'
     Is 'a stopped collection ends properly' 'The collection was stopped.' (Until { Word $W 'Head' } 180)
     $One = @(Get-ChildItem -LiteralPath "$T\my evidence" -Directory)
