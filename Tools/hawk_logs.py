@@ -376,6 +376,35 @@ def _unhex(v):
     return v
 
 
+# Number of the system call -> argument that holds the open mode, or what the call does. The same table is in log_events.awk.
+_CALLS = {"c000003e": "2:a1 257:a2 85:empty 76:empty 82:other 264:other 316:other 87:other 263:other 86:other 265:other 88:other 266:other 90:other 268:other 452:other 92:other 94:other 260:other 188:other 189:other",
+          "c00000b7": "56:a2 45:empty 38:other 276:other 35:other 37:other 36:other 53:other 452:other 54:other 5:other 6:other",
+          "40000003": "5:a1 295:a2 8:empty 92:empty 193:empty 38:other 302:other 353:other 10:other 301:other 9:other 303:other 83:other 304:other 15:other 306:other 182:other 212:other 298:other 226:other 227:other"}
+_CALLS = {arch: dict(p.split(":") for p in text.split()) for arch, text in _CALLS.items()}
+
+
+def _action(sc, nametype):
+    """What a system call did to the file it names: read, write, append, empty, create, delete or change. Empty: not a file call."""
+    what = _CALLS.get(sc.get("arch", ""), {}).get(sc.get("syscall", ""), "")
+    if not what or sc.get("success") == "no":
+        return ""
+    if nametype in ("CREATE", "DELETE"):
+        return nametype.lower()
+    if what in ("other", "empty"):
+        return "change" if what == "other" else what
+    try:
+        mode = int(sc.get(what, "0")[-4:], 16)
+    except ValueError:
+        return ""
+    return "empty" if mode & 0x200 else "read" if not mode & 3 else "append" if mode & 0x400 else "write"
+
+
+def _full(name, cwd):
+    if not name or name.startswith("/") or not cwd.startswith("/"):
+        return name
+    return ("" if cwd == "/" else cwd) + "/" + (name[2:] if name.startswith("./") else name)
+
+
 def read_audit(lines):
     """Each audit record, and each program start and new file put together from its records."""
     group, gid = {}, None
@@ -388,8 +417,13 @@ def read_audit(lines):
                                              "User": (sc or {}).get("UID", "") or (sc or {}).get("uid", ""), "CurrentDirectory": group.get("CWD", {}).get("cwd", ""),
                                              "LogonId": (sc or {}).get("auid", ""), "ProcessId": (sc or {}).get("pid", ""), "ParentProcessId": (sc or {}).get("ppid", ""), "_time": ex["_time"], "Computer": ex.get("node", "")}))
         for p in group.get("PATHS", []):
+            name = _full(p.get("name", ""), group.get("CWD", {}).get("cwd", ""))
+            made = {"TargetFilename": name, "Image": (sc or {}).get("exe", ""), "_time": p["_time"], "Computer": p.get("node", "")}
             if p.get("nametype") == "CREATE":
-                out.append(("file_event", {"TargetFilename": p.get("name", ""), "Image": (sc or {}).get("exe", ""), "_time": p["_time"], "Computer": p.get("node", "")}))
+                out.append(("file_event", made))
+            did = _action(sc or {}, p["nametype"]) if not ex and p.get("nametype") in ("CREATE", "DELETE", "NORMAL") else ""
+            if did:
+                out.append(("file_access", dict(made, Action=did, User=(sc or {}).get("UID", "") or (sc or {}).get("uid", ""), LogonId=(sc or {}).get("auid", ""))))
         return out
 
     for line in lines:
@@ -591,7 +625,7 @@ def _check(op, texts):
 
 # ---- hunting -------------------------------------------------------------------
 
-SHOW = ("CommandLine", "Image", "ParentImage", "User", "TargetObject", "Details", "TargetFilename", "ImageLoaded", "PipeName", "DestinationIp",
+SHOW = ("CommandLine", "Image", "ParentImage", "User", "TargetObject", "Details", "TargetFilename", "Action", "ImageLoaded", "PipeName", "DestinationIp",
         "DestinationHostname", "QueryName", "ServiceName", "ImagePath", "TaskName", "TargetUserName", "SubjectUserName", "IpAddress",
         "WorkstationName", "ScriptBlockText", "TargetImage", "ShareName", "RelativeTargetName", "Threat Name", "Path", "exe", "name", "a0", "a1", "a2", "Data")
 

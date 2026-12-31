@@ -204,6 +204,8 @@ def _load_linux(path, docs):
     for name, doc in docs:                       # names sort by time stamp
         latest[doc["collector"]] = doc
     report = latest.pop("collection_report", None) or {}
+    if report.get("commands_note"):
+        case["notes"].append("This computer has no complete record of the commands that were run. %s If nothing was found, that does not mean nothing happened." % report["commands_note"])
     for item in report.get("items") or []:
         if isinstance(item, dict) and item.get("status") in ("Failed", "NotStarted", "Partly"):
             why = [str(r.get("text")) for r in item.get("reasons") or []

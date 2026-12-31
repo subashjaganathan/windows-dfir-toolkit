@@ -2,6 +2,8 @@
 
 ## v1.0 - deleted files, original evidence and a collection report
 
+- **Better rules for Linux logs.** 41 new rules, and the audit log is read for what happened to a file (read, changed, emptied,
+  deleted) and by which program.
 - **New: look at everything that was collected.** After a collection the evidence folder holds `OPEN-RESULT.html`: a timeline
   of everything, the programs with their connections, a page for each topic, a search, and what happened around any
   moment. You can mark lines and write comments. It opens by double-click without internet or installation.
