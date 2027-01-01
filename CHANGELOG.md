@@ -9,6 +9,11 @@
   destroys data".
 - New checks: a forged sign-in ticket (one account number with two names), Mimikatz commands in PowerShell, an account created
   through remote PowerShell, documents collected and packed by a script, and a program started from a temporary folder with PsExec.
+- Logs of a whole server (web, mail, VPN, audit) get the computer and the year from the system log beside them. Before, a copied
+  log without a year could be placed in the wrong year.
+- New checks: a program that runs from an upload folder of a website, a service account that becomes a person or root, data hidden
+  in DNS names, and serious alarms of a Suricata sensor. An address given out by OpenVPN is shown with the account behind it.
+- Commands run with sudo are also read from the audit log.
 - Large logs are read about twice as fast.
 - Reports from large cases are ready in seconds, and each rule match shows the exact event behind it.
 - A draft report calls a rule match "likely", not "confirmed", until a person has approved it. Computer accounts are no longer

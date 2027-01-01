@@ -45,7 +45,7 @@ _MONTH = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oc
 _ISO = re.compile(r"(\d{4})[-/](\d\d)[-/](\d\d)(?:T|,? )(\d\d):(\d\d)(?::(\d\d)(?:[.,]\d+)?)?\s?(Z|UTC|[+-]\d\d:?\d\d)?")
 _SYSLOG = re.compile(r"(?:<\d+>)?([A-Z][a-z]{2})\s+(\d{1,2}) (\d\d):(\d\d):(\d\d) ")
 _WEB = re.compile(r"\[(\d\d)/([A-Z][a-z]{2})/(\d{4}):(\d\d):(\d\d):(\d\d) ([+-]\d{4})\]")
-_US = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4}),? (\d{1,2}):(\d\d):(\d\d)(?: ([AP]M))?")
+_US = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})(?:,? |-)(\d{1,2}):(\d\d):(\d\d)(?: ([AP]M))?")
 
 
 _LAST_YEAR = str(datetime.date.today().year + 2)
@@ -183,6 +183,63 @@ def flow_in(line):
     if re.search(r"\b(?:src|srcip|source_ip)=", line, re.I):
         return flow_of(dict(_KV.findall(line)))
     return None
+
+
+# ---- logs that do not say whose they are, or of which year ----
+
+_LOG_FOLDER = re.compile(r"(?i)^(.+?)/(?:var/log|logs?)/")
+_DATED = re.compile(r"(?m)^(?:\W{0,2}\d{4}-\d\d-\d\d[T ]|\{|[\w.:\-]+ \S+ \S+ \[\d\d/|(?:node=\S+ )?type=\S+ msg=audit\()")
+_NAMED = re.compile(r"(?m)^(?:<\d+>)?(?:[A-Z][a-z]{2}\s+\d{1,2} [\d:]{8}|\d{4}-\d\d-\d\dT\S+) ([\w.\-]+) [\w./@\-]+(?:\(\w+\))?(?:\[\d+\])?:")
+
+
+def _ends(fh, size):
+    """The first and the last lines of a file, as text."""
+    fh.seek(0)
+    head = fh.read(16384)
+    fh.seek(max(0, size - 16384))
+    tail = fh.read(16384)
+    fh.seek(0)
+    return (b"" if b"\0" in head[:4096] else head).decode("utf-8", "replace"), (b"" if b"\0" in tail else tail).decode("utf-8", "replace")
+
+
+def log_folders(root, skip=()):
+    """Folders such as web01/var/log or web01/logs: {folder: (computer, newest day in logs that write the year)}.
+    The logs of a web server or of the audit service name no computer; the system log beside them does."""
+    clock, names, newest = Clock(), {}, {}
+    for where, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in OWN_FOLDERS and os.path.join(where, d) not in skip and not os.path.islink(os.path.join(where, d))]
+        for n in files:
+            full = os.path.join(where, n)
+            m = _LOG_FOLDER.match(os.path.relpath(full, root).replace(os.sep, "/"))
+            folder = m.group(1) if m else ""
+            try:
+                with open(full, "rb") as fh:
+                    parts = _ends(fh, os.path.getsize(full)) if os.path.isfile(full) else ("", "")
+            except OSError:
+                continue
+            if folder:
+                names.setdefault(folder, {})
+            for part in parts:
+                for x in _NAMED.findall(part) if folder else ():
+                    names[folder][x] = names[folder].get(x, 0) + 1
+                for line in [x for x in part.splitlines() if _DATED.match(x)][-20:]:
+                    a = re.search(r"msg=audit\((\d{10})", line)
+                    t = _epoch(a.group(1)) if a else clock.find(line)[0]
+                    if t and t[:10] <= clock.latest[:10]:
+                        newest[folder] = max(newest.get(folder, ""), t)
+                        newest[""] = max(newest.get("", ""), t)
+    plain = lambda s: re.sub(r"[^a-z0-9]", "", s.split(".")[0].lower())
+    hosts = {}
+    for folder, seen in names.items():
+        last = folder.rsplit("/", 1)[-1]
+        same = [x for x in seen if plain(x) == plain(last)]
+        hosts[folder] = same[0] if same else next(iter(seen)) if len(seen) == 1 else ""
+    # One folder carries the name of its computer: then the folders beside it do too.
+    told = {f.rpartition("/")[0] for f, h in hosts.items() if h and plain(h) == plain(f.rsplit("/", 1)[-1])}
+    for folder in hosts:
+        if not hosts[folder] and folder.rpartition("/")[0] in told and len(names[folder]) < 2:
+            hosts[folder] = folder.rsplit("/", 1)[-1].replace("_", "-")
+    return {f: (hosts.get(f, ""), newest.get(f, "") or newest.get("", "")) for f in set(names) | {""}}
 
 
 # ---- small binary formats --------------------------------------------------------
@@ -506,6 +563,7 @@ class Reader:
         self.host, self.clock, self.file, self.n = "", Clock(), 0, 0
         self.known_hosts = {}
         self.done_by_tool = set()
+        self.places, self.guess = {}, False                     # log_folders(), and True when the computer comes from there
 
     # -- output
     def add(self, kind, text, time="", user="", pos="", flow=None, host=None, sure=True, label="", sha=""):
@@ -609,8 +667,12 @@ class Reader:
             self.one(io.BytesIO(data), re.sub(r"(?i)\.(gz|bz2|xz)$", "", shown), len(data), host, clock, mtime, depth + 1)
             return
         self.file = self.db.execute("SELECT coalesce(max(id),0)+1 FROM files").fetchone()[0]
-        self.host, self.n = host, 0
+        m = _LOG_FOLDER.match(shown) if not host else None
+        near, dated = self.places.get(m.group(1) if m else "", ("", "")) if self.places and not host else ("", "")
+        self.host, self.n, self.guess = host or (self.same_host(near) if near else ""), 0, bool(near)
+        host = self.host
         self.clock = Clock(min(clock.latest, _epoch(mtime) or clock.latest), clock.shift)
+        self.year(fh, size if packed is None else 0, mtime, dated)
         status, reason, kind = READ, "", ""
         try:
             kind, status, reason = self.content(fh, head, shown, size, full)
@@ -619,6 +681,19 @@ class Reader:
         if self.full:
             status, reason = PART, "The limit of %d records for one case was reached." % MAX_ROWS
         self.listed(shown, host, size, "", kind or "unknown", status, self.n, reason)
+
+    def year(self, fh, size, mtime, dated):
+        """A system log names no year. Normally the last change of the file tells it. A copy of an old log was changed
+        when it was copied: then the logs beside it that write the year decide."""
+        if not dated or not size:
+            return
+        last = next((x for x in reversed(_ends(fh, size)[1].splitlines()) if _SYSLOG.match(x)), "")
+        t = self.clock.find(last)[0] if last else ""
+        if not t or abs(_seconds(t) - mtime) < 2 * 86400:
+            return
+        near = min(("%d%s" % (y, t[4:]) for y in range(int(dated[:4]) - 1, int(dated[:4]) + 2)), key=lambda x: abs(_seconds(x) - _seconds(dated)))
+        if near < t and abs(_seconds(near) - _seconds(dated)) < 60 * 86400:
+            self.clock = Clock(_epoch(_seconds(near) + 86400), self.clock.shift)
 
     def archive(self, fh, head, shown, size, host, clock, depth):
         """True when this was an archive and its files were read."""
@@ -1162,19 +1237,21 @@ class Reader:
             flow = flow_in(line)
             host = self.host
             m = re.match(r"(?:<\d+>)?(?:[A-Z][a-z]{2}\s+\d{1,2} [\d:]{8}|\d{4}-\d\d-\d\dT\S+) ([\w.\-]+) (?:([\w./@\-]+)(?:\(\w+\))?(?:\[\d+\])?:)?", line)
-            if m and not self.host:
+            if m and (not self.host or self.guess):
                 host = self.same_host(m.group(1))
             who = _WHO.search(line)
             src = None
+            web = self.logs.web_request(line) if '] "' in line else None
+            if web:
+                self.add("web request", line, t, pos="line %d" % (i + 1), flow={"src": _ip(web["c-ip"])} if _ip(web["c-ip"]) else None, host=host, sure=sure, label=web["cs-method"] + " " + web["sc-status"])
+                if self.hunt:
+                    self.hunt.web(dict(web, Computer=host, _time=t), "linux")
+                continue
             if not flow:
                 f = re.search(r"\bfrom[= ]\"?" + _IP, line)
                 p = re.search(r"\bport (\d+)", line)
                 src = {"src": f.group(1), "sport": int(p.group(1)) if p else 0} if f and _ip(f.group(1)) else None
             self.add("network" if flow else "log", line, t, who.group(1).rstrip(".") if who else "", "line %d" % (i + 1), flow or src, host, sure or bool(self.clock.shift), label=(m.group(2) or "") if m else "")
-            if self.hunt and '] "' in line:
-                f = self.logs.web_request(line)
-                if f:
-                    self.hunt.web(dict(f, Computer=host, _time=t), "linux")
             if hunt:
                 for kinds, f in self.logs.read_text([line], int((t or self.clock.latest)[:4])):
                     f["Computer"], f["_time"] = host, t
@@ -1493,6 +1570,35 @@ def _later(seconds):
     return "%d seconds" % seconds if seconds < 120 else "%d minutes" % (seconds // 60) if seconds < 7200 else "%d hours" % (seconds // 3600) if seconds < 172800 else "%d days" % (seconds // 86400)
 
 
+_UPLOADED = re.compile(r"(?i)(?:\"[A-Z]+ (?:https?://[^/ ]+)?|cs-uri-stem: )(/(?:[^/ ?\";]+/)*(?:uploads?|files|images?|img|media|attachments?|avatars?|tmp|temp)/(?:[^ ?\";]*/)?(?!index\.)[^/ ?\";]+\.(?:php\d?|phtml|phar|jspx?|aspx?|ashx|cgi|pl))(?=[ ?\";])")
+_SERVICES = r"(?:www-data|www|apache|httpd|nginx|tomcat\d*|wwwrun|nobody|mysql|postgres|redis|mongodb|jenkins|gitlab-www|elasticsearch|solr|ftp|daemon)"
+_SWITCHED = [re.compile(x) for x in (r"\bsu(?:\[\d+\])?: Successful su for (?P<new>\S+) by (?P<old>%s)\b" % _SERVICES, r"\bsu(?:\[\d+\])?: \(to (?P<new>\S+)\) (?P<old>%s) on " % _SERVICES,
+                                     r"\bsu(?:-l)?(?:\[\d+\])?: pam_unix\(su(?:-l)?:session\): session opened for user (?P<new>[\w.\-]+)(?:\(uid=\d+\))? by (?P<old>%s)\(uid=" % _SERVICES)]
+_LOOKUP = re.compile(r"(?i)\bquery(?:\[\w+\])?:? (?:\(\S+\): query: )?([\w\-.+/=*]{30,255})\b(?:.*? from " + _IP + r")?|\bQueryName: ([\w\-.+/=*]{30,255})")
+_LONG_NAMES = re.compile(r"(?i)\.(?:arpa|local|sophosxl\.net|mcafee\.com|avast\.com|avcdn\.net|cloudfront\.net|amazonaws\.com|akamai\w*\.net|akadns\.net|googlevideo\.com|spamhaus\.\w+|dnsbl\.\S+|trendmicro\.com|kaspersky\.com|office\.com|azure\.com|windows\.net|microsoft\.com)$")
+
+
+def _tunnels(db):
+    """Data hidden in the names of DNS questions: many long names, each asked once, below one domain."""
+    asked = {}
+    for rid, host, t, text in db.execute("SELECT id, host, time, text FROM records WHERE text LIKE '%query%' AND kind IN ('log', 'event', 'network', 'table row')"):
+        m = _LOOKUP.search(text)
+        name = m and (m.group(1) or m.group(3) or "").lower().strip(".")
+        if not name or name.count(".") < 2 or _LONG_NAMES.search(name):
+            continue
+        parts = name.split(".")
+        base = ".".join(parts[-3 if parts[-2] in ("co", "com", "org", "net", "gov", "ac", "edu", "or", "ne", "gob") and len(parts) > 3 else -2:])
+        r = asked.setdefault((m.group(2) or host, base), {"names": {}, "host": host, "first": t, "last": t, "ids": []})
+        r["names"][name[:-len(base) - 1]] = 1
+        r["first"], r["last"] = min(r["first"], t), max(r["last"], t)
+        if len(r["ids"]) < 20:
+            r["ids"].append(rid)
+    for (who, base), r in sorted(asked.items()):
+        size = sum(len(x) for x in r["names"])
+        if len(r["names"]) >= 20 and size >= 40 * len(r["names"]):
+            yield who, base, r, size
+
+
 def judge(db, owner, bad, unplaced=(), struck=()):
     """Findings from the records alone. `owner`: address -> computer. `bad`: address -> IDs of findings that name it.
     `unplaced`: collected computers whose own address is not in the evidence."""
@@ -1619,7 +1725,62 @@ def judge(db, owner, bad, unplaced=(), struck=()):
         add("TICKET", sid, host, "The account number of %s signed in under another name: %s" % (max(names, key=lambda n: len(names[n])), odd), "high" if mixed else "medium",
             "Account number: %s. Windows gives every account one name. A forged ticket (golden ticket) can carry any name. An account that was renamed looks the same." % sid,
             ["T1558.001"], "credential-access", t, [x[2] for n in names.values() for x in n[:5]])
-    # 10. Somebody who looks around: many different questions about the computer in a row
+    # 10. Who was behind an address that the VPN gave out
+    vpn = {}
+    for t, text in db.execute("SELECT time, text FROM records WHERE kind IN ('log', 'network') AND text LIKE '%pool returned IPv4=%' ORDER BY time"):
+        m = re.search(r"([\w.@\-]+)/%s:\d+ .*?pool returned IPv4=%s" % (_IP, _IP), text)
+        if m:
+            vpn.setdefault(m.group(3), []).append((t, m.group(1), m.group(2)))
+
+    def behind(ip, when):
+        got = [x for x in vpn.get(ip, ()) if x[0] <= when] or vpn.get(ip, ())[:1]
+        return " The VPN gave %s to the account %s, connected from %s, at %s UTC." % (ip, got[-1][1], got[-1][2], got[-1][0]) if got else ""
+    # 11. A program that runs out of a folder for uploaded files
+    shells = {}
+    for rid, host, t, src, text in db.execute("SELECT id, host, time, src, text FROM records WHERE kind = 'web request' AND (text LIKE '%.php%' OR text LIKE '%.phtml%' OR text LIKE '%.phar%' OR text LIKE '%.jsp%' OR text LIKE '%.asp%' OR text LIKE '%.ashx%' OR text LIKE '%.cgi%' OR text LIKE '%.pl%') ORDER BY time, id"):
+        m = _UPLOADED.search(text)
+        if m and re.search(r'" 2\d\d |sc-status: 2\d\d', text):
+            r = shells.setdefault((host, m.group(1)), {"n": 0, "first": t, "last": t, "ids": [], "src": {}})
+            r["n"], r["last"] = r["n"] + 1, t
+            r["ids"].append(rid)
+            r["src"][src] = 1
+    for (host, path), r in sorted(shells.items()):
+        ips = [x for x in r["src"] if x]
+        add("WEBSHELL", host + path, host, "A program in an upload folder of the website was run: %s" % path[-120:], "high",
+            "%d request(s) from %s, %s to %s UTC; the web server answered with success. Visitors put pictures and documents into such a folder, a program there is usually a web shell of an attacker. Some badly built websites do this on purpose.%s" % (
+                r["n"], ", ".join(ips[:5]) or "an unknown address", r["first"], r["last"], "".join(behind(x, r["first"]) for x in ips[:3])), ["T1505.003", "T1190"], "persistence", r["first"], r["ids"])
+    # 12. The account of a service becomes a person or root
+    turned = {}
+    for rid, host, t, text in db.execute("SELECT id, host, time, text FROM records WHERE kind = 'log' AND (text LIKE '% su[%' OR text LIKE '% su: %' OR text LIKE '%(su:%' OR text LIKE '%(su-l:%') ORDER BY time, id"):
+        m = next((m for m in (rx.search(text) for rx in _SWITCHED) if m), None)
+        if m and m.group("new") != m.group("old"):
+            turned.setdefault((host, m.group("old"), m.group("new")), []).append((t, rid))
+    for (host, old, new), rows in sorted(turned.items()):
+        add("SWITCH", host + old + new, host, "The service account %s became %s" % (old, new), "critical" if new == "root" else "high",
+            "Seen %d time(s), first %s UTC. %s runs a service and never signs in as somebody else. It does when an attacker controls the service and knows the password of %s." % (len(rows), rows[0][0], old, new),
+            ["T1548", "T1078.003"], "privilege-escalation", rows[0][0], [x[1] for x in rows])
+    # 13. Data hidden in DNS names
+    for who, base, r, size in _tunnels(db):
+        home = owner.get(who) or r["host"]
+        sample = max(r["names"], key=len)
+        add("DNS", who + base, home, "Data was probably hidden in DNS names below %s" % base, "high" if len(r["names"]) >= 100 or size >= 10000 else "medium",
+            "%s asked for %d different long names, together %s of text, %s to %s UTC. Example: %s.%s. Some security products and content networks also use long names." % (who or "This computer", len(r["names"]), size_text(size), r["first"], r["last"], sample[:120], base),
+            ["T1048.003", "T1071.004"], "exfiltration", r["first"], r["ids"])
+    # 14. Alarms of a network sensor (Suricata), one finding for each address that caused them
+    alarms = {}
+    for rid, host, t, src, dst, text in db.execute("SELECT id, host, time, src, dst, text FROM records WHERE kind = 'network' AND text LIKE '%event_type: alert%' ORDER BY time, id"):
+        name, level = re.search(r"\bsignature\W+([^;,}\"]+)", text), re.search(r"\bseverity\W+(\d)", text)
+        if name and level and level.group(1) == "1":
+            r = alarms.setdefault((host, src), {"n": 0, "first": t, "last": t, "ids": [], "what": {}, "to": {}})
+            r["n"], r["last"] = r["n"] + 1, t
+            r["ids"].append(rid)
+            r["what"][name.group(1).strip()] = r["what"].get(name.group(1).strip(), 0) + 1
+            r["to"][dst] = 1
+    for (host, src), r in sorted(alarms.items()):
+        add("IDS", host + src, host, "The network sensor raised %d serious alarm(s) about %s" % (r["n"], src), "medium",
+            "%d kind(s): %s. Towards %s. %s to %s UTC. An alarm shows an attempt, not that it worked.%s" % (len(r["what"]), "; ".join("%s (%d)" % x for x in sorted(r["what"].items(), key=lambda x: -x[1])[:8]), ", ".join(list(r["to"])[:5]), r["first"], r["last"], behind(src, r["first"])),
+            ["T1595.002"], "reconnaissance", r["first"], r["ids"])
+    # 15. Somebody who looks around: many different questions about the computer in a row
     for n, (host, user, a, b, asked, ids, lines) in enumerate(looked_around(db)):
         again = any(f["id"] == _number("LOOK", host + user) for f in out)
         add("LOOK", host + user + (str(n) if again else ""), host, "Somebody looked around: %d different questions about this computer in a row%s" % (len(asked), ", as " + user if user else ""), "medium",
@@ -1690,6 +1851,7 @@ def build(root, out, evidence, logs, sigma=True, shifts=None, say=lambda s: None
         rd.flush()
     if os.path.realpath(root) not in {os.path.realpath(f) for f in folders}:     # the case can be one collection: it was read already
         say("Reading other logs")
+        rd.places = log_folders(root, folders)
         rd.folder(root, root, "", Clock(latest), folders)
         rd.flush()
     db.executescript("CREATE INDEX t ON records(time); CREATE INDEX h ON records(host, kind); CREATE INDEX f ON records(file); CREATE INDEX p ON programs(host, pid); CREATE INDEX s ON sockets(host, pid);")

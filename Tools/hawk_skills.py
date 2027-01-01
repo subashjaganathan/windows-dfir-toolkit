@@ -588,6 +588,7 @@ def _verdict(g, stages, serious, hosts):
         name += " with data theft"
     elif "collection" in stages and techs & {"T1005", "T1119", "T1560"} and name not in ("Data theft", "Ransomware attack"):
         name += " and gathers files"
+    ways = [w for w in ways if not (w == "an attack on a web server" and name.startswith("Break-in through a web server"))]
     if ways:
         name += ", started by " + " and ".join(ways[:2])
     kinds = {r["f"]["source"] for r in serious}

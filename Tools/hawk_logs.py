@@ -537,6 +537,9 @@ def read_audit(lines):
             for w in whole():
                 yield w
             group, gid = {}, number
+        if kind == "USER_CMD" and f.get("cmd"):
+            f.pop("msg", None)
+            yield "process_creation", {"CommandLine": f["cmd"], "Image": f["cmd"].split(" ")[0], "User": "root", "LogonId": f.get("auid", ""), "CurrentDirectory": f.get("cwd", ""), "_time": f["_time"], "Computer": f.get("node", "")}
         if kind == "PATH":
             group.setdefault("PATHS", []).append(f)
         elif kind == "EXECVE" and "EXECVE" in group:
