@@ -2,6 +2,8 @@
 
 ## v1.0 - deleted files, original evidence and a collection report
 
+- A .NET program is no longer reported for the memory that the .NET runtime always prepares for running code. An injected program is
+  still found. Addresses in memory findings are written in hex.
 - **More public rules.** 155 rules of two other free projects for domain controllers, servers and Linux, and 90 rules for web
   server logs (Apache, nginx and IIS). An attack that the web server refused is only a low hit.
 - The attack story also works for cases that hold only logs. Matches of attack rules join the story near a serious finding, and

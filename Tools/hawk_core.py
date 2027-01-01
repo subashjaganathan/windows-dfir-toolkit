@@ -405,6 +405,10 @@ def _num(v):
         return -1
 
 
+# Memory that the .NET runtime of Windows always prepares for running code: two kinds of heap, its loader table, its jump stubs.
+_DOTNET = re.compile(r"[0-9a-f]{32}(eeffeeff|eeddeedd)|d8f{14}08|0{16}[0-9a-f]{8}0{8}[0-9a-f]{8}49c7c2[0-9a-f]{8}48b8[0-9a-f]{16}ffe0")
+
+
 def _load_memory(path, doc):
     """Findings from saved Volatility 3 results. Fixed rules; nothing is run."""
     case = _new_case(MEMORY, path)
@@ -493,12 +497,12 @@ def _load_memory(path, doc):
         name = str(rows[0].get("Process") or "")
         dump = lambda r: re.sub(r"\s", "", str(r.get("Hexdump") or ""))[:8].lower()
         program = [r for r in rows if "MZ" in str(r.get("Notes") or "") or dump(r).startswith(("4d5a", "7f454c46"))]
-        where = ", ".join("%s %s" % (r.get("Start VPN") or r.get("Start"), r.get("Protection")) for r in rows[:6])
+        where = ", ".join("%s %s" % ("0x%x" % _num(r["Start VPN"]) if r.get("Start VPN") else r.get("Start"), r.get("Protection")) for r in rows[:6])
         when = procs.get(pid, {}).get("start", "")
         if program:
             add("MEM-INJECT", "A whole program is hidden inside the memory of %s (PID %d)" % (name, pid), "high",
                 "%d area(s) that can be written and run start like a program file: %s" % (len(program), where), ["T1055"], when)
-        elif rx("jit", name):
+        elif rx("jit", name) or windows and all(_DOTNET.match(re.sub(r"\s", "", str(r.get("Hexdump") or "")).lower()) for r in rows):
             quiet.append("%s (PID %d)" % (name, pid))
         else:
             add("MEM-INJECT", "%s (PID %d) has memory that can be written and run" % (name, pid), "medium",
