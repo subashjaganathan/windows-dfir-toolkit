@@ -93,7 +93,7 @@ try {
     Assert 'this computer: limit respected' ($a.SizeMB -le 205) "($($a.SizeMB) MB)"
     $list = @(Import-Csv "$work\raw\$($a.FileList)" -Delimiter "`t")
     Assert 'every file that was not copied has a reason' ($list.Count -gt 5 -and -not ($list | Where-Object { -not $_.SavedAs -and -not $_.Error }))
-    Assert 'no mail store or saved password copied' (-not ($list | Where-Object { $_.SavedAs -match '\.(ost|pst)$|Login Data|\\config\\(SAM|SECURITY)|\\Protect\\|\\Credentials\\|\\Vault\\' }))
+    Assert 'no mail store or saved password copied' (-not ($list | Where-Object { $_.SavedAs -match '\.(ost|pst)$|Login Data|\\config\\(SAM|SECURITY)|\\Protect\\|\\Credentials\\|\\Vault\\|\.credentials\.json$|\\\.codex\\auth\.json$|\.claude\.json$' }))
 } catch { Assert 'the test ran to its end' $false "$_" }
 finally {
     $env:DFIR_OUTPUT, $env:DFIR_RECOVER, $env:DFIR_RAW_MAXGB = $old

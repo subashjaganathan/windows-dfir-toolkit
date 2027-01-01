@@ -125,7 +125,8 @@ if ($env:DFIR_COPY_SEARCH -eq '1') { $Plan += @{ N = 'Search index'; P = "$Data\
 # Places that hold passwords or keys, also when a wider path covers them.
 $SecretPaths = @("$Win\System32\config\SAM*", "$Win\System32\config\SECURITY*", "$Win\System32\config\RegBack\SAM*", "$Win\System32\config\RegBack\SECURITY*", 'Windows.old\Windows\System32\config\SAM*', 'Windows.old\Windows\System32\config\SECURITY*',
     '**\AppData\*\Microsoft\Credentials\**', '**\AppData\*\Microsoft\Vault\**', '**\AppData\*\Microsoft\Protect\**', '**\AppData\*\Microsoft\Crypto\**', '**\AppData\*\Microsoft\Ngc\**', '**\Microsoft\SystemCertificates\*\Keys\**', "$Data\Microsoft\Crypto\**", "$Data\Microsoft\Vault\**", "$Win\System32\Microsoft\Protect\**", "$Win\NTDS\ntds.dit",
-    '**\Login Data*', '**\Web Data*', '**\logins*.json', '**\key3.db*', '**\key4.db*', '**\*.kdbx', '**\*.pfx', '**\*.p12', '**\*.ppk', '**\id_rsa', '**\id_ed25519', '**\id_ecdsa', '**\.git-credentials')
+    '**\Login Data*', '**\Web Data*', '**\logins*.json', '**\key3.db*', '**\key4.db*', '**\*.kdbx', '**\*.pfx', '**\*.p12', '**\*.ppk', '**\id_rsa', '**\id_ed25519', '**\id_ecdsa', '**\.git-credentials',
+    '**\.credentials.json', '**\oauth_creds.json', '**\.codex\auth.json', '**\.claude.json', '**\claude_desktop_config.json', '**\mcp_config.json', '**\mcp.json', '**\.mcp.json', '**\.claude\settings*.json', '**\.gemini\settings*.json', '**\.codex\config.toml')
 
 # -- The path list ----------------------------------------------------------------------------------
 # Status: Collected, Partly, Failed, LeftOut (secret, only listed), TooLarge, Empty, NotHere,

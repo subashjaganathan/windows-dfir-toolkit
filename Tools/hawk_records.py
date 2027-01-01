@@ -28,6 +28,7 @@ import time
 import zipfile
 import zlib
 
+ai = None                               # the hawk_ai module, set by hawk_core
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_TEXT = 2000                         # characters kept of one record
 MAX_MEMBER = 512 * 1024 * 1024          # one file inside an archive
@@ -428,7 +429,7 @@ def read_utmp(data):
 
 # ---- what a file is ----------------------------------------------------------------
 
-_SECRET = re.compile(r"(?i)(^|[\\/])(g?shadow-?|sam|security|id_(rsa|dsa|ecdsa|ed25519)|login data( .*|-journal)?|key[34]\.db|logins\.json|cookies(\.sqlite|\.db|-journal)?|ntds\.dit|.*\.(pem|key|pfx|p12|kdbx|ppk))$")
+_SECRET = re.compile(r"(?i)(^|[\\/])(g?shadow-?|sam|security|id_(rsa|dsa|ecdsa|ed25519)|login data( .*|-journal)?|key[34]\.db|logins\.json|\.credentials\.json|oauth_creds\.json|cookies(\.sqlite|\.db|-journal)?|ntds\.dit|.*\.(pem|key|pfx|p12|kdbx|ppk))$|\.codex[\\/]auth\.json$")
 _HISTORY = re.compile(r"(?i)(\.|_)(bash|zsh|sh|ash|python|mysql|psql|sqlite|node_repl|lesshst)_?hist(ory)?$|fish_history$|(consolehost|ps)_?history.*\.txt$|(^|[\\/_.])history$")
 _LOGNAME = re.compile(r"(?i)\.(log|err|out|trace)([.\-]\d+)*$|log\.txt$|[\\/]log[\\/]|(^|[\\/_])(auth|secure|syslog|messages|cron|maillog|daemon|kern|dmesg|user|debug|boot)[^\\/]*$")
 _LINES = re.compile(r"(?i)crontab|[\\/]cron[^\\/]*[\\/]|[\\/]spool[\\/]cron|authorized_keys|known_hosts|sudoers|ld\.so\.preload|[\\/](passwd|group|hosts|fstab|resolv\.conf|environment|rc\.local|sshd?_config|profile|bashrc)$"
@@ -801,6 +802,8 @@ class Reader:
             return self.key_times(io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="\n"))
         if head.lstrip()[:1] == b"{" and self.logs and self.logs.is_export(fh):
             return self.evtx(fh, True)
+        if ai.kind(shown):
+            return self.assistant(ai.kind(shown), fh, code, shown)
         if name.endswith((".json", ".jsonl", ".ndjson")) or head.lstrip()[:1] in (b"{", b"["):
             try:
                 return self.json(fh, code, size, name)
@@ -1044,6 +1047,35 @@ class Reader:
             self.table_row(single, "header", what)
         return ("collected: " + what) if what else "JSON", READ, ""
 
+    def assistant(self, what, fh, code, shown):
+        """A file of an AI assistant. The label of a record says what is wrong with it: "danger", "setup" or "orders", with the kind behind it."""
+        name, user = ai.who(shown), ai.owner(shown)
+        if what == "session":
+            acts, closed = ai.session(io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="\n"))
+            words = {"command": "ran a command", "file": "wrote a file", "web": "read from the internet", "tool": "used the tool"}
+            for a in acts:
+                bad = ai.danger(a["text"]) if a["what"] == "command" else None
+                t = self.clock.value(a["time"])
+                self.add("AI assistant", "%s %s%s: %s%s" % (name, words[a["what"]], "" if a["done"] else " (refused by the user)", ai._mask(a["text"]), " (in %s)" % a["cwd"] if a["cwd"] else ""), t, user, a["pos"],
+                         label="danger:" + bad["code"] if bad and a["done"] else "")
+                for kind, says in a["hidden"]:
+                    if kind == "invisible" or a["what"] in ("web", "tool"):
+                        self.add("AI assistant", "%s was given a text with hidden orders by: %s. %s" % (name, a["text"][:300], says), t, user, a["pos"], label="orders:" + kind)
+            return "protocol of an AI assistant", READ, "Only what the assistant did is in the timeline. %s entries of the conversation stay closed: they are private." % format(closed, ",")
+        text = fh.read(MAX_MEMBER).decode(code, "replace")
+        t = self.clock.latest
+        if what == "orders":
+            self.add("AI assistant", "Rules for %s: %s" % (name, " ".join(text.split())[:600]), pos="file", user=user)
+            for kind, says in ai.hidden(text):
+                self.add("AI assistant", "Hidden orders for %s in %s. %s" % (name, shown.rsplit("/", 1)[-1], says), t, user, "file", sure=False, label="orders:" + kind)
+            bad = ai.danger(text)
+            if bad and bad["level"] == "critical":
+                self.add("AI assistant", "Rules for %s in %s name a command that %s" % (name, shown.rsplit("/", 1)[-1], bad["words"]), t, user, "file", sure=False, label="orders:" + bad["code"])
+            return "rules for an AI assistant", READ, ""
+        for s in ai.settings(text, shown):
+            self.add("AI assistant", "%s, %s: %s" % (name, s["what"], s["text"]), "", user, "file", label="setup:" + s["problems"][0][0] if s["problems"] else "")
+        return "settings of an AI assistant", READ, "Values of keys are not shown."
+
     def table_row(self, r, pos, what):
         if not isinstance(r, dict):
             if r not in (None, ""):
@@ -1260,6 +1292,8 @@ class Reader:
 
     def looks_like_table(self, first):
         """A header with names, and rows with the same number of columns."""
+        if _SYSLOG.match(first[0]):                             # a dated line is an entry, no header
+            return False
         for sep in (",", "\t", ";", "|"):
             n = first[0].count(sep)
             if n >= 2 and len(first) > 1 and not re.search(r"\d{4}-\d\d-\d\d|\d+\.\d+\.\d+\.\d+", first[0]):
@@ -1780,7 +1814,50 @@ def judge(db, owner, bad, unplaced=(), struck=()):
         add("IDS", host + src, host, "The network sensor raised %d serious alarm(s) about %s" % (r["n"], src), "medium",
             "%d kind(s): %s. Towards %s. %s to %s UTC. An alarm shows an attempt, not that it worked.%s" % (len(r["what"]), "; ".join("%s (%d)" % x for x in sorted(r["what"].items(), key=lambda x: -x[1])[:8]), ", ".join(list(r["to"])[:5]), r["first"], r["last"], behind(src, r["first"])),
             ["T1595.002"], "reconnaissance", r["first"], r["ids"])
-    # 15. Somebody who looks around: many different questions about the computer in a row
+    # 15. AI assistants: dangerous commands, extra tools that are not what they seem, hidden orders
+    acts = {}
+    for rid, host, t, user, label, text, path in db.execute("SELECT r.id, r.host, r.time, r.user, r.label, r.text, f.path FROM records r LEFT JOIN files f ON f.id = r.file WHERE r.kind = 'AI assistant' AND r.label != '' ORDER BY r.time, r.id"):
+        acts.setdefault((host, user) + tuple(label.split(":", 1)), []).append((t, rid, text, path or ""))
+    for (host, user, what, kind), rows in sorted(acts.items()):
+        t, ids, by = rows[0][0], [r[1] for r in rows], " of " + user if user else ""
+        shown = " ".join(dict.fromkeys(r[2][:400] for r in rows[:3]))
+        where = ", ".join(dict.fromkeys(r[3] for r in rows[:5]))
+        if what == "danger":
+            d = next(x for x in ai.DANGER if x[1] == kind)
+            add("AIRUN", host + user + kind, host, "An AI assistant%s %s" % (by, d[2]), d[3], "%d time(s), first %s UTC. %s. Ask the person whether they wanted this, and read what the assistant was given just before. %s" % (len(rows), t or "at an unknown time", shown, ai.atlas(d[5])),
+                d[4], {"theft": "exfiltration", "shell": "command-and-control"}.get(kind, "execution"), t, ids)
+        elif what == "setup":
+            p = next((p for r in rows for p in ai.check(r[2].split(": ", 2)[-1], "An AI assistant%s uses an extra tool or command" % by) if p[0] == kind), None)
+            if p:
+                add("AISET", host + user + kind, host, p[1], p[2], "%s. File: %s. The assistant starts it by itself and gives it the rights of the person. %s %s" % (shown, where, ai.atlas(p[4]), ai.atlas("AML.T0081")), p[3], "persistence", "", ids)
+        else:
+            level = "high" if kind in ("invisible", "theft", "shell") else "medium"
+            words = {"invisible": "in letters that no screen shows", "blanks": "behind characters without width", "turned": "behind turned writing", "override": "that the person should not hear of"}.get(kind, "to do harm")
+            add("AITEXT", host + user + kind, host, "Somebody gave an AI assistant%s orders %s" % (by, words), level,
+                "%s. Where: %s. %s%s" % (shown, where, ai.atlas("AML.T0051.001"), " " + ai.atlas("AML.T0068") if kind in ("invisible", "blanks", "turned") else ""), ["T1698"] + (["T1027"] if kind in ("invisible", "blanks", "turned") else []), "execution", t, ids)
+    # 16. New accounts and keys close to a serious event. Alone they are daily work of an administrator.
+    serious = {}
+    for f in out:
+        if f["time"] and f["severity"] in ("high", "critical"):
+            serious.setdefault(f["host"], []).append((_seconds(f["time"]), f))
+
+    def near(host, t):
+        got = sorted((abs(_seconds(t) - s), f["id"], f) for s, f in serious.get(host, ()) if abs(_seconds(t) - s) < 86400) if t else []
+        return got[0][2] if got else None
+    made = {}
+    for rid, host, t, text in db.execute("SELECT id, host, time, text FROM records WHERE kind IN ('log', 'collected') AND (text LIKE '%new user: name=%' OR text LIKE '%SSH authorized_keys for %') ORDER BY kind DESC, time, id"):
+        m = re.search(r"new user: name=([\w.@$\-]+), UID=(\d+).*?shell=([^,\s]*)", text)
+        k = re.search(r"SSH authorized_keys for ([\w.@\-]+): (\d+) key", text)
+        if m and int(m.group(2)) >= 1000 and not m.group(3).endswith(("nologin", "false")) or k:
+            made.setdefault((host, "account" if m else "keys", (m or k).group(1)), (t, rid))
+    for (host, what, who), (t, rid) in sorted(made.items()):
+        f = near(host, t)
+        if f and what == "account":
+            add("NEWUSER", host + who, host, "The account %s was created close to other signs of an attack" % who, "medium", "Created %s UTC. Within one day of it: %s (%s). Ask who created it." % (t, f["title"], f["id"]), ["T1136.001"], "persistence", t, [rid])
+        elif f:
+            add("KEYS", host + who, host, "The SSH keys of %s were changed close to other signs of an attack" % who, "medium", "The key file was last changed %s UTC. Within one day of it: %s (%s). Every key in it opens the account without a password: check each one." % (t, f["title"], f["id"]),
+                ["T1098.004"], "persistence", t, [rid])
+    # 17. Somebody who looks around: many different questions about the computer in a row
     for n, (host, user, a, b, asked, ids, lines) in enumerate(looked_around(db)):
         again = any(f["id"] == _number("LOOK", host + user) for f in out)
         add("LOOK", host + user + (str(n) if again else ""), host, "Somebody looked around: %d different questions about this computer in a row%s" % (len(asked), ", as " + user if user else ""), "medium",

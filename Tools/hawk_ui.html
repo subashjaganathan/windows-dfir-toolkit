@@ -114,6 +114,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border:1p
 <svg data-n="guides" viewBox="0 0 20 20"><path d="M10 5c-2-1.500-4.500-1.700-7-1.500v11.500c2.500-.2 5 0 7 1.500 2-1.500 4.500-1.700 7-1.500V3.500c-2.500-.2-5 0-7 1.500zM10 5v11.500"/></svg>
 <svg data-n="actions" viewBox="0 0 20 20"><path d="M3 5l1.500 1.500L7 4M3 10.500L4.500 12 7 9.500M3 16l1.500 1.500L7 15M10 5.500h7M10 11h7M10 16.500h7"/></svg>
 <svg data-n="timeline" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6v4.200l2.800 1.800"/></svg>
+<svg data-n="coverage" viewBox="0 0 20 20"><path d="M1.500 10C4 5.500 7 4 10 4s6 1.500 8.500 6C16 14.500 13 16 10 16s-6-1.500-8.500-6zM10 7.500a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5z"/></svg>
 <svg data-n="attack" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM3 8h14M7.700 4v12M12.300 4v12"/></svg>
 <svg data-n="computers" viewBox="0 0 20 20"><path d="M2.500 4h15v9.500h-15zM7 17h6M10 13.500V17"/></svg>
 <svg data-n="records" viewBox="0 0 20 20"><path d="M8.700 14.500a5.800 5.800 0 1 0 0-11.600 5.800 5.800 0 0 0 0 11.600zM13 13l4.300 4.300"/></svg>
@@ -204,7 +205,7 @@ function table(cols, rows, { sort = null, up = false, open = null, limit = 100, 
 }
 
 // ---- frame -------------------------------------------------------------
-const MENU = [["", ["overview", "Overview"]], ["Investigate", ["story", "Attack story"], ["guides", "Guides"], ["findings", "Findings"], ["timeline", "Timeline"], ["attack", "MITRE ATT&CK"], ["computers", "Computers"], ["records", "Search records"], ["programs", "Program tree"], ["marks", "Marks"], ["indicators", "Indicator check"], ["evidence", "Evidence files"]],
+const MENU = [["", ["overview", "Overview"]], ["Investigate", ["story", "Attack story"], ["guides", "Guides"], ["findings", "Findings"], ["timeline", "Timeline"], ["attack", "MITRE ATT&CK"], ["coverage", "What can be seen"], ["computers", "Computers"], ["records", "Search records"], ["programs", "Program tree"], ["marks", "Marks"], ["indicators", "Indicator check"], ["evidence", "Evidence files"]],
   ["Report", ["result", "Case result"], ["actions", "Action list"], ["reports", "Reports"]], ["Tools", ["scan", "Scan files"], ["compare", "Compare"], ["collect", "Collect evidence"]]];
 function frame(now) {
   rail.replaceChildren(...MENU.flatMap(([title, ...items]) => [title ? h("h2", null, title) : null, ...items.map(([id, name]) => h("a", { href: "#" + id, "aria-current": id === now ? "page" : null }, icon(id), name,
@@ -231,7 +232,7 @@ async function load() {
   [state, rev] = await Promise.all([call("cases"), call("review")]);
   for (const f of rev.rows) f.uid = f.case + "|" + f.id;
 }
-const VIEWS = { overview, story: storyView, guides: () => guidesView(location.hash.slice(1).split("/")[1] || ""), actions: actionsView, findings: () => findingsView(), timeline: timelineView, attack: attackView, computers: computersView, records: recordsView, programs: programsView, marks: marksView, indicators: indicatorsView, evidence: evidenceView, result: () => resultView(false), draft: () => resultView(true), reports: reportsView, scan: scanView, compare: compareView, collect: () => collectView(), own: ownView };
+const VIEWS = { overview, story: storyView, guides: () => guidesView(location.hash.slice(1).split("/")[1] || ""), actions: actionsView, findings: () => findingsView(), timeline: timelineView, attack: attackView, coverage: coverageView, computers: computersView, records: recordsView, programs: programsView, marks: marksView, indicators: indicatorsView, evidence: evidenceView, result: () => resultView(false), draft: () => resultView(true), reports: reportsView, scan: scanView, compare: compareView, collect: () => collectView(), own: ownView };
 async function route() {
   const [name, id] = location.hash.slice(1).split("/"); shut(); const mine = ++turn;
   const slow = setTimeout(() => mine === turn && show(h("p", { class: "mut" }, "Loading…")), 700);
@@ -417,6 +418,16 @@ function attackView() {
   show(head("MITRE ATT&CK", "The techniques behind the findings, by stage of an attack. Select one to see its findings."),
     h("section", { class: "panel" }, cols.length ? h("div", { class: "scroll" }, h("div", { class: "matrix" }, cols)) : none("No finding belongs to a technique yet."), h("div", { class: "pad key" }, SEV.slice(0, 4).map(s => h("span", { class: s }, cap(s))))),
     empty.length ? h("p", { class: "mut" }, `Nothing was found for: ${empty.join(", ")}. That does not mean that nothing happened there.`) : null);
+}
+function coverageView() {
+  const c = rev.coverage, words = k => [["w", "Windows"], ["l", "Linux"], ["m", "Scanner"]].filter(([x]) => k.includes(x)).map(([, n]) => n).join(", "), all = c.have.length + c.blind.length;
+  const hit = new Set(rev.rows.filter(f => f.state !== "rejected").flatMap(f => f.tech.map(t => t.id.slice(0, 5)))), n = k => c.have.filter(x => x[3].includes(k)).length;
+  const cols = rev.stages.map(([id, label]) => { const rows = c.have.filter(x => x[2].includes(id)); return rows.length ? h("div", null, h("h3", null, label, h("span", null, many(rows.length, "technique"))), rows.map(x => h("div", { class: "tech " + (hit.has(x[0]) ? "high" : "low") }, h("b", null, x[0]), x[1], h("div", { class: "small" }, words(x[3]))))) : null; }).filter(Boolean);
+  show(head("What can be seen", "The attack techniques that these tools look for, and the ones that leave no trace on a computer."),
+    h("p", null, h("b", null, `${c.have.length} of ${all} techniques of MITRE ATT&CK have at least one check`), ` (Windows ${n("w")}, Linux ${n("l")}, malware scanner ${n("m")}). A check means that the tools look for it. It does not mean that every way to do it is found.`),
+    panel("Without a check, and why", table([["Technique", x => h("b", { class: "mono" }, x[0]), x => x[0], "fit"], ["Name", x => x[1]], ["Why", x => x[2]]], c.blind)),
+    panel("Attacks on and with AI (MITRE ATLAS)", table([["Technique", x => h("b", { class: "mono" }, x[0]), x => x[0], "fit"], ["Name", x => x[1]], ["Check", x => ({ yes: "Yes", partly: "In part", no: "No" })[x[2]], null, "fit"], ["What the tools look at", x => x[3]]], c.atlas)),
+    h("section", { class: "panel" }, h("div", { class: "scroll" }, h("div", { class: "matrix" }, cols)), h("div", { class: "pad key" }, h("span", { class: "high" }, "Found in this case"), h("span", { class: "low" }, "Has a check"))));
 }
 function computersView() {
   const pcs = state.cases.filter(c => !isScan(c)), miss = state.dashboard.missing;

@@ -14,6 +14,18 @@
 - New checks: a program that runs from an upload folder of a website, a service account that becomes a person or root, data hidden
   in DNS names, and serious alarms of a Suricata sensor. An address given out by OpenVPN is shown with the account behind it.
 - Commands run with sudo are also read from the audit log.
+- 65 new rules for ATT&CK techniques that had no check: wiped disks, changed firmware, safe mode, cloud, container and virtual
+  machine commands, forged sign-in tokens, secrets of one-time codes, and more.
+- A system program that was copied to a hidden or temporary folder under another name is reported. Files that are exactly as their
+  Debian package installed them are no longer checked for malware.
+- New accounts and changed SSH keys are shown when they are close to a serious event.
+- The attack story also uses the start time of programs and the change time of files near a serious event.
+- Linux: the step that copies suspicious programs asks the package system once instead of once for each file.
+- AI assistants: the protocols of Claude Code and Codex, the settings and the rule files of common assistants are read. Reported are
+  dangerous commands, extra tools that start from odd places, hidden orders, and letters that no screen shows. The conversation itself
+  stays closed. Findings name the technique of MITRE ATLAS.
+- New page and command `coverage`: which attack techniques the tools look for, and which ones leave no trace on a computer, with the reason.
+- Sign-in files of AI assistants are only listed, like other passwords. Their settings are copied with all keys blanked.
 - Large logs are read about twice as fast.
 - Reports from large cases are ready in seconds, and each rule match shows the exact event behind it.
 - A draft report calls a rule match "likely", not "confirmed", until a person has approved it. Computer accounts are no longer

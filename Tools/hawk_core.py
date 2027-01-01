@@ -78,6 +78,8 @@ def _module(name):
         except (OSError, SyntaxError) as exc:
             raise HawkError("Tools/%s.py is missing or damaged. Copy the whole tool again. (%s)" % (name, exc))
         _MODULES[name] = mod
+        if name == "hawk_records":
+            mod.ai = _module("hawk_ai")
     return _MODULES[name]
 
 
@@ -2734,7 +2736,9 @@ class UiServer:
                          f.get("could_be") or (TACTICS[f["tactic"]]["could_be"] if f["tactic"] else ""), "state": state, "decision": f.get("decision") or {},
                          "tactic": TACTICS[f["tactic"]]["label"] if f["tactic"] else "", "next": steps_for(f)[:5], "seen": bool(f.get("time_kind")),
                          "tech": [{"id": t, "name": KNOW["techniques"].get(t, [""])[0]} for t in f["techniques"]]})
-        return {"rows": rows[:2000], "more": max(0, len(rows) - 2000), "tactics": [TACTICS[t]["label"] for t in TACTIC_ORDER], "hosts": sorted({c["host"] for c in cases.values() if c["host"] and c["tool"] != "Hawk Malware Scan"}),
+        names = KNOW["techniques"]
+        seen = {"have": [[t, names[t][0], names[t][1], k] for t, k in KNOW["coverage"].items()], "blind": [[t, names[t][0], why] for t, why in KNOW["blind"].items()], "atlas": [[t] + v for t, v in KNOW["atlas"].items()]}
+        return {"rows": rows[:2000], "more": max(0, len(rows) - 2000), "coverage": seen, "stages": [[t, TACTICS[t]["label"]] for t in TACTIC_ORDER], "tactics": [TACTICS[t]["label"] for t in TACTIC_ORDER], "hosts": sorted({c["host"] for c in cases.values() if c["host"] and c["tool"] != "Hawk Malware Scan"}),
                 "read": {k: self.doc[k] for k in ("read_at", "files", "records")} if self.doc else None}
 
     def listing(self):
@@ -3394,6 +3398,8 @@ def build_parser(prog="hawk"):
     s = sub.add_parser("score", help="which computer to look at first, with every reason")
     s.add_argument("root")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("coverage", help="which attack techniques these tools look for, and which ones no tool can see on a computer")
+    s.add_argument("--open", action="store_true", help="only the techniques without a check, with the reason")
     s = sub.add_parser("names", help="real names behind the labels (HOST-1, USER-2) that an AI assistant used")
     s.add_argument("root")
     s.add_argument("text", nargs="?", default="", help="a text file with an answer of the assistant: show it with the real names")
@@ -3533,6 +3539,26 @@ def check_logs(paths, out, least="low", case="", say=lambda s: None):
     return done
 
 
+def _print_coverage(only_open=False):
+    have, blind, atlas = KNOW["coverage"], KNOW["blind"], KNOW["atlas"]
+    print("MITRE ATT&CK: %d of %d techniques have at least one check (Windows %d, Linux %d, malware scanner %d)." % (
+        len(have), len(have) + len(blind), *[sum(k in v for v in have.values()) for k in "wlm"]))
+    print("A check means that the tools look for the technique. It does not mean that every way to do it is found.")
+    if not only_open:
+        for t in TACTICS.values():
+            rows = [x for x in have if t["id"] in KNOW["techniques"][x][1]]
+            print("\n%s (%d)" % (t["label"], len(rows)))
+            for x in rows:
+                print("  %s  %-52s %s" % (x, KNOW["techniques"][x][0][:52], ", ".join(n for k, n in (("w", "Windows"), ("l", "Linux"), ("m", "scanner")) if k in have[x])))
+    print("\nWithout a check (%d)" % len(blind))
+    for x, why in blind.items():
+        print("  %s  %-46s %s" % (x, KNOW["techniques"][x][0][:46], why))
+    print("\nAttacks on and with AI, MITRE ATLAS (only the techniques that can leave traces on a computer)")
+    for x, (name, state, how) in atlas.items():
+        if not only_open or state != "yes":
+            print("  %-14s %-46s %-7s %s" % (x, name[:46], state, how))
+
+
 def main(argv=None, prog="hawk", server=McpServer, scan=None):
     args = build_parser(prog).parse_args(argv)
     for stream in (sys.stdout, sys.stderr):              # old Windows consoles
@@ -3568,6 +3594,9 @@ def main(argv=None, prog="hawk", server=McpServer, scan=None):
                 raise HawkError("Not a folder: %s" % args.root)
             got = _manual_tools().make(os.path.realpath(args.root), args.output, lambda t: sys.stderr.write(t + "\n"))
             print("%d tables, a timeline with %d rows, %d original files (%d unpacked).\nOpen: %s" % (got["tables"], got["rows"], got["originals"], got["unpacked"], os.path.join(got["folder"], "START-HERE.html")))
+            return 0
+        if args.cmd == "coverage":
+            _print_coverage(args.open)
             return 0
         if args.cmd == "names":
             names = labels_of(os.path.realpath(args.root))

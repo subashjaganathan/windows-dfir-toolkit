@@ -24,6 +24,7 @@ core = records = case = None            # hawk_core, hawk_records, hawk_case: se
 SCANS = "scans.json"                    # in the case folder: results by SHA-256, so a file is scanned once
 MAX_FILE = 64 << 20
 MAX_FILES = 1500
+MAX_SHARED = 4 << 20
 FILE_SECONDS = 90
 _COPY = re.compile(r"(?i)(^|/)(SuspectFiles_[^/]*/[^/]+\.suspect|DeletedFiles_[^/]*/.+\.deleted|LiveFiles_[^/]*/deleted/[^/]+\.deleted)$")
 _SCRIPT = re.compile(r"(?i)\.(ps1|psm1|vbs|vbe|js|jse|wsf|hta|bat|cmd|sh|php\d?|phtml|jspx?|aspx?|ashx|cgi|pl|py)$")
@@ -109,6 +110,17 @@ class Worker:
         self.proc = None
 
 
+def _utc(stamp):
+    """2027-01-01 07:35:05.37 -0500 as UTC."""
+    return records.Clock().find(re.sub(r"(:\d\d)[.,]\d+ ", r"\1 ", str(stamp or "")))[0]
+
+
+def _set_back(modified, changed):
+    """The day a file claims to be from, when its content date lies more than 30 days before the file was put there."""
+    a, b = _utc(modified), _utc(changed)
+    return a[:10] if a and b and records._seconds(b) - records._seconds(a) > 30 * 86400 else ""
+
+
 def _origins(folder):
     """Copy -> what the collector wrote about it: original path, reasons, signature."""
     out = {}
@@ -144,13 +156,13 @@ def _origins(folder):
                 for r in csv.DictReader(fh, delimiter="\t", quoting=csv.QUOTE_NONE):
                     if r.get("saved_as") and r.get("path"):
                         out[r["saved_as"]] = {"path": r["path"], "why": (r.get("why") or "").split("+"), "signature": {"changed": "differs from its package", "unowned": "belongs to no package"}.get(r.get("package"), ""),
-                                              "source": "", "time": r.get("modified") or ""}
+                                              "source": "", "time": _utc(r.get("changed") or r.get("modified")), "set_back": _set_back(r.get("modified"), r.get("changed"))}
     return out
 
 
 def _inside(shown):
     """The path a file had on its computer, when an archive kept it."""
-    m = re.search(r"(?i)raw_files_[^/!]*\.tar\.gz!(.+)$", shown)
+    m = re.search(r"(?i)(?:raw|path)_files_[^/!]*\.tar\.gz!(.+)$", shown)
     return "/" + m.group(1).lstrip("./") if m else ""
 
 
@@ -162,8 +174,10 @@ def wanted(files):
     out = []
     for f in files:
         path, size = f["path"], f["size"] or 0
-        if not 0 < size <= MAX_FILE or f["reason"].startswith("The sealed copy") or f["kind"] in ("passwords or keys", "checksum list", "result of the tool"):
+        if not 0 < size <= MAX_FILE or f["reason"].startswith("The sealed copy") or f["kind"] in ("passwords or keys", "checksum list", "result of the tool", "rules for an AI assistant", "settings of an AI assistant", "protocol of an AI assistant"):
             continue
+        if f["kind"] == "other binary file" and size > MAX_SHARED and "_memfd_" in path:
+            continue                                            # shared memory of sound and graphics services, no program
         if _COPY.search(path):
             rank = 0 if "SuspectFiles_" in path or "LiveFiles_" in path else 2
         elif _GIVEN.search(path) and f["kind"] != "log":      # a person put these files into a folder for suspicious files
@@ -213,6 +227,48 @@ def _contents(root, files):
             yield f, None
 
 
+_SUMS = re.compile(r"(?i)/raw_files_[^/!]*\.tar\.gz!(?:\./)?var/lib/dpkg/info/[^/]+\.md5sums$")
+_ODD_PLACE = re.compile(r"^/(?:tmp|var/tmp|dev/shm|run/shm)/|/\.[^/]+(?:/|$)")
+
+
+def _md5(data):
+    """Debian writes MD5 into its package lists. Some hardened systems do not offer it: then nothing matches."""
+    try:
+        return hashlib.md5(data).digest()
+    except ValueError:
+        return b""
+
+
+def packages(root, files):
+    """{computer: {MD5: path}} of every file as its Debian package installed it. The lists come from the evidence, so an attacker with
+    root rights could have changed them. They tell what needs no check, never that a computer is clean."""
+    out = {}
+    lists = [f for f in files if _SUMS.search(f["path"])]
+    for f, data in _contents(root, lists):
+        mine = out.setdefault(f["host"], {})
+        for line in (data or b"").decode("utf-8", "replace").splitlines():
+            m = re.match(r"([0-9a-f]{32})  (\S.*)$", line)
+            if m:
+                mine.setdefault(bytes.fromhex(m.group(1)), "/" + m.group(2))
+    return out
+
+
+def _renamed(rows):
+    """Findings: a system program that was copied to an unusual place under another name."""
+    out, seen = [], set()
+    for r in rows:
+        mine, name = r["path"].rsplit("/", 1)[-1], r.get("copy_of", "").rsplit("/", 1)[-1]
+        if not r.get("copy_of") or not _ODD_PLACE.search(r["path"]) or (r["host"], r["path"]) in seen:
+            continue
+        seen.add((r["host"], r["path"]))
+        active = [w for w in r["why"] if w in ("running", "autostart")]
+        out.append({"id": "COPY-%s" % hashlib.sha256(("%s|%s" % (r["host"], r["path"])).encode()).hexdigest()[:6].upper(), "host": r["host"], "severity": "high" if active else "medium",
+                    "title": "%s is a copy of the system program %s under another name%s" % (r["path"][-120:], name, " (%s)" % " and ".join({"running": "it was running", "autostart": "it starts by itself"}[w] for w in active) if active else ""),
+                    "detail": "The content is exactly that of %s, as its package installed it. SHA-256: %s. The program itself is harmless. Attackers copy tools such as a shell or a download program and rename them, so that lists of running programs look normal. Copy in the evidence: %s." % (r["copy_of"], r["sha256"], r["file"]) + (" The date of the file was set back to %s." % r["set_back"] if r.get("set_back") else ""),
+                    "tech": ["T1036.003"] + ["T1070.006"] * bool(r.get("set_back")), "category": "defense-evasion", "time": r["time"], "time_kind": "file changed", "records": []})
+    return out
+
+
 def check_files(root, out, files, hosts, say=lambda s: None, limit=MAX_FILES, workers=0):
     """Scan the suspicious files of a case. `files`: rows of the file list. `hosts`: computer -> evidence folder.
     Returns {"state", "text", "files": [...], "findings": [...]}. Results are kept, so reading the case again is quick."""
@@ -256,8 +312,9 @@ def check_files(root, out, files, hosts, say=lambda s: None, limit=MAX_FILES, wo
     team = [threading.Thread(target=work, daemon=True) for _ in range(workers or max(1, min(4, (os.cpu_count() or 2) // 2)))]
     for t in team:
         t.start()
+    known_good, as_installed, looked = packages(root, files), 0, 0
     say("Checking %d files for malware" % min(limit, len(todo)))
-    for f, data in _contents(root, todo[:limit]):
+    for f, data in _contents(root, todo):
         if data is None or len(data) > MAX_FILE:
             unread += 1
             continue
@@ -268,8 +325,19 @@ def check_files(root, out, files, hosts, say=lambda s: None, limit=MAX_FILES, wo
         inner = f["path"][len(base) + 1:] if base not in ("", ".") else f["path"]
         about = origins.get(host, {}).get(inner) or {}
         was = about.get("path") or _inside(f["path"])
+        twin = known_good.get(host, {}).get(_md5(data), "") if was and known_good else ""
+        if twin and twin.rsplit("/", 1)[-1] == was.rsplit("/", 1)[-1] and not _ODD_PLACE.search(was):
+            as_installed += 1
+            continue
+        looked += 1
+        if looked > limit:
+            continue
         rows.append({"file": f["path"], "host": host, "sha256": sha, "size": len(data), "path": was, "also": about.get("also", [])[:10], "why": about.get("why", []), "signature": about.get("signature", ""),
                      "source": about.get("source", ""), "time": about.get("time", "")})
+        if about.get("set_back"):
+            rows[-1]["set_back"] = about["set_back"]
+        if twin and data[:4] == b"\x7fELF" and twin.rsplit("/", 1)[-1] != was.rsplit("/", 1)[-1]:
+            rows[-1]["copy_of"] = twin
         if sha in done:
             by_sha[sha] = done[sha]
         elif sha not in by_sha:
@@ -289,9 +357,11 @@ def check_files(root, out, files, hosts, say=lambda s: None, limit=MAX_FILES, wo
     text = "%d file(s) checked for malware without running them: %s." % (len(rows), ", ".join("%d %s" % (n, v.lower()) for v, n in sorted(counts.items(), key=lambda x: -x[1])))
     if unread:
         text += " %d could not be read." % unread
-    if len(todo) > limit:
-        text += " %d more were left out because of the limit of %d files." % (len(todo) - limit, limit)
-    return {"state": "done" if not broken else "stopped", "text": text, "files": rows, "findings": judge_files(rows)}
+    if as_installed:
+        text += " %d more are exactly as their package installed them and were not checked." % as_installed
+    if looked > limit:
+        text += " %d more were left out because of the limit of %d files." % (looked - limit, limit)
+    return {"state": "done" if not broken else "stopped", "text": text, "files": rows, "findings": judge_files(rows) + _renamed(rows)}
 
 
 def judge_files(rows):
@@ -443,6 +513,14 @@ def _seconds(f):
         return None
 
 
+_SOFT = ("process started", "file last changed", "file changed")
+
+
+def _soft(f):
+    """The time of a program start or of the last change of a file. It fits near an event, alone it proves no order."""
+    return _seconds(dict(f, time_kind="")) if f.get("time_kind") in _SOFT else None
+
+
 def _sum(f):
     """The finding that only says that many attack rules matched."""
     return f["id"].startswith("HAWK-LOG-")
@@ -462,6 +540,14 @@ def stories(cases):
         for f in c["findings"]:
             if _live(f) and core._rank(f) >= 2 and f["tactic"]:
                 rows.append({"host": c["host"], "f": f, "at": _seconds(f), "until": _seconds(dict(f, time=f.get("last") or f["time"])) or 0, "things": case.things(f) - _COMMON, "case": c})
+    firm = {}
+    for r in rows:
+        if r["at"] is not None and core._rank(r["f"]) >= 3:
+            firm.setdefault(r["host"].lower(), []).append(r["at"])
+    for r in rows:
+        t = _soft(r["f"]) if r["at"] is None else None
+        if t is not None and any(abs(t - x) <= 12 * _HOUR for x in firm.get(r["host"].lower(), ())):
+            r["at"] = r["until"] = t
     boss = list(range(len(rows)))
 
     def top(i):
@@ -587,7 +673,7 @@ def _verdict(g, stages, serious, hosts):
     if "exfiltration" in stages and name != "Data theft":
         name += " with data theft"
     elif "collection" in stages and techs & {"T1005", "T1119", "T1560"} and name not in ("Data theft", "Ransomware attack"):
-        name += " and gathers files"
+        name += " and gathers files" if name.startswith("Attack") else " with files gathered"
     ways = [w for w in ways if not (w == "an attack on a web server" and name.startswith("Break-in through a web server"))]
     if ways:
         name += ", started by " + " and ".join(ways[:2])

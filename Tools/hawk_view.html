@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'sha256-Ku31SRBycrcWONYzEsc+J/SEocta2AQPWwxzPPUIvMU='; style-src 'sha256-SLAtZUBOHRqPyvfwRaqUhj0DLHQBPA968Yt0vhW9Nk8='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'sha256-GxWitU9Z+nhp+iZBko9sGCaGK9hhuGk6ArtJN8aKH5E='; style-src 'sha256-SLAtZUBOHRqPyvfwRaqUhj0DLHQBPA968Yt0vhW9Nk8='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hawk collection</title>
 <style>
@@ -191,7 +191,7 @@ const TABLES = DATA.tables.filter(t => t.path !== "Summary" || t.rows > 1 || t.c
 for (const t of TABLES) if (t.name === "All_Files" && t.path) t.title = `All files of drive ${t.path.replace(/\W/g, "")}:`;
 // Lines of the timeline: the kind of a line, and the switch it belongs to
 const SWITCH = { files: "Files", programs: "Programs", web: "Web and downloads", accounts: "Sign-ins", logs: "Windows events", text: "Log files", registry: "Registry and autostart", network: "Network", other: "Other" };
-const KINDS = { "event": ["logs", "Windows event"], "logon": ["accounts", "Sign-in"], "log": ["text", "Log line"], "audit": ["text", "Audit log"], "command": ["programs", "Typed command"], "program start": ["programs", "Program start"], "file time": ["files", "File"], "file change": ["files", "File change"], "deleted file": ["files", "Deleted file"], "shortcut": ["files", "Shortcut"],
+const KINDS = { "event": ["logs", "Windows event"], "logon": ["accounts", "Sign-in"], "log": ["text", "Log line"], "audit": ["text", "Audit log"], "command": ["programs", "Typed command"], "AI assistant": ["programs", "AI assistant"], "program start": ["programs", "Program start"], "file time": ["files", "File"], "file change": ["files", "File change"], "deleted file": ["files", "Deleted file"], "shortcut": ["files", "Shortcut"],
   "web page": ["web", "Web page"], "download": ["web", "Download"], "registry key": ["registry", "Registry key"], "registry": ["registry", "Registry"], "setting": ["registry", "Setting"], "network": ["network", "Connection"], "collected": ["other", "Collected"], "text file": ["other", "Text file"] };
 const IN = { system: "other", programs: "programs", network: "network", accounts: "accounts", autostart: "registry", files: "files", logs: "text", browser: "web", security: "other", points: "other", collection: "other" };
 const LINE = DATA.timeline, kindOf = LINE.kinds.map(k => KINDS[k] || [IN[naming(k, "").group] || "other", naming(k, "").title]);

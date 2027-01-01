@@ -251,6 +251,19 @@ text changes later, the report says that it is no longer approved.
 `Hawk_Case` holds the content of the evidence in readable form. Protect it like the evidence. Your decisions are in
 `Hawk_Notes`; keep both with the case.
 
+### Traces of AI assistants
+
+AI assistants run commands with the rights of the person who uses them, so attackers use them too. The case reads the
+protocols of Claude Code and Codex and the settings and rule files of common assistants. It shows every command, file and
+extra tool, and reports dangerous commands, tools that start from odd places, and orders that were hidden from the person.
+The conversation stays closed, and keys are never shown. The protocols come with a full collection.
+
+### What can be seen, and what cannot
+
+`.\hawk.ps1 coverage` lists the techniques of MITRE ATT&CK and MITRE ATLAS that the tools look for. It also lists the ones that
+leave no trace on a computer, with the reason. A check means that the tools look for a technique, not that every way to do it
+is found. The same list is the page "What can be seen".
+
 ### Online features
 
 Nothing leaves the computer by default. These features do, and each has to be switched on:

@@ -520,7 +520,54 @@ foreach ($RegPath in $AIRegPaths) {
 }
 Dismount-DfirUserHives | Out-Null
 
-#  10. SUMMARIZE 
+#  10. SETTINGS AND RULES OF AI ASSISTANTS
+# What an assistant starts by itself and the files that give it orders. Values of keys and tokens are blanked in the copy.
+Write-Info "Copying settings and rules of AI assistants (keys blanked)..."
+$SettingsDir = "$BasePath\AI_Settings_${Hostname}_${Timestamp}"
+$AISettings  = [System.Collections.Generic.List[PSCustomObject]]::new()
+$AIKeyFiles  = [System.Collections.Generic.List[string]]::new()
+$Users       = @(Get-ChildItem "$env:SystemDrive\Users" -Directory -Force -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+$RuleName    = '^(\.?mcp\.json|claude(\.local)?\.md|agents\.md|gemini\.md|skill\.md|\.cursorrules|\.windsurfrules|\.clinerules|copilot-instructions\.md)$'
+$Known       = '.claude.json', '.claude\settings.json', '.claude\settings.local.json', '.cursor\mcp.json', '.codex\config.toml', '.gemini\settings.json', '.codeium\windsurf\mcp_config.json', 'AppData\Roaming\Claude\claude_desktop_config.json', 'AppData\Roaming\Code\User\mcp.json'
+$Wanted      = [System.Collections.Generic.List[string]]::new()
+$Clock       = [Diagnostics.Stopwatch]::StartNew()
+foreach ($User in $Users) {
+    foreach ($K in $Known) { $F = Join-Path $User.FullName $K; if ([IO.File]::Exists($F)) { $Wanted.Add($F) } }
+    foreach ($K in '.claude\.credentials.json', '.codex\auth.json', '.gemini\oauth_creds.json') { $F = Join-Path $User.FullName $K; if ([IO.File]::Exists($F)) { $AIKeyFiles.Add($F) } }
+    $Open = New-Object 'System.Collections.Generic.Queue[object]'
+    $Open.Enqueue(@($User.FullName, 0))
+    while ($Open.Count -and $Wanted.Count -lt 1000 -and $Clock.Elapsed.TotalSeconds -lt 120) {
+        $Dir, $Level = $Open.Dequeue()
+        try { $Inside = ([IO.DirectoryInfo]$Dir).GetFileSystemInfos() } catch { continue }
+        foreach ($I in $Inside) {
+            if ($I.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($I -is [IO.DirectoryInfo]) {
+                if ($Level -lt 6 -and $I.Name -notin 'node_modules', '.git', '.cache', 'AppData') { $Open.Enqueue(@($I.FullName, ($Level + 1))) }
+            } elseif ($I.Name -match $RuleName -or $I.FullName -match '\\\.cursor\\rules\\|\\\.claude\\settings[^\\]*\.json$') { $Wanted.Add($I.FullName) }
+        }
+    }
+}
+$Wanted = @($Wanted | Select-Object -Unique | Sort-Object { [IO.Path]::GetFileName($_) -eq "SKILL.md" }, { $_ -notmatch "\.(json|toml)$" }, { $_ })
+if ($Wanted.Count -gt 500) { Write-Log "$($Wanted.Count) settings and rule files. Only the first 500 were copied; skills come last." "WARN" }
+foreach ($F in @($Wanted | Select-Object -First 500)) {
+    try {
+        $Info = [IO.FileInfo]$F
+        if ($Info.Length -gt 5MB) { continue }
+        $Text = [IO.File]::ReadAllText($F)
+        $Text = [regex]::Replace($Text, '(?i)("[^"]*(token|key|secret|pass|cred|auth)[^"]*"\s*:\s*")[^"]+"', '$1[hidden]"')
+        $Text = [regex]::Replace($Text, '(?i)([\w-]*(token|key|secret|pass|auth)[\w-]*\s*=\s*")[^"]+"', '$1[hidden]"')
+        $Text = [regex]::Replace($Text, '(?i)(bearer |sk-|ghp_|gho_|github_pat_|glpat-|xox[abp]-|AKIA)[\w.-]{8,}', '$1[hidden]')
+        $To = Join-Path $SettingsDir ($F -replace '^([A-Za-z]):', '$1')
+        $null = [IO.Directory]::CreateDirectory((Split-Path $To))
+        [IO.File]::WriteAllText($To, $Text, (New-Object Text.UTF8Encoding($false)))
+        [IO.File]::SetLastWriteTimeUtc($To, $Info.LastWriteTimeUtc)
+        $AISettings.Add([PSCustomObject]@{ FilePath = $F; Modified = $Info.LastWriteTimeUtc.ToString("o"); Created = $Info.CreationTimeUtc.ToString("o"); Size = $Info.Length; SHA256OfOriginal = (Get-FileHash -LiteralPath $F -Algorithm SHA256).Hash })
+    } catch { Write-Log "Not copied: $F ($($_.Exception.Message))" "WARN" }
+}
+if ($Clock.Elapsed.TotalSeconds -ge 120) { Write-Log "The search for AI rule files stopped after 120 seconds. The list is not complete." "WARN" }
+Write-OK "AI assistant settings and rules copied: $($AISettings.Count), sign-in files only listed: $($AIKeyFiles.Count)"
+
+#  11. SUMMARIZE 
 $CriticalCount = @($Findings | Where-Object { $_.Severity -eq "CRITICAL" }).Count
 $HighCount     = @($Findings | Where-Object { $_.Severity -eq "HIGH" }).Count
 $MedCount      = @($Findings | Where-Object { $_.Severity -eq "MEDIUM" }).Count
@@ -563,6 +610,8 @@ $Evidence = [PSCustomObject]@{
     SuspiciousPS     = $SuspScripts
     PromptInjection  = $PromptInj
     AIProcesses      = $AIProcesses
+    AISettings       = $AISettings
+    AISignInFilesNotCopied = $AIKeyFiles
 }
 
 $Evidence | ConvertTo-Json -Depth 6 | Out-File $JsonFile -Encoding UTF8
