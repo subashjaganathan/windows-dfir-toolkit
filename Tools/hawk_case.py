@@ -9,6 +9,8 @@ The evidence is never changed. What the tool reads goes into Hawk_Case, what peo
 hawk_core loads this file and sets `core`. Standard library only, Python 3.6 or newer.
 """
 import datetime
+import glob
+import hashlib
 import json
 import os
 import re
@@ -18,6 +20,7 @@ import time
 core = None                             # the hawk_core module
 records = None                          # the hawk_records module
 FOLDER = "Hawk_Case"
+MEMORY = "Memory"                       # below FOLDER: results of memory images
 ADDED = "added_findings.json"
 LOGS = "Other logs"
 AI, PERSON = "AI suggestion", "added by the analyst"
@@ -95,10 +98,59 @@ def _finish(root, say):
     return left
 
 
-def read(root, zones=None, ahead=None, sigma=True, logs=None, say=lambda s: None, days=0, scan=True):
+_IMAGE = re.compile(r"(?i)\.(raw|mem|vmem|lime|dmp|aff4)$")
+SMALLEST = 64 * 1024 * 1024                                     # a smaller file is no copy of the memory
+
+
+def _images(root):
+    for base, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in records.OWN_FOLDERS and not d.startswith(("PathFiles_", "RawFiles_", "DeletedFiles_", "SuspectFiles_", "RawLogs_")) and not os.path.islink(os.path.join(base, d)))
+        for n in sorted(files):
+            full = os.path.join(base, n)
+            if _IMAGE.search(n) and not os.path.islink(full) and os.path.isfile(full) and os.path.getsize(full) >= SMALLEST:
+                yield full
+
+
+def memory_results(root):
+    """Saved results of memory images that read() made. They stand in the folder of the case, not in the evidence."""
+    return sorted(p for p in glob.glob(os.path.join(glob.escape(os.path.join(os.path.realpath(root), FOLDER, MEMORY)), "*", "MEMORY_*.json")) if not p.endswith(".hash.json"))
+
+
+def _memory(root, evidence, say, how):
+    """Analyse every memory image that has no result yet. `how`: options for Volatility, or None to leave it out."""
+    done, out = {}, []
+    for p in memory_results(root) + [p for p in core.discover(root)]:
+        try:
+            for c in core.load(p):
+                if c["tool"] == core.MEMORY:
+                    image = c.get("memory_image") or {}
+                    done[(image.get("name"), image.get("size"))] = p
+        except core.HawkError:
+            continue
+    for full in _images(root):
+        size, name = os.path.getsize(full), os.path.basename(full)
+        owner = max((e for e in evidence if full.startswith(e["folder"] + os.sep)), key=lambda e: len(e["folder"]), default=None)
+        row = {"image": os.path.relpath(full, root).replace(os.sep, "/"), "host": owner["host"] if owner else "", "state": "done", "text": "analysed with Volatility 3, the results are part of the case."}
+        out.append(row)
+        if (name, size) in done:
+            continue
+        if how is None:
+            row.update(state="off", text="%s was not analysed (--no-memory)." % name)
+            continue
+        target = os.path.join(root, FOLDER, MEMORY, hashlib.sha256(row["image"].encode("utf-8", "replace")).hexdigest()[:12])
+        try:
+            say("Analysing the memory of %s. This can take from a few minutes to an hour" % (row["host"] or name))
+            core.read_memory(full, target, row["host"], "", "", how.get("vol"), bool(how.get("get_symbols")), how.get("symbols"), 1800, say)
+        except (core.HawkError, OSError) as exc:
+            row.update(state="failed", text="%s was NOT analysed. %s" % (name, core._clean(exc, 500)))
+    return out
+
+
+def read(root, zones=None, ahead=None, sigma=True, logs=None, say=lambda s: None, days=0, scan=True, memory=None):
     """Read everything below `root`. `zones`: computer -> seconds east of UTC for times without a zone.
     `ahead`: computer -> seconds by which its clock runs ahead. `days`: so far back file times become records.
-    `scan`: check the suspicious files with the malware scanner when it is there. Returns the saved summary."""
+    `scan`: check the suspicious files with the malware scanner when it is there. `memory`: options for the analysis of
+    memory images, None leaves them out. Returns the saved summary."""
     root = os.path.realpath(root)
     unfinished, evidence = _finish(root, say), []
     for folder, c in _machines(root):
@@ -106,7 +158,8 @@ def read(root, zones=None, ahead=None, sigma=True, logs=None, say=lambda s: None
                          "kinds": set(c["sources"]), "shift": c.get("zone") or 0,
                          "findings": [{"id": f["id"], "text": f["title"] + " " + f["detail"]} for f in core.suspicious(c) if core._rank(f) >= 3 and not f["posture"]]})
     started = time.time()
-    got = records.build(root, os.path.join(root, FOLDER), evidence, logs, sigma, zones, say, days or records.DAYS)
+    images = _memory(root, evidence, say, memory)
+    got = records.build(root, os.path.join(root, FOLDER), evidence, logs, sigma, zones, say, days or records.DAYS, memory=memory_results(root))
     if not got["files"]:
         raise core.HawkError("There are no files to read in %s." % root)
     checked = {"state": "off", "text": "The files were not checked for malware (--no-scan).", "files": [], "findings": []}
@@ -117,7 +170,7 @@ def read(root, zones=None, ahead=None, sigma=True, logs=None, say=lambda s: None
     for f in got["files"]:
         counts[f["status"]] = counts.get(f["status"], 0) + 1
     doc = {"hawk_case": 1, "version": core.CORE_VERSION, "read_at": _now(), "seconds": int(time.time() - started), "files": counts, "records": got["records"],
-           "findings": got["findings"] + checked["findings"], "malware": {k: checked[k] for k in ("state", "text", "files")}, "clocks": got["clocks"], "unfinished": unfinished, "zones": zones or {}, "ahead": ahead or {}, "days": days or records.DAYS,
+           "findings": got["findings"] + checked["findings"], "malware": {k: checked[k] for k in ("state", "text", "files")}, "memory": images, "clocks": got["clocks"], "unfinished": unfinished, "zones": zones or {}, "ahead": ahead or {}, "days": days or records.DAYS,
            "rules": [{"host": h, "doc": d} for h, d in got["rules"] if d["Findings"]]}
     text = json.dumps(doc, indent=1, default=sorted)
     path = os.path.join(root, FOLDER, "case.json")
@@ -186,7 +239,7 @@ def whole(root, notes=True):
     """(all results of the case, summary). Findings from the records and added ones stand with their machine."""
     root = os.path.realpath(root)
     cases = []
-    for p in core.discover(root):
+    for p in core.discover(root) + memory_results(root):
         try:
             cases += core.load(p)
         except core.HawkError:

@@ -345,8 +345,26 @@ class Builder:
                 once.append(p)
         seen = set()
         self.running = len(once)
+        self.risk(once, socks)
         with open(os.path.join(self.out, "p.hawk"), "w", encoding="ascii") as fh:
             fh.write(_pack("p", {"programs": once, "sockets": [s for s in socks if not (tuple(s) in seen or seen.add(tuple(s)))]}))
+
+    def risk(self, progs, socks):
+        """Adds to every program [points, level, reasons]. Without the findings of a later analysis."""
+        try:
+            tools = core._work_tools()
+            by = {}
+            for i, p in enumerate(progs):
+                by.setdefault(p[0], i)
+            names = ("pid", "parent", "parent_name", "name", "path", "command", "user", "started", "sha", "signed")
+            rows = [dict(zip(names, p), seen="running", up=by.get(p[1]) if by.get(p[1]) != i else None) for i, p in enumerate(progs)]
+            wires = [{"of": by[s[0]], "dst": s[3]} for s in socks if s[0] in by]
+            found = [f for c in core.load(self.root) for f in c["findings"]]
+            for p, r in zip(progs, tools.programs.rate(rows, wires, found)):
+                p.append([r["points"], r["level"], r["why"]])
+        except core.HawkError:                              # a folder without a readable result: the list stays without risk
+            for p in progs:
+                p.append([0, "", []])
 
     def index(self):
         for t in self.tables:

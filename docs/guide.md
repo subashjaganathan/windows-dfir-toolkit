@@ -251,6 +251,29 @@ text changes later, the report says that it is no longer approved.
 `Hawk_Case` holds the content of the evidence in readable form. Protect it like the evidence. Your decisions are in
 `Hawk_Notes`; keep both with the case.
 
+### Which program to look at first
+
+The program tree gives every program a risk from 0 to 100, and every point has a reason you can read: the place of its file,
+a name that imitates a Windows program, its signature, the program that started it, its command, its connections, your
+indicators, and the findings that name it. Findings that you marked as false alarm or expected no longer count, and files on
+your list of known good files lose the points for place and signature. `.\hawk.ps1 tree CASE COMPUTER --risk` prints the list.
+The number is no probability, and a program without points is not proven to be good.
+
+### Memory images in a case
+
+When a memory image lies in the case folder, `.\hawk.ps1 case FOLDER` analyses it once with Volatility 3. Its programs,
+connections, services and hidden code then belong to the case like every other evidence: in the search, the program tree
+and the attack story. The results go to `Hawk_Case`, the image stays as it is. This can take up to an hour for each image;
+`--no-memory` leaves it out. Volatility needs a symbol file for the exact version of the system. `--get-symbols` lets it
+download the file from Microsoft, `--symbols FOLDER` uses files that you have. When an image could not be read, the page
+and the command say so.
+
+### Indicators in OpenIOC files
+
+`.\hawk.ps1 indicators CASE --add FILE.ioc` reads OpenIOC 1.0 and 1.1, next to text, CSV and STIX 2. The conditions in such
+a file (this file AND that registry key) are judged for each computer as a whole, and terms that nothing in the case can
+answer are named. Every set of reports holds the indicators of the case as `Indicators.ioc` too.
+
 ### Traces of AI assistants
 
 AI assistants run commands with the rights of the person who uses them, so attackers use them too. The case reads the

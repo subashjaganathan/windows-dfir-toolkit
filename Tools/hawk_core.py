@@ -91,8 +91,8 @@ def _case_tools():
 
 def _work_tools():
     mod = _module("hawk_work")
-    mod.case, mod.records = _case_tools(), _module("hawk_records")
-    mod.core = mod.case.core
+    mod.case, mod.records, mod.programs = _case_tools(), _module("hawk_records"), _module("hawk_programs")
+    mod.core = mod.programs.core = mod.case.core
     return mod
 
 
@@ -2126,7 +2126,7 @@ class McpServer:
                          limit=number(1, 200, "Default: 50."), skip=number(0, 1000000, "Leave out this many, to see the next ones.")), self._search)
         self.add("read_record", "One record in full, and the ones next to it in the same file.",
                  _schema(["record"], record={"type": "string", "description": "For example R12."}, around=number(0, 50, "Records before and after. Default: 0.")), self._record)
-        self.add("program_tree", "The programs of a computer, each below the one that started it, with their connections.",
+        self.add("program_tree", "The programs of a computer, each below the one that started it, with their connections, and the ones to look at first with every reason. The risk is no probability.",
                  _schema(["host"], host={"type": "string"}, source={"type": "string", "description": "One of the sources in the answer: a list of running programs, or log for recorded starts. Default: the newest list."}), self._tree)
         self.add("indicator_results", "What the last check of the case against the analyst's indicator list found: where, not found, or not possible to check.", _schema(),
                  lambda a: _work_tools().checked(self.root) or "No indicator list was checked yet.")
@@ -2226,12 +2226,13 @@ class McpServer:
 
     def _tree(self, a):
         db, host = _case_tools().store(self.root), a["host"]
-        self._whole()
+        cases = self._whole()
         host = next((k["host"] for k in db.kinds() if k["host"].lower() == host.lower() or k["host"].split(".")[0].lower() == host.lower()), host)
-        t = _work_tools().tree(self.root, host, a.get("source", ""), 1500)
-        text = _work_tools().tree_text(t)
+        t = _work_tools().tree(self.root, host, a.get("source", ""), 1500, cases)
+        text, risk = _work_tools().tree_text(t), _work_tools().risk_text(t, 25)
+        self.masker.learn(risk)
         self.masker.learn(text)
-        return {"sources": t["sources"], "source": t["source"], "left_out": t["more"], "tree": text[:200000]}
+        return {"sources": t["sources"], "source": t["source"], "left_out": t["more"], "look_at_first": risk, "tree": text[:200000]}
 
     def _record(self, a):
         m = re.match(r"\s*R?(\d+)\s*$", a["record"])
@@ -2605,7 +2606,8 @@ def read_memory(source, out, host="", case="", system="", vol=None, get_symbols=
             doc["memory_time"] = str(r.get("Value") or "").replace(" ", "T")
     os.makedirs(out, exist_ok=True)
     target = os.path.join(out, "MEMORY_%s_%s.json" % (re.sub(r"[^\w.-]", "_", doc["host"])[:60], now.strftime("%Y%m%d_%H%M%S")))
-    text = json.dumps(doc, indent=0, default=str).encode("utf-8")
+    # The antivirus deletes files that quote attack commands. Same content, some characters written as \\uXXXX.
+    text = re.sub(r"[(/'<>&|$;=]", lambda m: "\\u%04x" % ord(m.group()), json.dumps(doc, indent=0, default=str)).encode("utf-8")
     with open(target, "xb") as fh:
         fh.write(text)
     with open(target + ".hash.json", "w", encoding="utf-8") as fh:
@@ -2669,7 +2671,7 @@ class UiServer:
         def run():
             try:
                 old = _case_tools().summary(self.root) or {}
-                _case_tools().read(self.root, old.get("zones"), old.get("ahead"), True, _module("hawk_logs"), lambda s: self.work.update(step=_clean(s, 200)), old.get("days", 0))
+                _case_tools().read(self.root, old.get("zones"), old.get("ahead"), True, _module("hawk_logs"), lambda s: self.work.update(step=_clean(s, 200)), old.get("days", 0), memory={})
                 self.refresh()
                 self.work = {"running": False, "step": "Done", "error": ""}
             except Exception as exc:                     # shown on the page
@@ -2739,7 +2741,7 @@ class UiServer:
         names = KNOW["techniques"]
         seen = {"have": [[t, names[t][0], names[t][1], k] for t, k in KNOW["coverage"].items()], "blind": [[t, names[t][0], why] for t, why in KNOW["blind"].items()], "atlas": [[t] + v for t, v in KNOW["atlas"].items()]}
         return {"rows": rows[:2000], "more": max(0, len(rows) - 2000), "coverage": seen, "stages": [[t, TACTICS[t]["label"]] for t in TACTIC_ORDER], "tactics": [TACTICS[t]["label"] for t in TACTIC_ORDER], "hosts": sorted({c["host"] for c in cases.values() if c["host"] and c["tool"] != "Hawk Malware Scan"}),
-                "read": {k: self.doc[k] for k in ("read_at", "files", "records")} if self.doc else None}
+                "read": dict({k: self.doc[k] for k in ("read_at", "files", "records")}, memory=self.doc.get("memory") or []) if self.doc else None}
 
     def listing(self):
         with self.lock:
@@ -2753,7 +2755,7 @@ class UiServer:
                         "conclusion": n.get("conclusion", ""), "reviewed": bool(n.get("review")),
                         "path": os.path.relpath(c["path"], self.root)})
         out.sort(key=lambda x: (-SEV.index(x["level"]), x["target"]))
-        return {"root": self.root, "read": {k: self.doc[k] for k in ("read_at", "files", "records")} if self.doc else None, "work": self.work, "cases": out, "can_scan": bool(self.scan), "version": CORE_VERSION,
+        return {"root": self.root, "read": dict({k: self.doc[k] for k in ("read_at", "files", "records")}, memory=self.doc.get("memory") or []) if self.doc else None, "work": self.work, "cases": out, "can_scan": bool(self.scan), "version": CORE_VERSION,
                 "ai_ready": bool(os.environ.get("ANTHROPIC_API_KEY", "").strip()),
                 "standards": KNOW["standards"], "dashboard": _dashboard(list(cases.values()))}
 
@@ -2814,7 +2816,9 @@ class UiServer:
                     _work_tools().clear_known(self.root)
             return _work_tools().known(self.root)
         if name == "tree":
-            return _work_tools().tree(self.root, text("host"), text("source"))
+            with self.lock:
+                cases = [_case_tools().with_decisions(c) for c in self.cases.values()]
+            return _work_tools().tree(self.root, text("host"), text("source"), 6000, cases)
         if name == "files":                                  # what was read, and what was not and why
             db = _case_tools().store(self.root)
             rows, kinds = db.files(), db.kinds()
@@ -3116,7 +3120,8 @@ def _pairs(items, seconds):
 
 def _case_command(args):
     tools = _case_tools()
-    doc = tools.read(args.root, _pairs(args.zone, False), _pairs(args.clock, True), not args.no_rules, _module("hawk_logs"), lambda s: sys.stderr.write(s + "\n"), max(0, args.days), not args.no_scan)
+    doc = tools.read(args.root, _pairs(args.zone, False), _pairs(args.clock, True), not args.no_rules, _module("hawk_logs"), lambda s: sys.stderr.write(s + "\n"), max(0, args.days), not args.no_scan,
+                     None if args.no_memory else {"get_symbols": args.get_symbols, "symbols": args.symbols, "vol": args.vol})
     files = tools.store(args.root).files()
     print("Read %d files with %d records in %d s." % (len(files), doc["records"], doc["seconds"]))
     print("  " + ", ".join("%d %s" % (n, s) for s, n in sorted(doc["files"].items())))
@@ -3135,6 +3140,8 @@ def _case_command(args):
     for p in doc.get("unfinished") or []:
         print("\nIMPORTANT: %s was not analysed, so most of its findings are MISSING below.\n  %s\n  Folder: %s" % (p["host"], p["text"], p["folder"]))
     print("\nMalware check: %s" % doc["malware"]["text"])
+    for m in doc["memory"]:
+        print("Memory of %s: %s" % (m["host"] or m["image"], m["text"]))
     print("\nNew findings from the records:")
     for f in doc["findings"]:
         print("  [%s] %s  (%s, %s)" % (f["severity"], f["title"], f["id"], f["host"]))
@@ -3238,6 +3245,13 @@ def _work_command(args):
         doc = work.check(args.root, lambda s: sys.stderr.write(s + "\n"))
         if out:
             table(work.indicators_csv(doc))
+        for d in doc["rules"]:
+            hit = [h for h in d["hosts"] if h["state"] == "met"]
+            print("\nCondition \"%s\" (%s): %s" % (d["name"], d["source"], "MET on " + ", ".join(h["host"] for h in hit) if hit else "not met"))
+            for h in d["hosts"]:
+                print("    %s: %s%s" % (h["host"], {"met": "met", "not met": "not met", "open": "cannot be decided"}[h["state"]], ", found: " + ", ".join(h["have"][:8]) if h["have"] else ""))
+            if d["unknown"]:
+                print("    Not compared, because the case has nothing like it: %s" % ", ".join(d["unknown"][:8]))
         for state, title in (("found", "Found"), ("not checked", "Could not be checked: the case holds nothing to compare them with, such as a list of all files or file hashes"), ("not found", "Not found")):
             rows = [r for r in doc["rows"] if r["state"] == state]
             print("\n%s: %d" % (title, len(rows)))
@@ -3268,10 +3282,10 @@ def _work_command(args):
                 print("%s: %d new" % (p, work.add_known(args.root, fh, os.path.basename(p))[0]))
         print("%d known file(s) on the list" % work.known(args.root)["count"])
     else:
-        t = work.tree(args.root, args.host, args.source)
+        t = work.tree(args.root, args.host, args.source, 6000, _case_tools().whole(args.root)[0])
         if not t["programs"]:
             raise HawkError("The case holds no programs of %s." % args.host)
-        print(work.tree_text(t))
+        print(work.risk_text(t) if args.risk else work.tree_text(t))
         print("\nFrom: %s%s\nOthers: %s" % (t["source"], ", %d earlier ones left out" % t["more"] if t["more"] else "", ", ".join(s["id"] for s in t["sources"] if s["id"] != t["source"]) or "none"))
     return 0
 
@@ -3391,6 +3405,10 @@ def build_parser(prog="hawk"):
     s.add_argument("--days", type=int, default=0, help="file times: so many days before the collection (default 30)")
     s.add_argument("--no-rules", action="store_true", help="skip the community attack rules")
     s.add_argument("--no-scan", action="store_true", help="do not check the suspicious files with the malware scanner")
+    s.add_argument("--no-memory", action="store_true", help="do not analyse the memory images of the case (that can take an hour for each)")
+    s.add_argument("--vol", metavar="FILE", help="where Volatility 3 is (vol.exe or vol.py)")
+    s.add_argument("--symbols", metavar="FOLDER", help="folder with Volatility symbol files")
+    s.add_argument("--get-symbols", action="store_true", help="let Volatility download the symbol file it needs (uses the internet)")
     s.add_argument("--files", action="store_true", help="list every file that was not read, with the reason")
     s = sub.add_parser("manual", help="make a folder for work by hand: the original files for other programs, and tables that open with a double click")
     s.add_argument("root")
@@ -3437,7 +3455,7 @@ def build_parser(prog="hawk"):
     s.add_argument("--csv", default="", metavar="FILE", help="write all hits into a table")
     s = sub.add_parser("indicators", help="check a case against a list of addresses, names, file names and hashes")
     s.add_argument("root")
-    s.add_argument("--add", action="append", default=[], metavar="FILE", help="text, CSV or STIX 2 (JSON)")
+    s.add_argument("--add", action="append", default=[], metavar="FILE", help="text, CSV, STIX 2 (JSON) or OpenIOC (XML)")
     s.add_argument("--clear", action="store_true", help="empty the list first")
     s.add_argument("--by", default="", metavar="NAME")
     s.add_argument("--csv", default="", metavar="FILE", help="write the result into a table")
@@ -3457,6 +3475,7 @@ def build_parser(prog="hawk"):
     s.add_argument("root")
     s.add_argument("host")
     s.add_argument("--source", default="", help="one of the lists named at the end, or: log")
+    s.add_argument("--risk", action="store_true", help="only the programs to look at first, with every reason")
     s = sub.add_parser("view", help="build the page to look at everything one collection holds: OPEN-RESULT.html")
     s.add_argument("root", help="folder of one finished collection")
     s.add_argument("-o", "--output", default="", help="folder for the page (default: the collection itself)")

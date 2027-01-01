@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'sha256-GxWitU9Z+nhp+iZBko9sGCaGK9hhuGk6ArtJN8aKH5E='; style-src 'sha256-SLAtZUBOHRqPyvfwRaqUhj0DLHQBPA968Yt0vhW9Nk8='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'sha256-B3O6b6ruaAx32N9XlnqlB3Ofuh2YxyC55SLaCOlbn8M='; style-src 'sha256-9OYTPJ80Nf6Ye/oQ6qMOn0Jy4PX/2js1uNP0eWaA/X4='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hawk collection</title>
 <style>
@@ -91,7 +91,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border:1p
 .filters{display:grid;grid-template-columns:minmax(220px,2fr) repeat(3,minmax(140px,1fr));gap:10px 12px;align-items:end}.filters label{margin:0}.pager{display:flex;gap:8px;align-items:center;padding:10px 16px;border-top:1px solid var(--line)}
 .split{display:grid;grid-template-columns:270px minmax(0,1fr);gap:16px;align-items:start}.list{max-height:calc(100vh - 190px);overflow-y:auto;padding:6px}.list h3{padding:10px 10px 4px;font-size:12.5px;color:var(--mut)}.list button{display:flex;width:100%;gap:8px;text-align:left;font-weight:400;border-color:transparent;background:none;padding:6px 10px}.list button span{flex:1}.list button i{font-style:normal;color:var(--mut)}.list button:hover{background:var(--soft)}.list button[aria-current=true]{background:var(--pick);font-weight:600;color:var(--ink)}
 .facts{grid-template-columns:150px minmax(0,1fr)}.cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));margin-bottom:16px}.cards button{text-align:left;padding:13px 15px;border-color:var(--line);border-radius:6px;font-weight:400}.cards button b{display:block;font-size:20px;line-height:1.3}.cards button strong{display:block;font-weight:600}
-.tree{padding:6px 0}.leaf{display:grid;grid-template-columns:minmax(240px,1.1fr) 70px 170px minmax(160px,2fr) 90px;gap:10px;padding:4px 16px;align-items:start;border-bottom:1px solid var(--line)}.leaf.top{color:var(--mut);font-size:12.5px;font-weight:600;background:var(--soft)}.leaf:not(.top){cursor:pointer}.leaf:not(.top):hover{background:var(--soft)}.leaf>*{overflow-wrap:anywhere}.leaf .nm{display:flex;gap:4px}.leaf .nm button{min-height:0;padding:0 5px;border:0;background:none;width:22px;flex:none}.leaf .nm span{flex:1}.leaf .cmd{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tree{padding:6px 0}.leaf{display:grid;grid-template-columns:minmax(240px,1.1fr) 84px 70px 170px minmax(160px,2fr) 90px;gap:10px;padding:4px 16px;align-items:start;border-bottom:1px solid var(--line)}.leaf.top{color:var(--mut);font-size:12.5px;font-weight:600;background:var(--soft)}.leaf:not(.top){cursor:pointer}.leaf:not(.top):hover{background:var(--soft)}.leaf>*{overflow-wrap:anywhere}.leaf .nm{display:flex;gap:4px}.leaf .nm button{min-height:0;padding:0 5px;border:0;background:none;width:22px;flex:none}.leaf .nm span{flex:1}.leaf .cmd{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .bar2{height:3px;background:var(--line);margin:0}.bar2 i{display:block;height:100%;background:var(--go);width:0}td.cell{max-width:420px}td.cell>span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 @media(max-width:1180px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.split{grid-template-columns:minmax(0,1fr)}.list{max-height:240px}.leaf{grid-template-columns:minmax(0,1fr) 70px}.leaf>:nth-child(n+3){display:none}}
 @media(max-width:620px){.filters{grid-template-columns:minmax(0,1fr)}.rows .k{display:none}.rows .t{width:96px;white-space:normal}}
@@ -482,13 +482,13 @@ const groupView = (g, id) => {
 };
 
 // ---- running programs ----------------------------------------------------------------------------------------
-const tree = { words: "", net: false, shut: new Set() };
+const tree = { words: "", net: false, order: false, shut: new Set() };
 const programView = () => {
   const mine = ++run, box = h("div", { class: "tree" }), words = h("input", { type: "search", value: tree.words, placeholder: "Name, command, user or address", "aria-label": "Search", spellcheck: "false" });
   put(app, h("div", { class: "head" }, h("div", {}, h("h1", { text: "Running programs" }), h("p", { class: "mut", text: `${many(DATA.running, "program")} ran when the evidence was collected. Each stands below the program that started it. A program whose starter had already ended stands at the left edge.` }))),
-    h("div", { class: "panel" }, h("div", { class: "bulk" }, h("div", { class: "grow" }, words), h("label", { class: "in" }, h("input", { type: "checkbox", checked: tree.net, onchange: e => { tree.net = e.target.checked; draw(); } }), "Only with connections to other computers"), h("button", { onclick: () => { tree.shut.clear(); draw(); } }, "Open all")), h("div", { class: "scroll" }, box)));
+    h("div", { class: "panel" }, h("div", { class: "bulk" }, h("div", { class: "grow" }, words), h("label", { class: "in" }, h("input", { type: "checkbox", checked: tree.net, onchange: e => { tree.net = e.target.checked; draw(); } }), "Only with connections to other computers"), h("label", { class: "in" }, h("input", { type: "checkbox", checked: tree.order, onchange: e => { tree.order = e.target.checked; draw(); } }), "Highest risk first"), h("button", { onclick: () => { tree.shut.clear(); draw(); } }, "Open all")), h("div", { class: "scroll" }, box)));
   let P = [], S = new Map(), kids = new Map(), byId = new Map();
-  const inner = a => /^(127\.|0\.0\.0\.0|::1?$|\*|$|\[?::)/.test(a || ""), outside = p => (S.get(p[0]) || []).filter(s => !inner(s[3]) && s[4]);
+  const risk = p => p[11] || [0, "", []], inner = a => /^(127\.|0\.0\.0\.0|::1?$|\*|$|\[?::)/.test(a || ""), outside = p => (S.get(p[0]) || []).filter(s => !inner(s[3]) && s[4]);
   const draw = () => {
     const w = wordsOf(tree.words), fits = p => (!tree.net || outside(p).length) && (!w.length || (x => w.every(y => x.includes(y)))([p[3], p[4], p[5], p[6], p[0], ...(S.get(p[0]) || []).map(s => `${s[3]}:${s[4]} ${s[1]}:${s[2]}`)].join("\n").toLowerCase()));
     const all = !w.length && !tree.net, keep = new Set();
@@ -498,18 +498,19 @@ const programView = () => {
       if (!all && !keep.has(p) || d > 64) return;
       const c = (kids.get(p) || []), shut = tree.shut.has(p[0]), nm = h("span", { class: "nm" }, c.length ? h("button", { "aria-label": shut ? "Open" : "Close", "aria-expanded": String(!shut), onclick: e => { e.stopPropagation(); shut ? tree.shut.delete(p[0]) : tree.shut.add(p[0]); draw(); } }, shut ? "+" : "−") : h("button", { tabindex: "-1", disabled: true, "aria-hidden": "true" }, "·"), h("span", {}, h("button", { class: "link", text: p[3] }))), out = outside(p).length;
       nm.style.paddingLeft = `${Math.min(d, 20) * 18}px`; const link = nm.querySelector(".link"); Object.assign(link.style, { width: "auto", padding: "0" });
-      const leaf = h("div", { class: "leaf", onclick: () => open(p) }, nm, h("span", { class: "num", text: p[0] }), h("span", { text: p[6] }), h("span", { class: "cmd mono", text: p[5] || p[4] }), h("span", { text: out ? many(out, "connection") : "" }));
-      if (!all && fits(p)) link.style.color = "var(--go)";
-      rows.push(leaf); if (!shut) for (const k of c) walk(k, d + 1);
+      const leaf = h("div", { class: "leaf", onclick: () => open(p) }, nm, h("span", {}, risk(p)[1] ? h("span", { class: "pill " + risk(p)[1], text: String(risk(p)[0]) }) : null), h("span", { class: "num", text: p[0] }), h("span", { text: p[6] }), h("span", { class: "cmd mono", text: p[5] || p[4] }), h("span", { text: out ? many(out, "connection") : "" }));
+      if (!all && fits(p) && !tree.order) link.style.color = "var(--go)";
+      rows.push(leaf); if (!shut && !tree.order) for (const k of c) walk(k, d + 1);
     };
-    for (const p of P) if (!p.up) walk(p, 0);
-    put(box, h("div", { class: "leaf top" }, ["Program", "Number", "User", "Command", "Outside"].map(t => h("span", { text: t }))), rows.length ? rows : none("Nothing matches."));
+    if (tree.order) P.filter(p => risk(p)[1] && fits(p)).sort((a, b) => risk(b)[0] - risk(a)[0]).forEach(p => { keep.add(p); walk(p, 0); }); else for (const p of P) if (!p.up) walk(p, 0);
+    put(box, h("div", { class: "leaf top" }, ["Program", "Risk", "Number", "User", "Command", "Outside"].map(t => h("span", { text: t }))), rows.length ? rows : none(tree.order ? "No program has a reason to look at it first. That does not prove that all are good." : "Nothing matches."));
   };
   const open = p => {
     const s = S.get(p[0]) || [], chain = []; for (let q = p.up, n = 0; q && n < 30; n++) { chain.unshift(q); q = q.up; }
     const rec = { file: p[10] || "", place: `program ${p[0]}`, time: p[7] || "", kind: "running program", user: p[6] || "", text: `${p[3]}: ${p[5] || p[4]}` };
     openSide("Running program", `${p[3]} (${p[0]})`, [
       h("section", {}, pairs(["Path", "Command", "User", "Started", "Signature", "SHA-256"], [p[4], p[5], p[6], when(p[7]), p[9], p[8]])),
+      h("section", {}, h("h3", { text: `Risk ${risk(p)[0]} of 100` }), risk(p)[2].length ? h("ul", {}, risk(p)[2].map(([n, t, id]) => h("li", { text: `+${n} ${t}${id ? ` (${id})` : ""}` }))) : h("p", { class: "mut", text: "Nothing speaks for looking at it first. That does not prove that it is good." })),
       h("section", {}, h("h3", { text: "Started by" }), chain.length ? h("ol", {}, chain.map(q => h("li", {}, h("button", { class: "link plain", onclick: () => open(q) }, `${q[3]} (${q[0]})`)))) : h("p", { class: "mut", text: p[2] ? `${p[2]} (${p[1]}), which was no longer running` : "Its starter was no longer running." })),
       (kids.get(p) || []).length ? h("section", {}, h("h3", { text: "Started these" }), h("ul", {}, kids.get(p).map(q => h("li", {}, h("button", { class: "link plain", onclick: () => open(q) }, `${q[3]} (${q[0]})`))))) : null,
       h("section", {}, h("h3", { text: "Connections" }), s.length ? h("table", {}, h("tbody", {}, s.slice(0, 200).map(c => h("tr", {}, h("td", { class: "mono", text: `${c[1]}:${c[2] || "*"}` }), h("td", { class: "mono", text: c[3] ? `${c[3]}:${c[4] || "*"}` : "" }), h("td", { text: state(c[5]) }))))) : h("p", { class: "mut", text: "None." })),

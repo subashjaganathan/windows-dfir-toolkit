@@ -998,4 +998,6 @@ def write_all(root, folder, draft=False):
         put(name + ".html", to_html(models[masked], kind))
     put("Indicators.csv", to_csv(models[False]))
     put("Indicators-Names-Hidden.csv", to_csv(models[True]))
+    m = models[False]
+    put("Indicators.ioc", work.openioc([y for x in m["indicators"] for y in [x] + [{"type": "hash", "value": s} for s in x["sha256"]]], "Case %s: indicators" % m["case"], _names(m["people"]) or "Hawk", case._now()))
     return out

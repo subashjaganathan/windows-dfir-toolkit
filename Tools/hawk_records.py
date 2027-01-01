@@ -1027,6 +1027,8 @@ class Reader:
             return "result of the tool", READ, "Its findings are used directly."
         if isinstance(doc, dict) and "verdict" in doc and "findings" in doc:
             return "malware scan", READ, "Its findings are used directly."
+        if isinstance(doc, dict) and doc.get("hawk_memory") == 1:
+            return self.memory(doc)
         what = str(doc.get("ArtifactType") or doc.get("collector") or "") if isinstance(doc, dict) else ""
         if isinstance(doc, dict) and "collector" in doc and isinstance(doc.get("findings"), list):
             for i, f in enumerate(doc["findings"]):
@@ -1046,6 +1048,51 @@ class Reader:
         if single:
             self.table_row(single, "header", what)
         return ("collected: " + what) if what else "JSON", READ, ""
+
+    def memory(self, doc):
+        """Saved Volatility results: programs, connections, services and typed commands of the moment the memory was copied."""
+        windows = doc.get("os") == "windows"
+        self.host = self.host or self.same_host(str(doc.get("host") or ""))
+        rows = lambda name: [r for r in ((doc.get("plugins") or {}).get(("windows." if windows else "linux.") + name) or {}).get("rows") or [] if isinstance(r, dict)]
+        first = lambda r, *names: next((r[n] for n in names if r.get(n) not in (None, "", "N/A", "-")), "")
+        when = lambda r, *names: self.clock.value(str(first(r, *names)))
+        commands, names, listed = {}, {}, set()
+        for r in rows("cmdline" if windows else "psaux"):
+            args = str(first(r, "Args", "ARGS"))
+            if "required memory at" not in args.lower():
+                commands[_pid(r.get("PID"))] = args
+        for source in ("pslist", "psscan"):
+            for i, r in enumerate(rows(source)):
+                pid, name = _pid(r.get("PID")), str(first(r, "ImageFileName", "COMM"))
+                if not pid or not name or pid in listed:
+                    continue
+                ended, started, command = when(r, "ExitTime"), when(r, "CreateTime", "CREATION TIME"), commands.get(pid, "")
+                if source == "psscan" and (ended or not re.match(r"[\w .\-()+:/]{2,16}$", name) or str(r.get("EXIT_STATE") or "TASK_RUNNING") != "TASK_RUNNING" or not windows and _pid(r.get("TID")) != pid):
+                    continue
+                listed.add(pid)
+                names[pid] = name
+                self.add("collected", "In memory: %s (PID %d), started by PID %d%s%s%s" % (name, pid, _pid(r.get("PPID")), ", ended " + ended if ended else "", ". Found only by searching the memory, not in the list of the system" if source == "psscan" else "",
+                                                                                       ", command: " + command if command else ""), started, pos="%s[%d]" % (source, i), label="Programs in memory")
+                if not ended:
+                    path = (command[1:].split('"')[0] if command[:1] == '"' else command.split(" ")[0]) if command else ""
+                    path = re.sub(r"^\\\?\?\\", "", path)
+                    self.program("memory", pid, _pid(r.get("PPID")), name, path if re.match(r"(?i)[a-z]:\\|/|\\systemroot", path) else "", command, "", started)
+        for i, r in enumerate(rows("netscan" if windows else "sockstat")):
+            src, dst = str(first(r, "LocalAddr", "Source Addr")), str(first(r, "ForeignAddr", "Destination Addr"))
+            sport, dport, pid = _pid(first(r, "LocalPort", "Source Port")), _pid(first(r, "ForeignPort", "Destination Port")), _pid(first(r, "PID", "Pid", "pid"))
+            if not _ip(src) and not _ip(dst):
+                continue
+            name, state, t = str(first(r, "Owner", "Process Name") or names.get(pid, "")), str(first(r, "State")), when(r, "Created")
+            flow = {"src": _ip(src), "dst": _ip(dst), "sport": sport, "dport": dport} if _ip(src) and _ip(dst) and dport else None
+            self.add("network" if flow else "collected", "In memory: %s (PID %d) %s:%d to %s:%d %s" % (name or "unknown", pid, src, sport, dst or "-", dport, state), t, pos="netscan[%d]" % i, flow=flow, label="Connections in memory")
+            self.socket(pid, name, t, src, sport, dst, dport, state or "in memory")
+        for i, r in enumerate(rows("bash")):
+            self.add("command", "%s" % first(r, "Command"), when(r, "CommandTime"), pos="bash[%d]" % i, label="Commands in memory")
+        for i, r in enumerate(rows("svcscan")):
+            self.add("collected", "In memory: service %s, %s, %s: %s" % (first(r, "Name"), first(r, "Display"), first(r, "State"), first(r, "Binary (Registry)", "Binary")), pos="svcscan[%d]" % i, label="Services in memory")
+        for i, r in enumerate(rows("malware.malfind")):
+            self.add("collected", "In memory: %s (PID %d) has memory that can be written and run at %s, %s %s" % (first(r, "Process"), _pid(r.get("PID")), first(r, "Start VPN", "Start"), first(r, "Protection"), first(r, "Notes")), pos="malfind[%d]" % i, label="Code in memory")
+        return "memory image", READ, ""
 
     def assistant(self, what, fh, code, shown):
         """A file of an AI assistant. The label of a record says what is wrong with it: "danger", "setup" or "orders", with the kind behind it."""
@@ -1896,9 +1943,9 @@ def clock_differences(db):
 
 # ---- the whole case -------------------------------------------------------------------------
 
-def build(root, out, evidence, logs, sigma=True, shifts=None, say=lambda s: None, days=DAYS, check=True):
+def build(root, out, evidence, logs, sigma=True, shifts=None, say=lambda s: None, days=DAYS, check=True, memory=()):
     """Read everything below `root` into `out`/records.db and return what was found.
-    `evidence`: list of dicts with folder, host, collected_at, addresses, findings, kinds, shift."""
+    `evidence`: list of dicts with folder, host, collected_at, addresses, findings, kinds, shift. `memory`: saved results of memory images."""
     os.makedirs(out, exist_ok=True)
     target = os.path.join(out, "records.db")
     temp = target + ".new"
@@ -1930,6 +1977,10 @@ def build(root, out, evidence, logs, sigma=True, shifts=None, say=lambda s: None
         say("Reading other logs")
         rd.places = log_folders(root, folders)
         rd.folder(root, root, "", Clock(latest), folders)
+        rd.flush()
+    for path in memory:
+        say("Reading the results of a memory image")
+        rd.disk(path, os.path.relpath(path, root).replace(os.sep, "/"), "", Clock(latest))
         rd.flush()
     db.executescript("CREATE INDEX t ON records(time); CREATE INDEX h ON records(host, kind); CREATE INDEX f ON records(file); CREATE INDEX p ON programs(host, pid); CREATE INDEX s ON sockets(host, pid);")
     say("Judging %d records" % rd.count)

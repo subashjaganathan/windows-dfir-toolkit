@@ -16,12 +16,14 @@ import json
 import os
 import re
 import sqlite3
+import uuid
+from xml.etree import ElementTree
 
-core = records = case = None            # hawk_core, hawk_records, hawk_case
+core = records = case = programs = None # hawk_core, hawk_records, hawk_case, hawk_programs
 MARKS, INDICATORS, KNOWN, CHECKED = "marks.json", "indicators.json", "known_good.db", "indicators.json"
 WHAT = {"follow": "Follow up", "report": "Goes into the report", "normal": "Normal"}
-MOST_MARKS, MOST_INDICATORS = 5000, 20000
-TYPES = {"ip": "Address", "domain": "Name", "url": "Web address", "hash": "File hash", "file": "File name"}
+MOST_MARKS, MOST_INDICATORS, MOST_RULES = 5000, 20000, 500
+TYPES = {"ip": "Address", "domain": "Name", "url": "Web address", "hash": "File hash", "file": "File name", "text": "Text"}
 
 
 def _path(root, name):
@@ -225,7 +227,7 @@ def kind_of(value):
 
 
 def parse(data, source=""):
-    """The indicators of a list: plain text, CSV, or STIX 2 (JSON). Returns (items, number of lines without one)."""
+    """The indicators of a list: plain text, CSV, STIX 2 (JSON) or OpenIOC (XML). Returns (items, number of lines without one)."""
     text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace") if isinstance(data, bytes) else data
     out, lost = {}, 0
 
@@ -234,6 +236,11 @@ def parse(data, source=""):
             out.setdefault(got, {"type": got[0], "value": got[1], "note": core._clean(note, 200).strip(), "source": core._clean(source, 120)})
         return bool(got)
 
+    if re.match(r"\s*<(\?xml|ioc\b|openioc\b)", text, re.I):
+        for d in definitions(text, source):
+            for leaf in _leaves(d["logic"]):
+                lost += not (leaf["type"] and add((leaf["type"], leaf["value"]), d["name"]))
+        return list(out.values()), lost
     if text.lstrip()[:1] in "[{":
         try:
             doc = json.loads(text)
@@ -273,11 +280,132 @@ def indicators(root):
     return _load(root, INDICATORS, "items")
 
 
+def rules(root):
+    """The conditions of OpenIOC files: which indicators have to be there together."""
+    path = _path(root, INDICATORS)
+    return _load(root, INDICATORS, "rules") if os.path.isfile(path) and "rules" in core._read_json(path) else []
+
+
+# OpenIOC 1.0 and 1.1: a tree of AND and OR with single terms at its ends. What a term means is in its name.
+_TERMS = [(r"(md5sum|sha1sum|sha256sum|md5|sha1|sha256)$", "hash"), (r"(remoteip|ipv4address|network/ip|dnsentryitem/recorddata/ipv4address)$", "ip"),
+          (r"(network/dns|dnsentryitem/(host|recordname)|recorddata/host|urlhistoryitem/hostname|network/host)$", "domain"), (r"(urlhistoryitem/url|network/uri|fileDownloadHistoryItem/sourceurl)$", "url"),
+          (r"(fileitem/filename|processitem/name|prefetchitem/applicationfilename|moduleitem/name|driveritem/drivername)$", "file"),
+          (r"(path|registryitem/\w+|serviceitem/\w+|handle/name|taskitem/\w+|arguments|commandline|username|eventlogitem/message|useragent|cookiename|strings?/\w+|fullpath)$", "text")]
+
+
+def _is_xml(data):
+    return bool(re.match(br"(\xef\xbb\xbf)?\s*<" if isinstance(data, bytes) else r"\ufeff?\s*<", data)) or isinstance(data, bytes) and data[:2] in (b"\xff\xfe", b"\xfe\xff") and data[2:4] in (b"<\0", b"\0<")
+
+
+def definitions(data, source=""):
+    """The conditions in an OpenIOC file: [{name, source, logic}]. `logic` is {"all": [...]}, {"any": [...]} or one term."""
+    text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace") if isinstance(data, bytes) else data.lstrip("\ufeff")
+    if re.search(r"<!(doctype|entity)", text, re.I):                  # never needed, and a way to fill the memory
+        raise core.HawkError("This XML file defines entities. An OpenIOC file does not need them, so it was not read.")
+    try:
+        top = ElementTree.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", text))
+    except (ElementTree.ParseError, ValueError, RecursionError) as exc:
+        raise core.HawkError("The XML file is damaged: %s" % core._clean(exc, 120))
+    bare = lambda e: e.tag.rpartition("}")[2].lower()
+    count = [0]
+
+    def read(e, depth):
+        if bare(e) == "indicatoritem":
+            count[0] += 1
+            if count[0] > MOST_INDICATORS:
+                raise core.HawkError("The file holds more than %d terms." % MOST_INDICATORS)
+            where = next((x for x in e if bare(x) == "context"), None)
+            value = core._clean(next((x.text or "" for x in e if bare(x) == "content"), ""), 500).strip()
+            term = (where.get("search") or "" if where is not None else "").replace("\\", "/")
+            how = (e.get("condition") or "is").lower()
+            kind = next((k for rx, k in _TERMS if re.search(rx, term, re.I)), "")
+            no = e.get("negate", "").lower() == "true" or how in ("isnot", "containsnot")
+            plain = kind_of(value)
+            if kind == "file" and how in ("is", "isnot") and re.match(r"[^\\/:*?\"<>|]{3,255}$", value):
+                leaf = ("file", value.lower())
+            elif kind in ("hash", "ip", "domain", "url") and plain and (plain[0] == kind or {kind, plain[0]} <= {"domain", "url", "ip"}):
+                leaf = plain
+            elif kind in ("text", "file", "url", "domain") and len(value) >= 6 and how not in ("matches", "greater-than", "less-than"):
+                leaf = ("text", re.sub(r"^(hklm|hkey_local_machine|hkcu|hkey_current_user)\\", "", value.lower()))
+            else:
+                leaf = ("", value)
+            return {"type": leaf[0], "value": leaf[1], "term": core._clean(term, 120), "not": no}
+        parts = [x for x in (read(c, depth + 1) for c in e if bare(c) in ("indicator", "indicatoritem")) if x] if depth < 40 else []
+        return {"all" if (e.get("operator") or "OR").upper() == "AND" else "any": parts} if parts else None
+    out = []
+    for ioc in [x for x in top.iter() if bare(x) == "ioc"] or [top]:       # version 1.1 has no such element
+        name = next((x.text for x in ioc.iter() if bare(x) == "short_description" and x.text), "") or ioc.get("id") or "without a name"
+        logic = [read(x, 0) for d in ioc.iter() if bare(d) in ("definition", "criteria") for x in d if bare(x) == "indicator"]
+        logic = [x for x in logic if x]
+        if logic:
+            out.append({"name": core._clean(name, 200), "source": core._clean(source, 120), "logic": logic[0] if len(logic) == 1 else {"any": logic}})
+    if not out:
+        raise core.HawkError("This XML file holds no OpenIOC definition.")
+    return out
+
+
+def _leaves(logic):
+    if "term" in logic:
+        return [logic]
+    return [x for part in logic.get("all") or logic.get("any") or [] for x in _leaves(part)]
+
+
+def _meets(logic, state):
+    """True, False, or None when it cannot be known. `state`: (type, value) -> the same for one indicator."""
+    if "term" in logic:
+        got = state(logic["type"], logic["value"]) if logic["type"] else None
+        return got if got is None or not logic["not"] else not got
+    parts = [_meets(x, state) for x in logic.get("all") or logic.get("any") or []]
+    if "all" in logic:
+        return False if False in parts else None if None in parts else True
+    return True if True in parts else None if None in parts else False
+
+
+def judge_rules(root, rows, hosts):
+    """Every condition on every computer. `rows`: the result of check()."""
+    at = {(r["type"], r["value"]): r for r in rows}
+    out = []
+    for d in rules(root):
+        leaves, seen = _leaves(d["logic"]), []
+        for h in hosts:
+            def state(kind, value):
+                r = at.get((kind, value))
+                return None if not r or h in r["unable"] else any(w["host"] == h for w in r["where"])
+            have = sorted({x["value"] for x in leaves if not x["not"] and x["type"] and state(x["type"], x["value"])})
+            if have or any(x["not"] for x in leaves):
+                met = _meets(d["logic"], state)
+                seen.append({"host": h, "state": "met" if met else "not met" if met is False else "open", "have": have})
+        out.append({"name": d["name"], "source": d["source"], "terms": len(leaves), "unknown": sorted({x["term"] for x in leaves if not x["type"]})[:20], "hosts": seen})
+    return out
+
+
+def openioc(items, name, by="", when=""):
+    """Indicators as one OpenIOC 1.1 file. `items`: dicts with type and value. Any of them is enough."""
+    from xml.sax.saxutils import escape, quoteattr
+    terms = {"ip": ("PortItem", "PortItem/remoteIP", "IP"), "domain": ("Network", "Network/DNS", "string"), "url": ("UrlHistoryItem", "UrlHistoryItem/URL", "string"), "file": ("FileItem", "FileItem/FileName", "string"),
+             "path": ("FileItem", "FileItem/FullPath", "string")}
+    sums = {32: ("FileItem", "FileItem/Md5sum", "md5"), 40: ("FileItem", "FileItem/Sha1sum", "sha1"), 64: ("FileItem", "FileItem/Sha256sum", "sha256")}
+    number = lambda x: str(uuid.uuid5(uuid.NAMESPACE_URL, "hawk:%s:%s" % (name, x)))
+    lines, done = [], set()
+    for x in items:
+        value, kind = str(x["value"]), x["type"]
+        term = sums.get(len(value)) if kind == "hash" else ("RegistryItem", "RegistryItem/KeyPath", "string") if kind == "path" and value[:2].upper() == "HK" else terms.get(kind)
+        value = "".join(c for c in value if c >= " " and not "\ud800" <= c <= "\udfff" and c not in "\ufffe\uffff")
+        if not term or (term, value) in done:
+            continue
+        done.add((term, value))
+        lines.append('      <IndicatorItem id="%s" condition="%s" preserve-case="false" negate="false">\n        <Context document=%s search=%s type="mir"/>\n        <Content type="%s">%s</Content>\n      </IndicatorItem>'
+                     % (number(term[1] + value), "contains" if kind in ("url", "path") else "is", quoteattr(term[0]), quoteattr(term[1]), term[2], escape(value)))
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<OpenIOC xmlns="http://openioc.org/schemas/OpenIOC_1.1" id="%s" last-modified="%s" published-date="%s">\n  <metadata>\n    <short_description>%s</short_description>\n'
+            '    <authored_by>%s</authored_by>\n    <authored_date>%s</authored_date>\n  </metadata>\n  <criteria>\n    <Indicator id="%s" operator="OR">\n%s\n    </Indicator>\n  </criteria>\n  <parameters/>\n</OpenIOC>\n'
+            % (number(""), when[:19], when[:19], escape(name), escape(by), when[:19], number("all"), "\n".join(lines)))
+
+
 def add_indicators(root, data, source, by=""):
     """Add a list. Returns (new, already known, lines without an indicator)."""
     got, lost = parse(data, source)
     if not got:
-        raise core.HawkError("No address, name, web address, file name or hash was found in it. One per line, a CSV file or STIX 2 (JSON).")
+        raise core.HawkError("No address, name, web address, file name or hash was found in it. One per line, a CSV file, STIX 2 (JSON) or OpenIOC (XML).")
     with case._Lock(_path(root, INDICATORS)):
         have = {(x["type"], x["value"]): x for x in indicators(root)}
         fresh = [x for x in got if (x["type"], x["value"]) not in have]
@@ -285,7 +413,8 @@ def add_indicators(root, data, source, by=""):
             raise core.HawkError("The list would hold more than %d indicators." % MOST_INDICATORS)
         for x in fresh:
             x.update(by=core._clean(by, 80), at=case._now())
-        _save(_path(root, INDICATORS), {"hawk_indicators": 1, "items": list(have.values()) + fresh})
+        kept = {json.dumps(d, sort_keys=True): d for d in rules(root) + (definitions(data, source) if _is_xml(data) else [])}
+        _save(_path(root, INDICATORS), {"hawk_indicators": 1, "items": list(have.values()) + fresh, "rules": list(kept.values())[:MOST_RULES]})
     return len(fresh), len(got) - len(fresh), lost
 
 
@@ -308,7 +437,7 @@ def check(root, say=lambda s: None):
         raise core.HawkError("There are no indicators yet. Add a list first.")
     db = case.store(root)
     want = {t: {x["value"] for x in items if x["type"] == t} for t in TYPES}
-    lone = [v for v in want["file"] if not _TOKEN.match(v) or _TOKEN.match(v).group() != v]           # names with spaces or signs
+    lone = [("text", v) for v in want["text"]] + [("file", v) for v in want["file"] if not _TOKEN.match(v) or _TOKEN.match(v).group() != v]           # names with spaces or signs
     sites = {}
     for v in want["url"]:
         sites.setdefault(re.split(r"[/:?]", v)[0], []).append(v)
@@ -347,8 +476,8 @@ def check(root, say=lambda s: None):
                         found.add(("domain", rest))
                     rest = rest.partition(".")[2]
         for x in lone:
-            if x in low:
-                found.add(("file", x))
+            if x[1] in low:
+                found.add(x)
         if want["hash"]:
             for x in _HEX.findall(low):
                 if x in want["hash"]:
@@ -389,14 +518,14 @@ def check(root, say=lambda s: None):
     hosts = sorted(compared)
     for x in items:
         where, t, size = hits.get((x["type"], x["value"]), {}), x["type"], len(x["value"])
-        able = [h for h in ([h for h in hosts if h] or hosts) if (compared[h]["talk"] if t in ("ip", "domain", "url") else compared[h][size] if t == "hash" else compared[h]["list"])]
+        able = [h for h in ([h for h in hosts if h] or hosts) if (compared[h]["talk"] if t in ("ip", "domain", "url") else compared[h][size] if t == "hash" else compared[h]["names"] if t == "text" else compared[h]["list"])]
         spots = []
         for h, v in sorted(where.items()):
             got = db.get(v["numbers"][:1])
             spots.append(dict(v, host=h, record=got[0]["record"] if got else "", numbers=["R%d" % n for n in v["numbers"]], text=got[0]["text"][:300] if got else ""))
         rows.append(dict(x, state="found" if spots else "not found" if able else "not checked", where=spots, unable=[h for h in hosts if h and h not in able and h not in where]))
     rows.sort(key=lambda r: ({"found": 0, "not checked": 1, "not found": 2}[r["state"]], r["type"], r["value"]))
-    doc = {"hawk_checked": 1, "at": case._now(), "read_at": (case.summary(root) or {}).get("read_at", ""), "rows": rows,
+    doc = {"hawk_checked": 1, "rules": judge_rules(root, rows, [h for h in hosts if h] or hosts), "at": case._now(), "read_at": (case.summary(root) or {}).get("read_at", ""), "rows": rows,
            "compared": [{"host": h or "logs without a computer name", "records": c["names"], "talk": c["talk"], "list": c["list"]} for h, c in sorted(compared.items())]}
     _save(os.path.join(base, case.FOLDER, CHECKED), doc)
     return doc
@@ -426,6 +555,17 @@ def indicators_csv(doc):
             w.writerow([_cell(v) for v in (TYPES[r["type"]], r["value"], {"found": "Found", "not found": "Not found", "not checked": "Could not be checked"}[r["state"]], s.get("host", ""), s.get("records", ""),
                                            s.get("files", ""), s.get("first", ""), s.get("record", ""), s.get("text", "") or "; ".join(s.get("paths", [])), r["note"], r["source"])])
     return "\ufeff" + out.getvalue()
+
+
+def risk_text(t, most=40):
+    """The programs to look at first, with every reason."""
+    lines = []
+    for i in programs.ranked(t["programs"])[:most]:
+        p = t["programs"][i]
+        if p["risk"]["level"]:
+            lines.append("%3d  %-6s  %s (%s)  %s  [%s]" % (p["risk"]["points"], p["risk"]["level"], p["name"], p["pid"], (p["command"] or p["path"])[:160], p["record"]))
+            lines += ["         +%d  %s%s" % (n, why, "  (%s)" % fid if fid else "") for n, why, fid in p["risk"]["why"]]
+    return "\n".join(lines) or "No program of this list has a reason to look at it first. That does not prove that all are good."
 
 
 # ---- known files -----------------------------------------------------------------------------------------------------
@@ -473,6 +613,17 @@ def known(root):
         return {"count": db.execute("SELECT count(*) FROM good").fetchone()[0], "lists": [dict(zip(("name", "at", "added"), r)) for r in db.execute("SELECT name, at, added FROM lists ORDER BY at")]}
     except sqlite3.Error as exc:
         raise core.HawkError("The list of known files cannot be read (%s): %s" % (core._clean(exc, 100), p))
+    finally:
+        db.close()
+
+
+def _good(root, hashes):
+    """Those of the hashes that are on the list of known good files."""
+    if not hashes or not known_path(root):
+        return set()
+    db = sqlite3.connect(known_path(root))
+    try:
+        return {h for h in hashes if db.execute("SELECT 1 FROM good WHERE sha = ?", (h,)).fetchone()}
     finally:
         db.close()
 
@@ -542,20 +693,22 @@ def split(words):
 
 # ---- programs --------------------------------------------------------------------------------------------------------------
 
-def tree(root, host, source="", limit=6000):
+def tree(root, host, source="", limit=6000, cases=None):
     """The programs of a computer, each below the one that started it, with its connections. `source`: a file with running
-    programs, or "log" for the program starts that logs recorded. Returns programs, sockets and what there is to choose from."""
+    programs, or "log" for the program starts that logs recorded. `cases`: the results of the case, for the risk of every
+    program. Returns programs, sockets and what there is to choose from."""
     db = case.store(root)
     hosts = db.program_hosts()
     host = host or (hosts[0] if hosts else "")
-    programs, sockets = db.programs(host), db.sockets(host)
-    lists = {}
-    for p in programs:
-        lists.setdefault(p["file"] if p["seen"] == "running" else "log", []).append(p)
+    sockets, lists, kinds = db.sockets(host), {}, {}
+    for p in db.programs(host):
+        name = p["file"] if p["seen"] != "started" else "log"
+        kinds[name] = p["seen"]
+        lists.setdefault(name, []).append(p)
     if not lists:
         return {"hosts": hosts, "host": host, "sources": [], "source": "", "programs": [], "sockets": [], "more": 0}
     taken = {name: max(p["started"] or "" for p in rows) for name, rows in lists.items()}
-    names = sorted((n for n in lists if n != "log"), key=lambda n: taken[n], reverse=True) + (["log"] if "log" in lists else [])
+    names = sorted((n for n in lists if n != "log"), key=lambda n: (kinds[n] == "running", taken[n]), reverse=True) + (["log"] if "log" in lists else [])
     pick = source if source in lists else names[0]
     rows = lists[pick]
     more = max(0, len(rows) - limit)
@@ -596,10 +749,16 @@ def tree(root, host, source="", limit=6000):
         o = owner(s["pid"], s["time"] if pick == "log" else "")
         if o is not None:
             found.append(dict(s, record="R%d" % s["record"], of=o))
-    return {"hosts": hosts, "host": host, "sources": [{"id": n, "programs": len(lists[n]), "last": taken[n]} for n in names], "source": pick, "programs": out, "sockets": found[:20000], "more": more}
+    if cases is not None:
+        about = [f for c in cases if c["host"].lower() == host.lower() for f in c["findings"]]
+        good = _good(root, {p["sha"].lower() for p in out if p["sha"]})
+        for p, r in zip(out, programs.rate(out, found, about, indicators(root), good)):
+            p["risk"] = r
+    return {"hosts": hosts, "host": host, "sources": [{"id": n, "programs": len(lists[n]), "last": taken[n], "kind": kinds[n]} for n in names], "source": pick, "programs": out, "sockets": found[:20000], "more": more}
 
 
 def tree_text(t):
+    """The tree as text. A number in front of a program is its risk, when it has one."""
     kids, wires, lines = {}, {}, []
     for i, p in enumerate(t["programs"]):
         kids.setdefault(p["up"], []).append(i)
@@ -610,7 +769,8 @@ def tree_text(t):
     while stack:
         i, d = stack.pop()
         p = t["programs"][i]
-        lines.append("%s%s (%s)  %s  %s%s" % ("  " * min(d, 30), p["name"], p["pid"], p["started"], p["command"][:200] or p["path"], "  [%s, %s]" % (p["user"], p["record"]) if p["user"] else "  [%s]" % p["record"]))
+        risk = p.get("risk") or {"points": 0, "level": ""}
+        lines.append("%s%s%s (%s)  %s  %s%s" % ("  " * min(d, 30), "[risk %d] " % risk["points"] if risk["level"] else "", p["name"], p["pid"], p["started"], p["command"][:200] or p["path"], "  [%s, %s]" % (p["user"], p["record"]) if p["user"] else "  [%s]" % p["record"]))
         lines += ["%s  -> %s:%s %s" % ("  " * min(d, 30), s["dst"], s["dport"], s["state"]) for s in wires.get(i, [])[:10]]
         stack += [(k, d + 1) for k in reversed(kids.get(i, []))]
     return "\n".join(lines)
