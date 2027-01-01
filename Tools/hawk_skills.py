@@ -773,9 +773,17 @@ def score(c):
     return _scored(why or [[0, "No finding asks for attention. That does not prove the computer is clean."]])
 
 
+def rated(cases):
+    """What gets a score. A memory image counts by itself when it holds something, or when nothing else came from that computer."""
+    hosts = {c["host"].lower() for c in cases if c["tool"] != core.MEMORY}
+    return [c for c in cases if c["tool"] != core.MEMORY or c["host"].lower() not in hosts or any(core._rank(f) >= 2 for f in c["findings"])]
+
+
 def label(c, cases):
     """The name of a computer, with the day when the case holds more than one collection of it."""
     same = [o for o in cases if o["host"].lower() == c["host"].lower() and o["tool"] == c["tool"]]
+    if c["tool"] == core.MEMORY:
+        return "%s (memory)" % c["host"]
     return "%s (collected %s)" % (c["host"], c["collected_at"][:16].replace("T", " ") or "at an unknown time") if len(same) > 1 else c["host"]
 
 
@@ -948,7 +956,7 @@ def proposed_actions(root, cases):
     """Steps that the findings ask for and that are not on the list yet."""
     have = {re.sub(r"\W+", " ", a["what"].lower()).strip() for a in actions(root)}
     out = []
-    for c in sorted((c for c in cases if c["tool"] != core.MEMORY), key=lambda c: -score(c)["score"]):
+    for c in sorted(rated(cases), key=lambda c: -score(c)["score"]):
         a = core.analyse(c)
         if a["level"] not in ("medium", "high", "critical"):
             continue

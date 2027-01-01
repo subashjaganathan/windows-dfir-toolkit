@@ -509,11 +509,20 @@ def _load_memory(path, doc):
     # 5. Plugins whose rows are findings by themselves
     # Windows does not care about capital letters or how the disk is written; Volatility's check does.
     disk = lambda p: re.sub(r"^(\\device\\harddiskvolume\d+|\\\?\?\\[a-z]:|[a-z]:)", "", re.sub(r"^\\systemroot(?=\\)", r"\\windows", str(p or "").lower()))
+
+    def ghost(r):
+        """Volatility names every open file that is marked for deletion. Only program code matters: updaters delete data files all the time."""
+        name, path = str(r.get("Process") or "").lower(), str(r.get("Path") or "").lower()
+        if _num(r.get("DeletePending")) == 1 or _num(r.get("DeleteOnClose")) == 1:
+            file = path.rpartition("\\")[2]
+            return "code" if not file or file.endswith((".exe", ".dll", ".sys", ".scr", ".com")) or name and file[:14] == name[:14] else "data"
+        return "none" if r.get("FILE_OBJECT") == 0 and name not in ("system", "registry", "memcompression", "secure system", "vmmem") else ""
     direct = ([("malware.hollowprocesses", "MEM-HOLLOW", "The program in memory is not the one on disk: {Process} (PID {PID})", "critical", ["T1055.012"], lambda r: True),
                ("malware.pebmasquerade", "MEM-MASK", "A program hides its real name: {EPROCESS_ImageFileName} (PID {PID})", "high", ["T1036"],
                 lambda r: r.get("PEB_ImageFilePath_Spoofed") is True and disk(r.get("PEB_ImageFilePath")) != disk(r.get("EPROCESS_SeAudit_ImageFileName"))),
-               ("malware.processghosting", "MEM-GHOST", "A program runs from a file that was deleted before it started: {Process} (PID {PID})", "high", ["T1055"],
-                lambda r: _num(r.get("DeletePending")) == 1 or _num(r.get("DeleteOnClose")) == 1),
+               ("malware.processghosting", "MEM-GHOST", "A program runs from a file that was deleted or is about to be: {Process} (PID {PID})", "high", ["T1055"],
+                lambda r: ghost(r) == "code"),
+               ("malware.processghosting", "MEM-NOFILE", "Windows knows no file for a running program: {Process} (PID {PID})", "medium", ["T1055"], lambda r: ghost(r) == "none"),
                ("malware.drivermodule", "MEM-DRIVER", "A driver is hidden from the system's own list: {Driver Name}", "high", ["T1014"],
                 lambda r: r.get("Known Exception") is False)] if windows else
               [("malware.check_syscall", "MEM-HOOK", "A system call was replaced: number {Index} in {Table Name}", "critical", ["T1014"],
@@ -2158,7 +2167,7 @@ class McpServer:
 
     def _story(self, a):
         cases, skills = self._whole(), _skill_tools()
-        return {"computers": sorted((dict(skills.score(c), host=c["host"], tool=c["tool"]) for c in cases if c["tool"] != MEMORY), key=lambda s: -s["score"]),
+        return {"computers": sorted((dict(skills.score(c), host=c["host"], tool=c["tool"]) for c in skills.rated(cases)), key=lambda s: -s["score"]),
                 "stories": [{k: v for k, v in s.items() if k != "case"} for s in skills.stories(cases)], "fitting_guide": skills.suggest_guide(cases)}
 
     def _guide(self, a):
@@ -2533,6 +2542,8 @@ def _run_plugin(vol, image, plugin, extra, timeout):
                 return {"rows": _slim(rows)}
         except (ValueError, RecursionError):
             pass
+        if "invalid choice" in err:
+            break
         if re.search(r"symbol_table_name|symbol table|unsatisfied", err + text, re.I):
             return {"error": "no symbol file for this system version"}
         lines = [x.strip() for x in err.splitlines() if x.strip() and not x.startswith("Volatility 3")]
@@ -2834,7 +2845,7 @@ class UiServer:
                 cases = [_case_tools().with_decisions(c) for c in self.cases.values()]
             if name == "story":
                 path = os.path.join(self.root, _case_tools().FOLDER, "case.json")
-                return {"computers": sorted((dict(skills.score(c), host=skills.label(c, cases), tool=c["tool"]) for c in cases if c["tool"] != MEMORY), key=lambda s: -s["score"]),
+                return {"computers": sorted((dict(skills.score(c), host=skills.label(c, cases), tool=c["tool"]) for c in skills.rated(cases)), key=lambda s: -s["score"]),
                         "unfinished": (_case_tools().summary(self.root) or {}).get("unfinished") or [],
                         "stories": [{k: v for k, v in s.items() if k != "case"} for s in skills.stories(cases)], "guide": skills.suggest_guide(cases),
                         "malware": (_read_json(path).get("malware") if os.path.isfile(path) else None) or {}, "studies": _skill_tools().studies(self.root, _read_json(path).get("malware") if os.path.isfile(path) else None)}
@@ -3155,7 +3166,7 @@ def _case_command(args):
 
 def _print_scores(cases):
     skills = _skill_tools()
-    rows = sorted(((skills.score(c), c) for c in cases if c["tool"] != MEMORY), key=lambda x: -x[0]["score"])
+    rows = sorted(((skills.score(c), c) for c in skills.rated(cases)), key=lambda x: -x[0]["score"])
     print("\nWhat to look at first (0 to 100; no probability and no proof):")
     for s, c in rows:
         print("  %3d  %-18s %s" % (s["score"], s["band"], skills.label(c, cases)))
@@ -3176,7 +3187,7 @@ def _skill_command(args):
     cases = tools.whole(root)[0]
     if args.cmd == "score":
         if args.json:
-            print(json.dumps([dict(skills.score(c), host=c["host"], tool=c["tool"]) for c in cases if c["tool"] != MEMORY], indent=1))
+            print(json.dumps([dict(skills.score(c), host=c["host"], tool=c["tool"]) for c in skills.rated(cases)], indent=1))
         else:
             _print_scores(cases)
     elif args.cmd == "guide":

@@ -108,7 +108,7 @@ def rate(rows, sockets=(), findings=(), indicators=(), good=()):
             count[pl[0]["id"]] = count.get(pl[0]["id"], 0) + 1
     out = []
     for i, p in enumerate(rows):
-        why, name, path = [], names[i], p["path"].lower().replace("/", "\\") if "\\" in p["path"] else p["path"].lower()
+        why, name, path = [], names[i], re.sub(r"^\\systemroot(?=\\)", r"c:\\windows", p["path"].lower().replace("/", "\\")) if "\\" in p["path"] else p["path"].lower()
         add = lambda points, text, finding="": why.append([points, text, finding])
         home, sign = _HOME.get(name), (p["signed"] or "").lower().replace(" ", "")
         trusted = bool(p["sha"]) and p["sha"].lower() in good

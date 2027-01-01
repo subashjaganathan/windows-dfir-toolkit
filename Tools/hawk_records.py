@@ -785,6 +785,8 @@ class Reader:
             return "system journal", CLOSED, "Binary journal. The collector exports it as text (journal_export), and that is read."
         if head[:4] in (b"FILE", b"BAAD") or "usnjrnl" in low:
             return "file table", CLOSED, "Read during the collection; the result is in Program_History." if self.has("ProgramHistory") else "Run Analyze-Evidence.ps1 on Windows to read it."
+        if size >= 64 << 20 and re.search(r"\.(raw|dmp|mem|vmem|lime|aff4)$", low):       # some start like a program
+            return "memory copy", CLOSED, "`hawk case` and `hawk memory FILE` read it with Volatility."
         if head[:4] in _PROGRAM or head[:2] == b"MZ":
             return "program", CLOSED, "A program file. Check it with the malware scanner."
         if re.search(r"\.(raw|dmp|mem|vmem|lime|aff4)$", low):
