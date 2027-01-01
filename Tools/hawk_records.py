@@ -8,6 +8,9 @@ the reason. Standard library only, Python 3.6 or newer.
 import bz2
 import csv
 import datetime
+import email
+import email.policy
+import email.utils
 import gzip
 import hashlib
 import io
@@ -726,6 +729,8 @@ class Reader:
             except ValueError:
                 fh.seek(0)
                 self.n = 0
+        if name.endswith(".eml") or len({x.lower() for x in _MAIL_HEAD.findall(head[:20000])}) >= 4 and _MAIL_HEAD.match(head):
+            return self.mail(fh)
         text = io.TextIOWrapper(fh, encoding=code, errors="replace", newline=None)
         try:
             return self.text(text, head.decode(code, "replace"), low, name, size)
@@ -1024,6 +1029,49 @@ class Reader:
         text = ("%s; %s" % (title, _flat(small)))[:MAX_TEXT]
         self.add("collected", text, t, _row_user(small), "findings[%d]" % i, label=str(f.get("subcategory") or what), sha=self.only_file(small, text))
 
+    def mail(self, fh):
+        """One saved mail: who, when, subject, attachments with their hash, links and the beginning of its text."""
+        msg = email.message_from_binary_file(fh, policy=email.policy.default)
+
+        def head(key):
+            try:
+                return re.sub(r"\s+", " ", str(msg.get(key) or "")).strip()[:300]
+            except Exception:                            # a header written to break readers
+                return ""
+
+        def when(text):
+            try:
+                t = email.utils.parsedate_to_datetime(text)
+                return (t.astimezone(datetime.timezone.utc) if t.tzinfo else t).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except Exception:
+                return ""
+        try:
+            hops = [re.sub(r"\s+", " ", str(x)) for x in msg.get_all("Received") or []]
+        except Exception:
+            hops = []
+        arrived, sent = when(hops[0].rsplit(";", 1)[-1]) if hops else "", when(head("Date"))
+        words, links, files = [], [], []
+        for part in msg.walk():
+            if part.is_multipart():
+                continue
+            try:
+                name, data = part.get_filename() or "", part.get_payload(decode=True) or b""
+            except Exception:
+                continue
+            if name:
+                files.append("%s (%s, sha256 %s)" % (re.sub(r"\s+", " ", name)[:120], size_text(len(data)), hashlib.sha256(data).hexdigest()))
+            elif part.get_content_maintype() == "text":
+                text = data[:400000].decode("utf-8", "replace")
+                links += re.findall(r"(?i)\bhttps?://[^\s\"'<>)]+", text)
+                if "html" in part.get_content_type():
+                    text = re.sub(r"(?is)<(style|script)\b.*?</\1>|<[^>]+>", " ", text)
+                words.append(re.sub(r"\s+", " ", text).strip())
+        rows = [("from", head("From")), ("reply to", head("Reply-To")), ("to", head("To")), ("subject", head("Subject")), ("arrived", arrived), ("sent, as the sender says", sent),
+                ("came from", "; ".join(ip for x in hops[-1:] for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", x))), ("attachments", ", ".join(files[:10])),
+                ("links", " ".join(x[:200] for x in list(dict.fromkeys(links))[:12])), ("text", " ".join(words)[:500])]
+        self.add("mail", "mail " + "; ".join("%s: %s" % r for r in rows if r[1]), arrived or sent, email.utils.parseaddr(head("To"))[1], pos="mail")
+        return "mail", READ, ""
+
     def text(self, fh, head, low, name, size):
         if size > 2 * 1024 * 1024 * 1024:
             return "text", CLOSED, "Larger than 2 GB. Split the file and run again."
@@ -1265,6 +1313,32 @@ def looked_around(db):
     return out
 
 
+_MAIL_HEAD = re.compile(rb"(?im)^(from|to|subject|date|received|message-id|return-path|mime-version|delivered-to):")
+_RISKY = re.compile(r"(?i)\.(exe|scr|com|jse?|vb[se]|wsf|hta|lnk|iso|img|vhdx?|do[ct]m|xls[mb]|xltm|ppt?m|one|bat|cmd|ps1|msi|jar|zip|rar|7z|html?|svg|chm|cab)$")
+
+
+def _mails(db, bad):
+    """Mails whose file is also on a computer: (mail row, file name, link or "", host, IDs that name the address, record numbers, first time there)."""
+    asked = 0
+    for rid, t, text in db.execute("SELECT id, time, text FROM records WHERE kind = 'mail' ORDER BY time, id").fetchall():
+        links = re.findall(r"https?://[^\s;]+", (re.search(r"; links: (.*?)(?:; text: |$)", text) or [""])[0])
+        part = re.search(r"; attachments: (.*?)(?:; links: |; text: |$)", text)
+        names = [(n, "") for n in re.findall(r"(?:^|, )([^,]+?) \([^()]*, sha256 [0-9a-f]{64}\)", part.group(1))] if part else []
+        names += [(re.split(r"[?#]", x)[0].rsplit("/", 1)[-1], x) for x in links]
+        known = sorted({i for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", " ".join(links)) for i in bad.get(ip, [])})
+        for name, link in names:
+            if len(name) < 7 or not re.search(r"\.\w{2,5}$", name) or not (_RISKY.search(name) or known) or asked >= 60:
+                continue
+            asked += 1
+            hosts = {}
+            for n, host, at in db.execute("SELECT id, host, time FROM records WHERE host != '' AND kind NOT IN ('mail', 'text file') AND text LIKE ? ESCAPE '\\' ORDER BY time = '', time LIMIT 500",
+                                          ["%" + re.sub(r"([%_\\])", r"\\\1", name) + "%"]):
+                if not (t and at and _seconds(at) < _seconds(t) - 3600):       # there before the mail was: another file with this name
+                    hosts.setdefault(host, []).append((n, at))
+            for host, seen in sorted(hosts.items()):
+                yield rid, t, text, name, link, host, known, [n for n, _ in seen], next((at for _, at in seen if at), "")
+
+
 def judge(db, owner, bad, unplaced=()):
     """Findings from the records alone. `owner`: address -> computer. `bad`: address -> IDs of findings that name it.
     `unplaced`: collected computers whose own address is not in the evidence."""
@@ -1340,7 +1414,16 @@ def judge(db, owner, bad, unplaced=()):
         if len(r) >= 20 and not re.match(r"(?i)\.(\d+|\d{4}-?\d\d-?\d\d.*|gz|xz|bz2|zst|zip|bak|old|orig|tmp|part)$", end):      # log rotation, backups
             add("RENAME", host + end, host, "%d files were renamed to end in %s (log of the file server)" % (len(r), end), "critical",
                 "First %s, last %s UTC. Files that all get the same new ending within minutes are the main sign of ransomware." % (r[0][0], r[-1][0]), ["T1486"], "impact", r[0][0], [i for _, i in r])
-    # 5. Somebody who looks around: many different questions about the computer in a row
+    # 5. A mail whose attachment or linked file is on a computer
+    for rid, t, text, file, link, host, known, ids, there in _mails(db, bad):
+        who = [(re.search(r"(?:^mail |; )%s: (.*?)(?:; [a-z][a-z, ]+: |$)" % k, text) or ["", "?"])[1] for k in ("from", "to", "subject")]
+        if any(f["id"] == _number("MAIL", host + file) for f in out):
+            continue
+        add("MAIL", host + file, host, "A mail %s %s, and that file is on this computer" % ("with a link to" if link else "with the attachment", file), "high" if known else "medium",
+            'From %s to %s, subject "%s".%s%s%s' % (who[0], who[1], who[2], " Link: %s." % link if link else "", " Its address is also in: %s." % ", ".join(known[:6]) if known else "",
+                                                     " The file is first seen on this computer at %s UTC." % there if there else ""),
+            ["T1566.002" if link else "T1566.001"], "initial-access", t, [rid] + ids)
+    # 6. Somebody who looks around: many different questions about the computer in a row
     for n, (host, user, a, b, asked, ids, lines) in enumerate(looked_around(db)):
         again = any(f["id"] == _number("LOOK", host + user) for f in out)
         add("LOOK", host + user + (str(n) if again else ""), host, "Somebody looked around: %d different questions about this computer in a row%s" % (len(asked), ", as " + user if user else ""), "medium",

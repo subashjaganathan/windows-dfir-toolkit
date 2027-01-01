@@ -282,7 +282,7 @@ function stages(rows) {
     return h("button", { class: "stage", onclick: () => { filter = { ...FILTER, tactic: t }; go("findings"); } }, h("span", null, t), h("b", { class: "num" }, fs.length), line); }));
 }
 const computerTable = pcs => table([["Level", c => level(c.level), c => SEV.indexOf(c.level), "fit"], ["Computer", c => [h("button", { class: "link" }, c.target), h("div", { class: "small mut" }, c.headline)], c => c.target.toLowerCase()],
-  ["System", machine, machine, "fit opt"], ["Address", c => h("span", { class: "mono" }, c.addresses.slice(0, 2).join(", ") || "unknown"), null, "opt"], ["Collected (UTC)", c => when(c.at), c => c.at, "fit opt"],
+  ["System", machine, machine, "fit opt"], ["Address", c => h("span", { class: "mono" }, c.addresses.length ? c.addresses.slice(0, 2).map(a => h("div", null, a)) : "unknown"), null, "fit opt"], ["Collected (UTC)", c => when(c.at), c => c.at, "fit opt"],
   ["Conclusion", c => c.conclusion ? CONCLUSION[c.conclusion] + (c.reviewed ? ", reviewed" : "") : h("span", { class: "mut" }, "open"), c => c.conclusion, "fit opt"]], pcs, { open: c => go("open/" + c.id), empty: "No collection of a computer is in this folder." });
 
 // One line of time for every computer. Marks at the same moment are stacked.
@@ -421,7 +421,24 @@ function attackView() {
 function computersView() {
   const pcs = state.cases.filter(c => !isScan(c)), miss = state.dashboard.missing;
   show(head("Computers", "Every collection in this folder. Open one for its summary, findings and notes.", pcs.length > 1 ? link("compare", "Compare two") : null, link("collect", "Collect evidence")), panel("", computerTable(pcs)),
-    miss.length ? panel("Named in findings, but nothing was collected", table([["Address", m => h("b", { class: "mono" }, m.value), m => m.value, "fit"], ["Named in", m => m.in.join(", ")]], miss)) : null);
+    miss.length ? panel("Named in findings, but nothing was collected", table([["Address", m => h("b", { class: "mono" }, m.value), m => m.value, "fit"], ["Named in", m => m.in.join(", ")]], miss)) : null,
+    state.read ? labelPanel() : null);
+}
+// An AI assistant sees HOST-2 and USER-3 in place of names. Here they get their names back, on this computer only.
+function labelPanel() {
+  const box = h("div"), p = panel("Real names for an answer of the assistant", h("div", { class: "pad" }, box));
+  call("labels", {}).then(r => {
+    const names = Object.entries(r.labels);
+    if (!names.length) { p.hidden = true; return; }
+    const out = h("pre", { class: "code" }), put = text => { out.hidden = !text; out.textContent = text.replace(/(?<![A-Za-z0-9])(?:HOST|USER|DOMAIN|EMAIL|INTERNAL-NAME|SID|MAC|PRIVATE-IP)-[1-9]\d*(?![A-Za-z0-9])/g, m => r.labels[m] || m); };
+    put("");
+    const number = x => +x[0].split("-").pop(), kind = x => x[0].replace(/-\d+$/, "");
+    names.sort((a, b) => kind(a).localeCompare(kind(b)) || number(a) - number(b));
+    box.append(h("p", { class: "mut" }, "Claude sees labels in place of names. Paste its answer here to read it with the real names. Nothing is sent: this happens on this computer."),
+      h("textarea", { "aria-label": "Answer of the assistant", placeholder: "For example: HOST-2 was attacked first.", oninput: e => put(e.target.value) }), out,
+      h("details", null, h("summary", null, many(names.length, "label")), table([["Label", x => h("b", { class: "mono" }, x[0]), x => x[0], "fit"], ["Real name", x => x[1]]], names)));
+  }).catch(e => box.append(h("p", null, e.message)));
+  return p;
 }
 
 // ---- records and evidence files --------------------------------------------

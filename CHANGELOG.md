@@ -7,6 +7,11 @@
 - A Windows collection that was not analysed yet is told loudly, and the Windows toolkit does that step itself.
 - Files in a folder such as `suspicious-files`, and saved mails, are checked for malware when a case is read.
 - Two collections of one computer are shown with their dates.
+- Saved mails (`.eml`) are read as mails: sender, recipient, time, links, and attachments with their hash. A mail whose file is
+  also on a collected computer becomes a finding, so the attack story starts where the attack started.
+- An AI assistant sees the same label for the same computer or person in every conversation about a case. The command `names`
+  and the page under Computers turn the labels back into real names.
+- The guides count every search word, also in collected results. Before, some words showed 0 although records were there.
 - **New: attack stories.** Findings on the same computer or address are joined into one story with a name, such as ransomware
   or data theft. It says how sure that is, what is not visible and what else it could be. A score with reasons shows which
   computer to look at first.

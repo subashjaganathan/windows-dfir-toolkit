@@ -2055,6 +2055,21 @@ def _schema(required=(), **props):
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
 
 
+LABELS = "labels.json"
+
+
+def labels_of(root):
+    """{label: real name} of the labels an AI assistant was shown for this case."""
+    path = os.path.join(root, NOTES_FOLDER, LABELS)
+    if not os.path.isfile(path) or os.path.islink(path):
+        return {}
+    try:
+        doc = _read_json(path)
+        return {k: v for k, v in doc["labels"].items() if _LABEL_RE.fullmatch(k) and isinstance(v, str) and v}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise HawkError("The names behind the labels cannot be read (%s): %s" % (_clean(exc, 120), path))
+
+
 class McpServer:
     """Access to cases below one folder. Evidence is only read. The one thing a client can write is a
     suggestion for a finding, which waits for a person (not with suggest=False). Speaks the 2026-07-28 protocol and
@@ -2065,6 +2080,8 @@ class McpServer:
         self.may_write = set()
         self.root, self.masked, self.info = os.path.realpath(root), mask, {"name": name, "version": version}
         self.masker = masker_for([])            # kept, so one label always means one value
+        self.closed = False
+        self._same_labels()
         path = {"type": "string", "description": "Evidence folder or scan report, relative to the server's root folder."}
         self.tools = {}
         self.add("list_cases", "List evidence folders and scan reports that can be opened.", _schema(), self._list)
@@ -2157,15 +2174,17 @@ class McpServer:
         tools = _case_tools()
         stamp = []
         for p in (os.path.join(self.root, tools.FOLDER, "case.json"),) + tuple(sorted(glob.glob(os.path.join(glob.escape(self.root), NOTES_FOLDER, "*.json")))):
+            if os.path.basename(p) == LABELS:
+                continue
             stamp.append((p, os.path.getmtime(p) if os.path.isfile(p) else 0))
         if stamp != self.whole_at:
             self.whole_cases, doc = tools.whole(self.root)
             if doc:
-                hosts = {k["host"] for k in tools.store(self.root).kinds()}
+                hosts = sorted({k["host"] for k in tools.store(self.root).kinds()})
                 for h in hosts:
                     if h:
                         self.masker.host(h)
-                for name in tools.store(self.root).people():
+                for name in sorted(tools.store(self.root).people()):
                     if name.lower() not in _PLAIN_WORDS:
                         self.masker.add("USER", name)
             self.masker.study(self.whole_cases)
@@ -2325,7 +2344,30 @@ class McpServer:
             elif isinstance(v, str):
                 self.masker.learn(v)
         walk(result)
-        return self.masker.deep(result)
+        if not self._is_read() or self.closed:           # without a case there is no place for the labels
+            return self.masker.deep(result)
+        try:
+            with _case_tools()._Lock(os.path.join(self.root, NOTES_FOLDER, LABELS)):
+                self._same_labels()
+                before = len(self.saved)
+                result = self.masker.deep(result)
+                if len(self.masker.back) != before:
+                    self.saved = dict(self.masker.back)
+                    _case_tools()._save(os.path.join(self.root, NOTES_FOLDER, LABELS), {"hawk_labels": 1, "about": "Real names behind the labels an AI assistant sees. Keep this file with the case.", "labels": self.saved})
+            return result
+        except (OSError, HawkError):                     # a folder that cannot be written: the labels hold until the program ends
+            self.closed = True
+            return self.masker.deep(result)
+
+    def _same_labels(self):
+        """Take over the labels of earlier conversations about this case, so that HOST-2 stays the same computer.
+        New names that were not sent yet get the next free numbers."""
+        self.saved = labels_of(self.root) if self.masked else {}
+        if any(self.masker.back.get(k) != v for k, v in self.saved.items()):
+            mine = list(self.masker.back.items())
+            self.masker.map, self.masker.back = {v.lower(): k for k, v in self.saved.items()}, dict(self.saved)
+            for label, value in mine:
+                self.masker.add(label.rpartition("-")[0], value)
 
     def call(self, params):
         name = params.get("name")
@@ -2334,6 +2376,7 @@ class McpServer:
         _, schema, func = self.tools[name]
         args = params.get("arguments") or {}
         if self.masked and isinstance(args, dict):       # the client only knows the labels
+            self._same_labels()
             args = {k: self.masker.restore(v) if isinstance(v, str) else v for k, v in args.items()}
         problem = self._check(schema, args)
         try:
@@ -2772,6 +2815,8 @@ class UiServer:
             words = text("words").lower()
             rows = [f for f in rows if (not body.get("open") or f["status"] != "read") and words in (f["path"] + " " + f["kind"] + " " + f["reason"]).lower()]
             return {"total": len(rows), "rows": rows[:500], "kinds": sorted({k["kind"] for k in kinds}), "hosts": sorted({k["host"] for k in kinds if k["host"]})}
+        if name == "labels":
+            return {"labels": labels_of(self.root)}
         if name in ("story", "guides", "guide", "actions"):
             self.refresh()
             skills = _skill_tools()
@@ -3347,6 +3392,9 @@ def build_parser(prog="hawk"):
     s = sub.add_parser("score", help="which computer to look at first, with every reason")
     s.add_argument("root")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("names", help="real names behind the labels (HOST-1, USER-2) that an AI assistant used")
+    s.add_argument("root")
+    s.add_argument("text", nargs="?", default="", help="a text file with an answer of the assistant: show it with the real names")
     s = sub.add_parser("guide", help="step-by-step guides for an investigation, filled with what the case holds")
     s.add_argument("root")
     s.add_argument("name", nargs="?", default="", help="without a name: the list of guides")
@@ -3518,6 +3566,17 @@ def main(argv=None, prog="hawk", server=McpServer, scan=None):
                 raise HawkError("Not a folder: %s" % args.root)
             got = _manual_tools().make(os.path.realpath(args.root), args.output, lambda t: sys.stderr.write(t + "\n"))
             print("%d tables, a timeline with %d rows, %d original files (%d unpacked).\nOpen: %s" % (got["tables"], got["rows"], got["originals"], got["unpacked"], os.path.join(got["folder"], "START-HERE.html")))
+            return 0
+        if args.cmd == "names":
+            names = labels_of(os.path.realpath(args.root))
+            if not names:
+                print("No AI assistant has read this case yet, so there are no labels.")
+            elif args.text:
+                with open(args.text, encoding="utf-8", errors="replace") as fh:
+                    print(_LABEL_RE.sub(lambda m: names.get(m.group(), m.group()), fh.read(1 << 22)))
+            else:
+                for k in sorted(names, key=lambda k: (k.rpartition("-")[0], int(k.rpartition("-")[2]))):
+                    print("%-18s %s" % (k, _clean(names[k], 200)))
             return 0
         if args.cmd in ("score", "guide", "actions"):
             if not os.path.isdir(args.root):

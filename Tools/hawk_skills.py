@@ -734,15 +734,17 @@ def work_through(root, gid, cases=None):
     for rid, host, when, kind, text in db.each():           # one pass for all steps
         low = None
         for i, words in enumerate(looks):
-            if kind not in needs[i]:
-                continue
+            if kind not in needs[i] and kind not in ("collected", "text file", "mail"):
+                continue                                     # not the long lists of file times: every word is in there
             low = low or text.lower()
+            any_word = False
             for w in words:
-                if w in low:
+                # A number such as 5001 is an event number, not a part of a longer one.
+                if w in low and (not w.isdigit() or re.search(r"(?<![\w.:-])%s(?![\w.:-]*\d)" % w, low)):
                     hits[i][w] = hits[i].get(w, 0) + 1
-                    if len(first[i]) < 400:
-                        first[i].append((when or "9", rid))
-                    break
+                    any_word = True
+            if any_word and len(first[i]) < 400:
+                first[i].append((when or "9", rid))
     own, out = answers(root), []
     for i, s in enumerate(g["steps"]):
         found = []

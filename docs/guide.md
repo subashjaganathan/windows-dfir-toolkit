@@ -284,6 +284,10 @@ this to the configuration of your MCP client:
 }
 ```
 
+The assistant sees labels such as HOST-2 and USER-3 in place of names. A label stays the same in every conversation about the
+case. `.\hawk.ps1 names <folder>` shows the real names, and on the page under Computers you can paste an answer to read it with them. The
+list is kept in `Hawk_Notes/labels.json` and is never sent.
+
 Run it on your workstation with a copy of the evidence. Results are masked before they reach the client, but the client
 may pass them to an online service, so check that this is allowed for the case.
 
