@@ -154,6 +154,9 @@ def _inside(shown):
     return "/" + m.group(1).lstrip("./") if m else ""
 
 
+_GIVEN = re.compile(r"(?i)(^|/)[^/]*(suspicious|suspect|malware|malicious|samples?|quarantine)[^/]*/[^/]+$")
+
+
 def wanted(files):
     """Files of the case that the malware scanner should look at, most telling first."""
     out = []
@@ -163,7 +166,9 @@ def wanted(files):
             continue
         if _COPY.search(path):
             rank = 0 if "SuspectFiles_" in path or "LiveFiles_" in path else 2
-        elif f["kind"] in ("program", "document or package"):
+        elif _GIVEN.search(path) and f["kind"] != "log":      # a person put these files into a folder for suspicious files
+            rank = 0
+        elif f["kind"] in ("program", "document or package") or path.lower().endswith((".eml", ".msg")):
             rank = 1
         elif _SCRIPT.search(path) and _WHERE.search(path):
             rank = 1
@@ -213,7 +218,7 @@ def check_files(root, out, files, hosts, say=lambda s: None, limit=MAX_FILES, wo
     Returns {"state", "text", "files": [...], "findings": [...]}. Results are kept, so reading the case again is quick."""
     todo = wanted(files)
     if not todo:
-        return {"state": "nothing", "text": "The case holds no programs, scripts or documents to check.", "files": [], "findings": []}
+        return {"state": "nothing", "text": "The case holds no programs, scripts, documents or mails to check. Put a suspicious file into a folder named suspicious-files and read the case again.", "files": [], "findings": []}
     use = scanner()
     if not use:
         return {"state": "no scanner", "text": "%d file(s) were not checked for malware: Hawk Malware Scan is not on this computer. Put its folder next to this toolkit and read the case again." % len(todo), "files": [], "findings": []}
@@ -436,6 +441,9 @@ def _seconds(f):
         return None
 
 
+_LOCKED = re.compile(r"(?i)files?\b.* (renamed|encrypted|locked)\b")
+
+
 def stories(cases):
     """Findings that belong together: the same file or address, or serious ones close together on one computer.
     A story needs three stages of an attack, two serious findings and a stage that matters."""
@@ -496,13 +504,23 @@ def stories(cases):
         dated = sorted((r for r in g if r["at"] is not None), key=lambda r: (r["at"], core.TACTIC_ORDER.index(r["f"]["tactic"]) if r["f"]["tactic"] in core.TACTIC_ORDER else 99))
         if len(stages) < 3 or len(serious) < 2 or len(dated) < 2 or not stages & _GOAL:
             continue
-        # One line for each stage on each computer: its first serious finding, or its first one
-        steps, seen = [], set()
+        # One line for each stage on each computer: its first serious finding, or its first one.
+        # A critical finding also gets a line when it shows another technique: locked files must not hide behind deleted backups.
+        steps, seen, shown = [], set(), set()
+        locked = {r["host"].lower() for r in dated if "T1486" in r["f"]["techniques"] and _LOCKED.search(r["f"]["title"])}
         for r in dated:
             key = (r["f"]["tactic"], r["host"].lower())
+            new = {(key[1], t.split(".")[0]) for t in r["f"]["techniques"]}
+            if key in seen and "T1486" in r["f"]["techniques"] and key[1] in locked and not _LOCKED.search(r["f"]["title"]):
+                continue                                     # the finding that counts the locked files says it better
+            if key in seen and core._rank(r["f"]) == 4 and new and not new & shown:
+                shown |= new
+                steps.append(r)
+                continue
             if key in seen or core._rank(r["f"]) < 3 and any(o["f"]["tactic"] == key[0] and o["host"].lower() == key[1] for o in serious if o["at"] is not None):
                 continue
             seen.add(key)
+            shown |= new
             steps.append(r)
         undated = [r for r in g if r["at"] is None and (r["f"]["tactic"], r["host"].lower()) not in seen]
         hosts = []
@@ -572,14 +590,10 @@ def _verdict(g, stages, serious, hosts):
 def add_stories(cases):
     """Put each story as one finding on the computer where it starts. It waits for a person like every other finding."""
     for s in stories(cases):
-        words = []
-        for x in s["steps"]:
-            if x["plain"] not in words:
-                words.append(x["plain"])
         took = "%d minute(s)" % max(1, s["seconds"] // 60) if s["seconds"] < 2 * _HOUR else "%d hours" % (s["seconds"] // _HOUR) if s["seconds"] < 48 * _HOUR else "%d days" % (s["seconds"] // (24 * _HOUR))
         f = core._finding("CHAIN-" + hashlib.sha256("|".join(sorted(h.lower() for h in s["hosts"])).encode("utf-8", "replace")).hexdigest()[:6].upper(),
-                          "%s on %s within %s: %s" % (s["name"], " and ".join(s["hosts"][:3]) + (" and %d more" % (len(s["hosts"]) - 3) if len(s["hosts"]) > 3 else ""), took, ", then ".join(words[:7])),
-                          s["level"], True, "linked findings", "%s: %s " % (s["sure"].capitalize(), " ".join(s["because"])) + " ".join("%d) %s %s: %s (%s)." % (n + 1, x["time"].replace("T", " ") or "no time", x["host"], x["title"][:110], x["id"]) for n, x in enumerate(s["steps"][:10])) + (" Not visible: " + " ".join(s["missing"]) if s["missing"] else "") + " It could also be: " + s["could_be"],
+                          "%s on %s within %s" % (s["name"], " and ".join(s["hosts"][:3]) + (" and %d more" % (len(s["hosts"]) - 3) if len(s["hosts"]) > 3 else ""), took),
+                          s["level"], True, "linked findings", "%s: %s " % (s["sure"].capitalize(), " ".join(s["because"])) + " ".join("%d) %s %s, %s (%s)." % (n + 1, x["time"][5:16].replace("T", " ") or "no time", x["host"], x["plain"], x["id"]) for n, x in enumerate(s["steps"][:12])) + (" And %d more step(s)." % (len(s["steps"]) - 12) if len(s["steps"]) > 12 else "") + (" Not visible: " + " ".join(s["missing"]) if s["missing"] else "") + " It could also be: " + s["could_be"],
                           [], "", "", ["Check the steps one by one. When one of them is a false alarm, reject it: the story is then made again without it."])
         f["story"] = {k: s[k] for k in ("name", "sure", "because", "missing", "could_be", "hosts", "start", "end", "count", "stages", "steps", "ids")}
         if not any(o["id"] == f["id"] for o in s["case"]["findings"]):
@@ -644,6 +658,12 @@ def score(c):
     if no:
         why.append([0, "%d finding(s) that a person rejected do not count." % no])
     return _scored(why or [[0, "No finding asks for attention. That does not prove the computer is clean."]])
+
+
+def label(c, cases):
+    """The name of a computer, with the day when the case holds more than one collection of it."""
+    same = [o for o in cases if o["host"].lower() == c["host"].lower() and o["tool"] == c["tool"]]
+    return "%s (collected %s)" % (c["host"], c["collected_at"][:16].replace("T", " ") or "at an unknown time") if len(same) > 1 else c["host"]
 
 
 def _scored(why):

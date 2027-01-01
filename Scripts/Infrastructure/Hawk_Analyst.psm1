@@ -113,7 +113,7 @@ function Read-HawkCase {
         $case.tool = 'Log check'
         $case.notes += 'Only log files were read. Everything else about this computer is unknown.'
     } elseif (-not $latest.Contains('RiskFindings')) {
-        $case.notes += 'This collection was made with an early version, so its risk findings were not saved. Run Analyze-Evidence.ps1 on it to add them.'
+        $case.notes += 'The collected files of this computer were not analysed yet, so most of its findings are missing. Run Analyze-Evidence.ps1 of the Windows toolkit on its folder, then read the case again.'
     }
     $case
 }

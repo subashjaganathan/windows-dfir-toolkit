@@ -149,6 +149,8 @@ def plain(f, host=None):
         text = "A harmful program or script was found" if f["title"].startswith(("Malware", "Very likely")) else "A suspicious file was found"
     elif f["tech"] and _known(f["tech"][0], 0):
         text, word = _known(f["tech"][0], 0), _known(f["tech"][0], 1)
+        if f["tech"][0].startswith("T1021") and f["title"].lower().startswith(("from this machine", "from this computer")):
+            text, word = "Other computers of the network were reached", "from"
         if f["tech"][0].startswith("T1110") and "success" in f["title"].lower():
             text = "Passwords were guessed until one worked"
     text = text or STAGE.get(f["tactic"]) or "Something suspicious was found"

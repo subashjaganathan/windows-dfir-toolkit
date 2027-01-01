@@ -341,8 +341,9 @@ def _load_windows(path, docs):
         case["tool"] = "Log check"
         case["notes"].append("Only log files were read. Everything else about this computer is unknown.")
     elif "RiskFindings" not in latest:
-        case["notes"].append("This collection was made with an early version, so its risk findings were "
-                             "not saved. Run Analyze-Evidence.ps1 on it to add them.")
+        case["unfinished"] = True
+        case["notes"].append("The collected files of this computer were not analysed yet, so most of its findings are missing. "
+                             "Run Analyze-Evidence.ps1 of the Windows toolkit on its folder, then read the case again.")
     return case
 
 
@@ -2778,7 +2779,8 @@ class UiServer:
                 cases = [_case_tools().with_decisions(c) for c in self.cases.values()]
             if name == "story":
                 path = os.path.join(self.root, _case_tools().FOLDER, "case.json")
-                return {"computers": sorted((dict(skills.score(c), host=c["host"], tool=c["tool"]) for c in cases if c["tool"] != MEMORY), key=lambda s: -s["score"]),
+                return {"computers": sorted((dict(skills.score(c), host=skills.label(c, cases), tool=c["tool"]) for c in cases if c["tool"] != MEMORY), key=lambda s: -s["score"]),
+                        "unfinished": (_case_tools().summary(self.root) or {}).get("unfinished") or [],
                         "stories": [{k: v for k, v in s.items() if k != "case"} for s in skills.stories(cases)], "guide": skills.suggest_guide(cases),
                         "malware": (_read_json(path).get("malware") if os.path.isfile(path) else None) or {}, "studies": _skill_tools().studies(self.root, _read_json(path).get("malware") if os.path.isfile(path) else None)}
             if name == "guides":
@@ -3079,6 +3081,8 @@ def _case_command(args):
             print("           %s" % p)
     for c in doc["clocks"]:
         print("\nClocks: %s compared with %s: %+d seconds (%d connection(s) seen by both)" % (c["b"], c["a"], c["seconds"], c["connections"]))
+    for p in doc.get("unfinished") or []:
+        print("\nIMPORTANT: %s was not analysed, so most of its findings are MISSING below.\n  %s\n  Folder: %s" % (p["host"], p["text"], p["folder"]))
     print("\nMalware check: %s" % doc["malware"]["text"])
     print("\nNew findings from the records:")
     for f in doc["findings"]:
@@ -3096,7 +3100,7 @@ def _print_scores(cases):
     rows = sorted(((skills.score(c), c) for c in cases if c["tool"] != MEMORY), key=lambda x: -x[0]["score"])
     print("\nWhat to look at first (0 to 100; no probability and no proof):")
     for s, c in rows:
-        print("  %3d  %-18s %s" % (s["score"], s["band"], c["host"]))
+        print("  %3d  %-18s %s" % (s["score"], s["band"], skills.label(c, cases)))
         for p, text in s["reasons"][:8]:
             print("       %+4d  %s" % (p, _clean(text, 200)) if p else "             %s" % _clean(text, 200))
     for s in skills.stories(cases):

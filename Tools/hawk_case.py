@@ -12,6 +12,7 @@ import datetime
 import json
 import os
 import re
+import subprocess
 import time
 
 core = None                             # the hawk_core module
@@ -70,12 +71,36 @@ def _machines(root):
     return out
 
 
+def _finish(root, say):
+    """A Windows collection whose files were not analysed shows only a small part of what it holds. Do that step
+    with the Windows toolkit when this program belongs to it. Returns what is still open."""
+    script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Analyze-Evidence.ps1")
+    left = []
+    for folder, c in _machines(root):
+        if not c.get("unfinished"):
+            continue
+        why = "Run Analyze-Evidence.ps1 of the Windows toolkit on this folder on a Windows computer, then read the case again."
+        if os.name == "nt" and os.path.isfile(script):
+            say("Analysing the collected files of %s first" % (c["host"] or os.path.basename(folder)))
+            try:
+                p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-EvidencePath", folder],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3600, creationflags=0x08000000)
+                if any(n.startswith("Risk_Findings_") and not n.endswith(".hash.json") for n in os.listdir(folder)):
+                    continue
+                lines = [x.strip() for x in p.stdout.decode("utf-8", "replace").splitlines() if x.strip()]
+                why = "The analysis did not finish: %s" % core._clean(lines[-1] if lines else "no message", 200)
+            except (OSError, subprocess.SubprocessError) as exc:
+                why = "The analysis did not finish: %s" % core._clean(exc, 200)
+        left.append({"host": c["host"] or os.path.basename(folder), "folder": folder, "text": why})
+    return left
+
+
 def read(root, zones=None, ahead=None, sigma=True, logs=None, say=lambda s: None, days=0, scan=True):
     """Read everything below `root`. `zones`: computer -> seconds east of UTC for times without a zone.
     `ahead`: computer -> seconds by which its clock runs ahead. `days`: so far back file times become records.
     `scan`: check the suspicious files with the malware scanner when it is there. Returns the saved summary."""
     root = os.path.realpath(root)
-    evidence = []
+    unfinished, evidence = _finish(root, say), []
     for folder, c in _machines(root):
         evidence.append({"folder": folder, "host": c["host"] or os.path.basename(folder), "collected_at": c["collected_at"], "addresses": sorted(c["addresses"]),
                          "kinds": set(c["sources"]), "shift": c.get("zone") or 0,
@@ -92,7 +117,7 @@ def read(root, zones=None, ahead=None, sigma=True, logs=None, say=lambda s: None
     for f in got["files"]:
         counts[f["status"]] = counts.get(f["status"], 0) + 1
     doc = {"hawk_case": 1, "version": core.CORE_VERSION, "read_at": _now(), "seconds": int(time.time() - started), "files": counts, "records": got["records"],
-           "findings": got["findings"] + checked["findings"], "malware": {k: checked[k] for k in ("state", "text", "files")}, "clocks": got["clocks"], "zones": zones or {}, "ahead": ahead or {}, "days": days or records.DAYS,
+           "findings": got["findings"] + checked["findings"], "malware": {k: checked[k] for k in ("state", "text", "files")}, "clocks": got["clocks"], "unfinished": unfinished, "zones": zones or {}, "ahead": ahead or {}, "days": days or records.DAYS,
            "rules": [{"host": h, "doc": d} for h, d in got["rules"] if d["Findings"]]}
     text = json.dumps(doc, indent=1, default=sorted)
     path = os.path.join(root, FOLDER, "case.json")
