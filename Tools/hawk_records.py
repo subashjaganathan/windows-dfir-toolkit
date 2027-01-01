@@ -1339,7 +1339,122 @@ def _mails(db, bad):
                 yield rid, t, text, name, link, host, known, [n for n, _ in seen], next((at for _, at in seen if at), "")
 
 
-def judge(db, owner, bad, unplaced=()):
+_SHELLS = r"(?:\S*/)?(?:ba|z|da|k|fi|a)?sh(?:\s+-\w+)*|(?:\S*/)?su(?:\s+-\w*)*(?:\s+root)?"
+_BECAME_ROOT = re.compile(r"\bsudo(?:\[\d+\])?:\s+(\S+) : .*?\bUSER=root ;.*?\bCOMMAND=(?:%s)\s*$|\bsu(?:-l)?(?:\[\d+\])?: .*session opened for user root(?:\(uid=0\))? by (\w[\w.\-]*)\(uid=[1-9]" % _SHELLS)
+_SIGNED_IN = re.compile(r"\bAccepted \S+ for (\S+) from (\S+)")
+
+
+def _became_root(db, owner, bad, struck):
+    """Full rights on a computer right after a sign-in from an attacked computer or a bad address:
+    (host, user, address, time, seconds between, record numbers, system)."""
+    came, seen = {}, set()
+    def origin(host, ip):
+        home = owner.get(ip, "")
+        return ip in bad or home in struck and home.lower() != host.lower()
+    for rid, host, t, text in db.execute("SELECT id, host, time, text FROM records WHERE kind = 'log' AND time != '' AND (text LIKE '%Accepted %' OR text LIKE '%COMMAND=%' OR text LIKE '%session opened for user root%') ORDER BY time, id"):
+        m = _SIGNED_IN.search(text)
+        if m:
+            if origin(host, m.group(2)):
+                came[host, m.group(1)] = (t, rid, m.group(2))
+                if m.group(1) == "root" and (host, "root", m.group(2)) not in seen:
+                    seen.add((host, "root", m.group(2)))
+                    yield host, "root", m.group(2), t, 0, [rid], "linux"
+            continue
+        m = _BECAME_ROOT.search(text)
+        user = m and (m.group(1) or m.group(2))
+        if user and (host, user) in came:
+            at, first, ip = came[host, user]
+            if _seconds(t) - _seconds(at) <= 3600 and (host, user, ip) not in seen:
+                seen.add((host, user, ip))
+                yield host, user, ip, t, int(_seconds(t) - _seconds(at)), [first, rid], "linux"
+    # Windows writes event 4672 when the new session has administrator rights. Both events carry the number of the session.
+    came = {}
+    for rid, host, t, src, text in db.execute("SELECT id, host, time, src, text FROM records WHERE kind = 'event' AND (text LIKE 'Security event 4624:%' AND src != '' OR text LIKE 'Security event 4672:%') ORDER BY time, id"):
+        who, number = re.search(r"\b%sUserName: ([^;]+)" % ("Target" if src else "Subject"), text), re.search(r"\b%sLogonId: ([^;]+)" % ("Target" if src else "Subject"), text)
+        if not who or not number or who.group(1).endswith("$"):
+            continue
+        key = (host, number.group(1).strip().lower())
+        if src:
+            if origin(host, src):
+                came[key] = (t, rid, src)
+                continue
+        # The two events are written in the same second, in either order.
+        came.setdefault(("rights",) + key, (t, rid, who.group(1)))
+    for key, (t, rid, user) in sorted(((k[1:], v) for k, v in came.items() if k[0] == "rights"), key=lambda x: x[1]):
+        if key in came and abs(_seconds(came[key][0]) - _seconds(t)) <= 60 and (key[0], user, came[key][2]) not in seen:
+            seen.add((key[0], user, came[key][2]))
+            yield key[0], user, came[key][2], came[key][0], 0, [came[key][1], rid], "windows"
+
+
+# Commands that write a file an attacker does not want to leave behind: (what is in it, level, pattern; the group is the file).
+_PATH = r"[\"']?((?:[A-Za-z]:|\\|/|~|%%\w+%%|\$\w+|\.)[^\s\"';|>]*%s|[\w.\-]+%s)[\"']?"
+_WROTE = [(what, level, re.compile(rx)) for what, level, rx in (
+    ("the memory of the sign-in process, which holds passwords", "high", r"(?i)(?:lsass|comsvcs).*?[\s>]" + _PATH % ((r"\.(?:dmp|mdmp|dump|bin|txt|log|zip)",) * 2)),
+    ("a copy of the Windows password store", "high", r"(?i)\breg(?:\.exe)?[\"']?\s+save\s+[\"']?(?:hklm|hkey_local_machine)\\(?:sam|system|security)[\"']?\s+" + _PATH % (("",) * 2)),
+    ("a copy of the password database of the domain", "high", r"(?i)\b(?:copy|cp|esentutl|robocopy)\b.*ntds\.dit[\"']?\s+(?:/d\s+)?" + _PATH % (("",) * 2)),
+    ("a copy of the Linux password file", "high", r"(?:\bcp\s+(?:-\w+\s+)*/etc/shadow-?\s+|/etc/shadow-?\s*>+\s*)" + _PATH % (("",) * 2)),
+    ("files packed with a password", "medium", r"(?i)\b(?:7z\w*|rar|winrar)(?:\.exe)?[\"']?\s+a(?=.*\s-h?p)\s+(?:-\S+\s+)*" + _PATH % ((r"\.\w{2,4}",) * 2)))]
+_DUMP_NAME = re.compile(r"(?i)((?:(?<![A-Za-z])[A-Za-z]:\\|/)[^;\"'|>]*[\\/]lsass[^\\/;\"'\s]*\.(?:dmp|mdmp|zip|7z|rar))")
+_REMOVES = re.compile(r"(?i)^(?:del|erase|rm|unlink|shred|srm|remove-item|ri|sdelete(?:64)?)\s")
+
+
+def _gone(kind, text):
+    """The files a record says were deleted, or the whole command that deletes."""
+    if "What: deleted" in text:
+        return [m.group(1) for m in [re.search(r"\bPath: ([^;]+)", text)] if m]
+    if kind in ("file change", "deleted file"):
+        m = re.match(r"deleted: (.+?)(?:, before: .*| \([^()]*\), kept as .*)?$", text)
+        return [m.group(1)] if m else []
+    if re.search(r"Sysmon/Operational event 2[36]:", text):
+        return [m.group(1) for m in [re.search(r"\bTargetFilename: ([^;]+)", text)] if m]
+    return [line for line in _commands(kind, text) if _REMOVES.match(line)]
+
+
+def _cleaned(db):
+    """A file that an attack command wrote and that was deleted later: (host, path, what is in it, level, written, deleted, record numbers)."""
+    wrote = {}
+    for rid, host, t, kind, text in db.execute("SELECT id, host, time, kind, text FROM records WHERE kind IN ('command', 'audit', 'program start', 'collected', 'log', 'event', 'file change') AND "
+                                               "(text LIKE '%lsass%' OR kind != 'file change' AND (text LIKE '%comsvcs%' OR text LIKE '%reg% save %' OR text LIKE '%ntds.dit%' OR text LIKE '%/etc/shadow%' "
+                                               "OR text LIKE '%7z% a %' OR text LIKE '%rar% a %')) ORDER BY time = '', time, id"):
+        lines = [text] if kind == "collected" else list(_commands(kind, text))
+        for line in lines:
+            for what, level, rx in _WROTE:
+                m = rx.search(line)
+                if m:
+                    wrote.setdefault((host, m.group(1).lower()), (t, rid, m.group(1), what, level, kind))
+        m = _DUMP_NAME.search(text)
+        if m and not _gone(kind, text):
+            wrote.setdefault((host, m.group(1).lower()), (t, rid, m.group(1), _WROTE[0][0], "high", kind))
+        if len(wrote) >= 200:
+            break
+    short = lambda x: re.split(r"[\\/]", x.strip("\"' "))[-1].lower()
+    wrote = {k: v for k, v in wrote.items() if re.search(r"[\\/]|\.\w{2,5}$", k[1]) and len(short(k[1])) > 2}
+    if not wrote:
+        return
+    names, gone = {short(low) for _, low in wrote}, {}
+    for n, host, at, kind, text in db.execute("SELECT id, host, time, kind, text FROM records WHERE kind IN ('file change', 'deleted file') AND text LIKE 'deleted:%' OR kind = 'collected' AND text LIKE '%What: deleted%' "
+                                              "OR kind = 'event' AND (text LIKE '%Operational event 23:%' OR text LIKE '%Operational event 26:%') OR kind IN ('command', 'audit', 'program start', 'log', 'event') AND "
+                                              "(text LIKE '%rm %' OR text LIKE '%del %' OR text LIKE '%erase %' OR text LIKE '%unlink %' OR text LIKE '%shred %' OR text LIKE '%remove-item %' OR text LIKE '%sdelete%')"):
+        for g in _gone(kind, text):
+            command = bool(_REMOVES.match(g))
+            for part in re.split(r"[\s\"';]+", g)[1:] if command else [g]:
+                if short(part) in names:
+                    gone.setdefault((host, short(part)), []).append((at == "", at, n, part.lower(), command))
+    for (host, low), (t, rid, path, what, level, kind) in sorted(wrote.items()):
+        for _, at, n, g, command in sorted(gone.get((host, short(low)), [])):
+            if t and at and at < t or not (t and at) and n <= rid:
+                continue
+            # The whole path, or a name without a folder in a command: it was typed in the folder itself.
+            if g == low or g.endswith(("\\" + low, "/" + low)) or command and short(g) == g or short(low) == low:
+                yield host, path, what, level, t, at, [rid, n]
+                break
+
+
+def _later(seconds):
+    return "%d seconds" % seconds if seconds < 120 else "%d minutes" % (seconds // 60) if seconds < 7200 else "%d hours" % (seconds // 3600) if seconds < 172800 else "%d days" % (seconds // 86400)
+
+
+def judge(db, owner, bad, unplaced=(), struck=()):
     """Findings from the records alone. `owner`: address -> computer. `bad`: address -> IDs of findings that name it.
     `unplaced`: collected computers whose own address is not in the evidence."""
     out = []
@@ -1423,7 +1538,20 @@ def judge(db, owner, bad, unplaced=()):
             'From %s to %s, subject "%s".%s%s%s' % (who[0], who[1], who[2], " Link: %s." % link if link else "", " Its address is also in: %s." % ", ".join(known[:6]) if known else "",
                                                      " The file is first seen on this computer at %s UTC." % there if there else ""),
             ["T1566.002" if link else "T1566.001"], "initial-access", t, [rid] + ids)
-    # 6. Somebody who looks around: many different questions about the computer in a row
+    # 6. Full rights right after a sign-in from an attacked computer
+    for host, user, ip, t, gap, ids, system in _became_root(db, owner, bad, set(struck)):
+        direct = system == "linux" and user == "root"
+        add("ROOT", host + user + ip, host, "root signed in directly from %s" % name(ip) if direct else "%s became root %s after signing in from %s" % (user, _later(gap), name(ip)) if system == "linux" else
+            "%s signed in with administrator rights from %s" % (user, name(ip)), "high",
+            "The sign-in came from %s (%s), which has serious findings itself. From then on the whole computer could be changed. If nobody of the administrators worked there at that time, treat this account as taken over." % (name(ip), ip),
+            ["T1548.003"] if system == "linux" and not direct else ["T1021.004" if direct else "T1078"], "lateral-movement" if direct else "privilege-escalation", t, ids)
+    # 7. Traces of a theft removed
+    for host, path, what, level, t, at, ids in _cleaned(db):
+        gap = " %s after it was written" % _later(int(_seconds(at) - _seconds(t))) if t and at else " later"
+        add("GONE", host + path.lower(), host, "%s was deleted%s" % (path[:120], gap), level,
+            "The file held %s. Somebody who deletes it that soon has probably used or copied it and removes the trace." % what if t and at else "The file held %s. It was written and later deleted; the records name no times." % what,
+            ["T1070.004"], "defense-evasion", at, ids)
+    # 8. Somebody who looks around: many different questions about the computer in a row
     for n, (host, user, a, b, asked, ids, lines) in enumerate(looked_around(db)):
         again = any(f["id"] == _number("LOOK", host + user) for f in out)
         add("LOOK", host + user + (str(n) if again else ""), host, "Somebody looked around: %d different questions about this computer in a row%s" % (len(asked), ", as " + user if user else ""), "medium",
@@ -1495,7 +1623,7 @@ def build(root, out, evidence, logs, sigma=True, shifts=None, say=lambda s: None
     db.executescript("CREATE INDEX t ON records(time); CREATE INDEX h ON records(host, kind); CREATE INDEX f ON records(file); CREATE INDEX p ON programs(host, pid); CREATE INDEX s ON sockets(host, pid);")
     say("Judging %d records" % rd.count)
     placed = {e["host"] for e in evidence if e["addresses"]}
-    found = [] if not check else judge(db, owner, bad, sorted({e["host"] for e in evidence} - placed))
+    found = [] if not check else judge(db, owner, bad, sorted({e["host"] for e in evidence} - placed), {e["host"] for e in evidence if e["findings"]})
     clocks = clock_differences(db) if check else []
     rules = []
     if hunt:

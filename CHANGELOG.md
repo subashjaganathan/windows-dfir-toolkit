@@ -11,6 +11,8 @@
   also on a collected computer becomes a finding, so the attack story starts where the attack started.
 - An AI assistant sees the same label for the same computer or person in every conversation about a case. The command `names`
   and the page under Computers turn the labels back into real names.
+- Two steps of an attack are now found by rules: an account that gets full rights right after it signed in from an attacked
+  computer (Linux and Windows), and a stolen password file or a packed archive that is deleted again after use.
 - The guides count every search word, also in collected results. Before, some words showed 0 although records were there.
 - **New: attack stories.** Findings on the same computer or address are joined into one story with a name, such as ransomware
   or data theft. It says how sure that is, what is not visible and what else it could be. A score with reasons shows which
