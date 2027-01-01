@@ -146,7 +146,8 @@ Related: [Linux DFIR Toolkit](https://github.com/subashjaganathan/linux-dfir-too
 ## License
 
 [MIT](LICENSE). The Sigma rules belong to their authors and are used under the
-[Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License).
+[Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License). Other rules and lists are named in
+[docs/third-party.md](docs/third-party.md).
 
 Developed by [Subash J](https://www.linkedin.com/in/subash-j/). Use this toolkit only on systems you are authorised to
 investigate.

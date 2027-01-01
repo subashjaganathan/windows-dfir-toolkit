@@ -320,6 +320,8 @@ def _load_windows(path, docs):
                 sev in ("medium", "high", "critical"), kind, detail,
                 f.get("MITRE") or [], f.get("Category"), f.get("FirstSeenUtc"),
                 [f.get("Recommendation")], f.get("Class") == "Posture"))
+            if isinstance(f.get("LastSeenUtc"), str):
+                case["findings"][-1]["last"] = _clean(f["LastSeenUtc"], 40)
         spec = KNOW["inventory"].get(kind)
         if spec:
             rows = case["inventory"].setdefault(spec[2], set())

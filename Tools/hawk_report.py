@@ -147,6 +147,12 @@ def plain(f, host=None):
     text, word = "", "on"
     if f["id"].startswith("MALW-"):                       # found is not the same as opened
         text = "A harmful program or script was found" if f["title"].startswith(("Malware", "Very likely")) else "A suspicious file was found"
+    elif f["id"].startswith("HAWK-LOG-"):
+        text = "Several signs of an attack were seen close together"
+    elif f["id"].startswith("SIGMA-") and "T1204.002" in f["tech"]:
+        text = "A file with a disguised name was opened" if "Hidden Character" in f["title"] else "A harmful file was opened"
+    elif "internet hosted webdav" in f["title"].lower():
+        text, word = "A drive on the internet was connected", "to"
     elif f["id"].startswith("ROOT-") and not f["title"].startswith("root signed in"):
         text = "An account from an attacked computer got full rights"
     elif f["tech"] and _known(f["tech"][0], 0):
@@ -186,6 +192,9 @@ def evidence(db, f, accounts):
             if r["record"] not in have and len(out) < most:
                 have.add(r["record"])
                 out.append(_source_of(r, how))
+    take(case.rule_events(db, f["host"], f), "The event that the rule matched", 3)
+    if out:
+        return out
     want = {w for w in case.things(f, accounts)}
     at = f["own_time"]
     if at and want and not f["time_kind"]:
@@ -349,7 +358,8 @@ def model(root, draft=False, masked=False, hashes=True):
     now = _print_of(r, doc)                                  # before anything below changes a text
     cases, summary = case.whole(root)
     accounts = {a.lower().split("\\")[-1] for c in cases for a in c["accounts"]} | {x.lower() for x in _users(db)}
-    accounts -= core._COMMON_USERS | core._PLAIN_WORDS
+    accounts -= core._COMMON_USERS | core._PLAIN_WORDS | {"network service", "local service", "anonymous logon", "window manager", "font driver host", "administrators", "guests"}
+    accounts = {a for a in accounts if not re.match(r"(?:dwm|umfd)-\d+$", a)}
     accounts = {a for a in accounts if len(a) > 2}
     accounts |= {a.lower() for f in r["facts"] for a in re.findall(r"(?i)\baccount ([\w.\-]{3,40}) (?:was )?created", f["title"])}
     for f in r["facts"]:
@@ -365,7 +375,7 @@ def model(root, draft=False, masked=False, hashes=True):
     m["state"] = "draft" if draft else "approved" if done and done.get("of") == now else "changed" if done else "open"
     m["signed"] = {"by": done.get("by", ""), "at": case._t(done.get("at", ""))} if m["state"] == "approved" else {}
     dated = [f for f in m["facts"] if f["time"]]
-    hits = [f for f in dated if f["tactic"] == "impact"]
+    hits = [f for f in dated if case.damage(f)]
     m["first"], m["last"] = (dated[0]["time"], dated[-1]["time"]) if dated else ("", "")
     m["to_impact"] = _span(m["first"], hits[0]["time"]) if hits else ""
     m["people"] = sorted({f["decision"]["by"] for f in r["facts"] if f["decision"].get("by")})
@@ -449,7 +459,8 @@ def _head(m, kind):
 def _happened(m, most=7):
     """The findings in plain words, one line for the same thing on several computers."""
     rows = {}
-    for f in m["facts"]:
+    single = [f for f in m["facts"] if not f["id"].startswith("HAWK-LOG-")]
+    for f in single or m["facts"]:
         x = rows.setdefault(plain(f, ""), {"hosts": [], "time": f["time"], "label": f["label"], "level": 0, "f": f})
         x["hosts"] += [f["host"]] * (f["host"] not in x["hosts"])
         x["time"] = min(t for t in (x["time"], f["time"]) if t) if x["time"] or f["time"] else ""
@@ -483,9 +494,9 @@ def _todo(m):
     out, inside = [], _names([by[i]["host"] for i in q["inside"]["findings"] if i in by])
     if inside:
         out.append("Take %s off the network, but do not switch the power off. The memory still holds evidence." % inside)
-    if any(t.split(".")[0] in ("T1486", "T1485", "T1490") for f in m["facts"] for t in f["tech"]):
+    if any(t.split(".")[0] in ("T1486", "T1485", "T1490") for f in m["facts"] if core.SEV.index(f["level"]) >= 3 and not f["id"].startswith("HAWK-LOG-") for t in f["tech"]):
         out.append("Protect the backups: take them offline, and check one on a separate computer before using it.")
-    names = [x["value"] for x in m["indicators"] if x["type"] == "account"]
+    names = [x["value"] for x in m["indicators"] if x["type"] == "account" and not x["value"].endswith("$")]
     if names:
         out.append("Change the passwords of %s and of all administrators. Remove accounts that the attacker created." % (_names(names[:5])))
     if any(x["type"] in ("ip", "domain") for x in m["indicators"]):
@@ -772,7 +783,7 @@ def team(m):
     moved = [f for f in m["facts"] if f["tactic"] == "lateral-movement"]
     points += ["%s (%s) [%s]." % (moved[0]["title"], moved[0]["label"], moved[0]["id"])] if moved else []
     points += [_short(m, q["out"])]
-    hit = [f for f in m["facts"] if f["tactic"] == "impact"]
+    hit = [f for f in m["facts"] if case.damage(f)]
     done = {}
     for f in hit:
         done.setdefault(plain(f, ""), (f, []))[1].append(f["host"])

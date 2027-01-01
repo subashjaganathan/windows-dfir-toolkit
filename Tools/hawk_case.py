@@ -443,6 +443,22 @@ def _events_of(db, host, f):
     return rows if tech != "T1059.001" or len({r["time"][:16] for r in rows}) == int(count.group(1)) else []
 
 
+_EVENT = re.compile(r"\| ([^|]{2,90}?)(?:, event (\d*))?, record (\d+): (\d{4}-\d\d-\d\dT[\d:]{8}Z)")
+
+
+def rule_events(db, host, f):
+    """The records of the events that an attack rule matched: the finding names the log, the number and the time."""
+    out = []
+    for log, _, number, at in _EVENT.findall(f["detail"]) if f["source"] == "LogRuleFindings" else ():
+        out += [r for r in db.numbered(host, at, [number]) if r["text"].startswith(log) and r not in out]
+    return out
+
+
+def damage(f):
+    """A serious finding of damage. One wiped file is a trace that was removed, not a damaged computer."""
+    return f["tactic"] == "impact" and core.SEV.index(f["level"]) >= 3
+
+
 def strength(f, approved, accounts=(), proof=lambda f: None):
     """(label, reason) for one approved finding."""
     if f["source"] == "linked findings":
@@ -465,6 +481,8 @@ def strength(f, approved, accounts=(), proof=lambda f: None):
         return "possible", "%s, no second source" % ("one record" if f["quotes"] else "no record was named")
     signs = f["title"].lower().startswith(("signs of", "possible", "several different"))
     dated = bool(core._stamp(f["time"])) and not f.get("time_kind")
+    if f["id"].startswith("SIGMA-") and dated and not f.get("decision"):
+        return "likely", "the event is in the log; that it belongs to an attack is the opinion of a rule, and no person has looked at it yet"
     if f["source"] in _DIRECT and dated and not signs:
         return "confirmed", "a record of the event (%s)" % _source(f)
     # The same computer and the same file or address. An account alone is no proof: its owner does many things.
@@ -598,9 +616,11 @@ def questions(facts, cases, kinds):
             return False                                # from another machine of this case: that is movement, not the way in
         if _ENTRY_WORDS.search(f["title"]) or any(t.split(".")[0] in ("T1566", "T1190", "T1195", "T1189", "T1091", "T1199") for t in f["tech"]):
             return True
+        if f["id"].startswith("SIGMA-") and "T1204.002" in f["tech"] and core.SEV.index(f["level"]) >= 3:
+            return True                                 # a person opened a disguised file
         return any(t.split(".")[0] in _ENTRY for t in f["tech"]) and "success" in text and any(records._outside(ip) for ip in re.findall(r"\d+(?:\.\d+){3}", f["title"]))
     ways = [f for f in facts if entry(f)]
-    dated = [f for f in facts if f["time"]]
+    dated = [f for f in facts if f["time"] and not f["id"].startswith("HAWK-LOG-")] or [f for f in facts if f["time"]]
     if ways:
         first = min(ways, key=lambda f: f["time"] or "9")
         near = [f for f in ways if f is not first and things(f) & things(first) or f["host"] == first["host"] and not f["time"]]
@@ -626,7 +646,7 @@ def questions(facts, cases, kinds):
         put("inside", "No approved finding shows a running program, a connection or a way back.", "not visible", "That does not prove that they are gone.")
     # What left the network
     flows = [f for f in facts if f["tactic"] == "exfiltration" and f["id"].startswith("FLOW")]
-    signs = [f for f in facts if f["tactic"] in ("exfiltration", "collection") and f not in flows]
+    signs = [f for f in facts if (f["tactic"] in ("exfiltration", "collection") or "internet hosted webdav" in f["title"].lower()) and f not in flows]
     netlogs = any(k["kind"] == "network" for k in kinds)
     if flows:
         put("out", "; ".join(_say(f) for f in flows[:3]) + ". What was in it cannot be seen in a connection log.", _best(flows),
@@ -686,7 +706,7 @@ def unknown(r, facts, kinds, cases):
 def headline(facts, r):
     if not facts:
         return "Nothing has been approved yet. %d finding(s) wait for a decision." % r["waiting"]
-    impact = [f for f in facts if f["tactic"] == "impact"]
+    impact = [f for f in facts if damage(f)]
     first = next((f for f in facts if f["time"]), None)
     ransom = any("T1486" in f["tech"] for f in facts)
     what = "Files were locked by ransomware" if ransom else "Systems were damaged" if impact else "Attackers were active" if any(core.SEV.index(f["level"]) >= 3 for f in facts) else "Unusual activity was confirmed"

@@ -28,6 +28,7 @@ import time
 import zipfile
 import zlib
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_TEXT = 2000                         # characters kept of one record
 MAX_MEMBER = 512 * 1024 * 1024          # one file inside an archive
 MAX_ROWS = 12000000                     # records of one case
@@ -723,6 +724,8 @@ class Reader:
             return self.file_changes(io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="\n"))
         if head.startswith(b"time\tkey\n"):
             return self.key_times(io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="\n"))
+        if head.lstrip()[:1] == b"{" and self.logs and self.logs.is_export(fh):
+            return self.evtx(fh, True)
         if name.endswith((".json", ".jsonl", ".ndjson")) or head.lstrip()[:1] in (b"{", b"["):
             try:
                 return self.json(fh, code, size, name)
@@ -811,9 +814,9 @@ class Reader:
     def has(self, kind):
         return (self.host, kind) in self.done_by_tool
 
-    def evtx(self, fh):
+    def evtx(self, fh, exported=False):
         problems = {}
-        for f in self.logs.read_evtx(fh, problems):
+        for f in (self.logs.read_export if exported else self.logs.read_evtx)(fh, problems):
             t = self.clock.value(f.get("_time"))
             eid, channel = f.get("EventID", ""), f.get("Channel", "")
             host = f.get("Computer") or self.host
@@ -841,7 +844,7 @@ class Reader:
             if self.hunt:
                 self.hunt.event([channel], self.logs.same_names(self.logs._defender(f)), "windows")
         n = problems.get("damaged records", 0)
-        return "Windows event log", PART if n else READ, "%d damaged records were left out." % n if n else ""
+        return "Windows events (JSON export)" if exported else "Windows event log", PART if n else READ, "%d damaged records were left out." % n if n else ""
 
     def same_host(self, name):
         """PC1.corp.local, pc1 and PC1 are one computer when one was collected as PC1."""
@@ -1168,6 +1171,10 @@ class Reader:
                 p = re.search(r"\bport (\d+)", line)
                 src = {"src": f.group(1), "sport": int(p.group(1)) if p else 0} if f and _ip(f.group(1)) else None
             self.add("network" if flow else "log", line, t, who.group(1).rstrip(".") if who else "", "line %d" % (i + 1), flow or src, host, sure or bool(self.clock.shift), label=(m.group(2) or "") if m else "")
+            if self.hunt and '] "' in line:
+                f = self.logs.web_request(line)
+                if f:
+                    self.hunt.web(dict(f, Computer=host, _time=t), "linux")
             if hunt:
                 for kinds, f in self.logs.read_text([line], int((t or self.clock.latest)[:4])):
                     f["Computer"], f["_time"] = host, t
@@ -1209,6 +1216,8 @@ class Reader:
             row = dict(zip(names, line.split(sep)))
             row = {k: v for k, v in row.items() if v not in ("-", "(empty)")}
             flow = flow_of(row)
+            if "cs-method" in row and self.hunt:
+                self.hunt.web(dict(self.logs.web_row(row), Computer=self.host, _time=_row_time(row, self.clock)), "windows")
             self.add("network" if flow and "cs-method" not in row else "web request" if "cs-method" in row else "log", _flat(row), _row_time(row, self.clock), str(row.get("cs-username", "")),
                      "line %d" % (i + 1), flow)
         return "log with columns", READ, ""
@@ -1450,6 +1459,36 @@ def _cleaned(db):
                 break
 
 
+_HASH = re.compile(r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40}|[0-9a-fA-F]{32})(?![0-9a-fA-F])")
+_SYS = re.compile(r"(?i)((?:[a-z]:|\\systemroot|\\\?\?\\[a-z]:|system32)\\[^;\"'|<>*?]{0,200}?\.sys)\b")
+
+
+def _listed(db):
+    """Files that stand in the public lists of dangerous drivers and of remote control tools."""
+    try:
+        with gzip.open(os.path.join(HERE, "hawk_lists.json.gz"), "rb") as fh:
+            lists = json.loads(fh.read(64 << 20).decode("utf-8"))
+    except (OSError, ValueError, EOFError):
+        return
+    found = {}
+    for rid, host, t, text in db.execute("SELECT id, host, time, text FROM records WHERE kind IN ('collected', 'event') AND text LIKE '%.sys%'"):
+        for h in _HASH.findall(text):
+            d = lists["drivers"].get(h.lower()[:20])
+            p = _SYS.search(text) if d else None
+            if p:
+                row = found.setdefault((host, "bad driver" if d[1] else "driver", d[0], p.group(1)), [t, []])
+                row[1].append(rid)
+    remote = lists["remote"]
+    for rid, host, name, path, t in db.execute("SELECT record, host, name, path, started FROM programs"):
+        tool = remote.get(name.lower())
+        if tool:
+            row = found.setdefault((host, "remote", tool, path or name), [t, []])
+            row[0] = min(x for x in (row[0], t) if x) if row[0] or t else ""
+            row[1].append(rid)
+    for (host, kind, what, path), (t, ids) in sorted(found.items()):
+        yield host, kind, what, path, t, ids
+
+
 def _later(seconds):
     return "%d seconds" % seconds if seconds < 120 else "%d minutes" % (seconds // 60) if seconds < 7200 else "%d hours" % (seconds // 3600) if seconds < 172800 else "%d days" % (seconds // 86400)
 
@@ -1551,7 +1590,36 @@ def judge(db, owner, bad, unplaced=(), struck=()):
         add("GONE", host + path.lower(), host, "%s was deleted%s" % (path[:120], gap), level,
             "The file held %s. Somebody who deletes it that soon has probably used or copied it and removes the trace." % what if t and at else "The file held %s. It was written and later deleted; the records name no times." % what,
             ["T1070.004"], "defense-evasion", at, ids)
-    # 8. Somebody who looks around: many different questions about the computer in a row
+    # 8. Drivers known to be dangerous, and programs that let somebody control the computer from outside
+    for host, kind, what, path, t, ids in _listed(db):
+        odd = bool(re.search(r"(?i)\\(temp|tmp|downloads?|appdata|public|programdata|perflogs|desktop|music|pictures)\\", path))
+        if kind == "remote":
+            add("REMOTE", host + what, host, "%s, a remote control tool, ran here" % what, "medium" if odd else "low",
+                "Program: %s. Companies use such tools for support, and attackers install them to come back. Ask the IT team if it belongs here.%s" % (path, " It ran from a folder where normal installations do not put programs." if odd else ""),
+                ["T1219"], "command-and-control", t, ids)
+        else:
+            bad = kind == "bad driver"
+            add("DRIVER", host + path.lower(), host, "%s driver: %s" % ("Malicious" if bad else "Dangerous old", path[:120]), "critical" if bad else "high" if odd else "medium",
+                ("The LOLDrivers list names this very file (%s) as a driver made for attacks." if bad else
+                 "The LOLDrivers list names this very file (%s): a real driver with a known hole. Attackers bring such drivers along to switch off the protection. It can also belong to a tool that is installed here, for example for fans or lights.") % (what or "no name"),
+                ["T1068", "T1685"], "privilege-escalation", t, ids)
+    # 9. One account number with two names: a sign-in ticket that somebody wrote himself
+    who = {}
+    for rid, host, t, text in db.execute("SELECT id, host, time, text FROM records WHERE kind = 'event' AND text LIKE '%event 4624:%' AND text LIKE '%TargetUserSid: S-1-5-21-%' ORDER BY time"):
+        sid, user = re.search(r"TargetUserSid: (S-1-5-21-[\d-]+)", text), re.search(r"TargetUserName: ([^;@]+)(?:;|$)", text)
+        if sid and user and not user.group(1).strip().endswith("$"):
+            who.setdefault(sid.group(1), {}).setdefault(user.group(1).strip().lower(), []).append((t, host, rid))
+    for sid, names in sorted(who.items()):
+        if len(names) < 2:
+            continue
+        spans = sorted((v[0][0], v[-1][0]) for v in names.values())
+        mixed = any(a[1] >= b[0] for a, b in zip(spans, spans[1:]))         # a renamed account does not go back to its old name
+        odd = min(names, key=lambda n: len(names[n]))
+        t, host, _ = names[odd][0]
+        add("TICKET", sid, host, "The account number of %s signed in under another name: %s" % (max(names, key=lambda n: len(names[n])), odd), "high" if mixed else "medium",
+            "Account number: %s. Windows gives every account one name. A forged ticket (golden ticket) can carry any name. An account that was renamed looks the same." % sid,
+            ["T1558.001"], "credential-access", t, [x[2] for n in names.values() for x in n[:5]])
+    # 10. Somebody who looks around: many different questions about the computer in a row
     for n, (host, user, a, b, asked, ids, lines) in enumerate(looked_around(db)):
         again = any(f["id"] == _number("LOOK", host + user) for f in out)
         add("LOOK", host + user + (str(n) if again else ""), host, "Somebody looked around: %d different questions about this computer in a row%s" % (len(asked), ", as " + user if user else ""), "medium",
@@ -1567,10 +1635,12 @@ def clock_differences(db):
     for rid, host, t, src, sport, text in db.execute("SELECT id, host, time, src, sport, text FROM records WHERE sport > 1023 AND src != '' AND time != ''"):
         seen.setdefault((src, sport), []).append((host, t, rid, text))
     for rows in seen.values():
-        first = {}
+        first, last = {}, {}
         for host, t, rid, _ in sorted(rows, key=lambda r: r[1]):
             first.setdefault(host, (t, rid))
-        hosts = sorted(first)
+            last[host] = t
+        # A port is used again after a while. Then nobody can tell which two entries belong together.
+        hosts = sorted(h for h in first if _seconds(last[h]) - _seconds(first[h][0]) <= 120)
         for i, a in enumerate(hosts):
             for b in hosts[i + 1:]:
                 d = _seconds(first[b][0]) - _seconds(first[a][0])
@@ -1580,6 +1650,8 @@ def clock_differences(db):
     for (a, b), r in sorted(pairs.items()):
         r.sort()
         mid = r[len(r) // 2]
+        if sum(1 for x in r if abs(x[0] - mid[0]) <= 30) * 3 < len(r) * 2:       # no common difference: chance, not a clock
+            continue
         out.append({"a": a, "b": b, "seconds": int(mid[0]), "connections": len(r), "records": [mid[1], mid[2]]})
     return out
 
@@ -1742,6 +1814,11 @@ class Store:
         if match:                                       # last: everything else is quicker
             where.append("rx(r.text)")
         return " WHERE " + " AND ".join(where) if where else "", args
+
+    def numbered(self, host, time, places):
+        """The records with these numbers in their log, at this second."""
+        marks = ",".join("?" * len(places))
+        return [self._row(r) for r in self._all(_SHOW + " WHERE r.time = ? AND r.host = ? COLLATE NOCASE AND r.pos IN (%s) ORDER BY r.id LIMIT 20" % marks, [time, host] + list(places))]
 
     def search(self, words=(), host="", kind="", after="", before="", limit=50, skip=0, **more):
         """(number of hits, rows in order of time)"""

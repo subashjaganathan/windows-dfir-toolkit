@@ -424,6 +424,8 @@ _HOUR = 3600
 
 def _act(f):
     """What the attacker did here, in plain words. A file that was found is not a file that ran."""
+    if "SDelete" in f["title"]:
+        return "wiped files"
     return "left a harmful file" if f["id"].startswith("MALW-") else _PLAIN.get(f["tactic"], f["tactic"])
 
 
@@ -441,6 +443,12 @@ def _seconds(f):
         return None
 
 
+def _sum(f):
+    """The finding that only says that many attack rules matched."""
+    return f["id"].startswith("HAWK-LOG-")
+
+
+_REMOTE = {"T1021", "T1569", "T1570"}
 _LOCKED = re.compile(r"(?i)files?\b.* (renamed|encrypted|locked)\b")
 
 
@@ -453,7 +461,7 @@ def stories(cases):
             continue
         for f in c["findings"]:
             if _live(f) and core._rank(f) >= 2 and f["tactic"]:
-                rows.append({"host": c["host"], "f": f, "at": _seconds(f), "things": case.things(f) - _COMMON, "case": c})
+                rows.append({"host": c["host"], "f": f, "at": _seconds(f), "until": _seconds(dict(f, time=f.get("last") or f["time"])) or 0, "things": case.things(f) - _COMMON, "case": c})
     boss = list(range(len(rows)))
 
     def top(i):
@@ -485,6 +493,18 @@ def stories(cases):
         for a, b in zip(idx, idx[1:]):
             if rows[b]["at"] - rows[a]["at"] <= 12 * _HOUR:
                 join(a, b)
+    # A match of an attack rule counts one level lower than the rule says. Near a serious finding it is part of the same story.
+    for i, r in enumerate(rows):
+        if r["at"] is not None and r["f"]["id"].startswith("SIGMA-") and core._rank(r["f"]) == 2:
+            near = [k for k in by_host.get(r["host"].lower(), ()) if abs(rows[k]["at"] - r["at"]) <= 12 * _HOUR]
+            if near:
+                join(i, min(near, key=lambda k: abs(rows[k]["at"] - r["at"])))
+    # One computer works on another one: both show it in the same minutes
+    far = [(i, r) for i, r in enumerate(rows) if r["at"] is not None and _REMOTE & {t.split(".")[0] for t in r["f"]["techniques"]}]
+    for n, (i, a) in enumerate(far):
+        for k, b in far[n + 1:]:
+            if a["host"].lower() != b["host"].lower() and a["at"] <= b["until"] + 120 and b["at"] <= a["until"] + 120:
+                join(i, k)
     acts = {}
     for i, r in enumerate(rows):
         if core._rank(r["f"]) >= 3:
@@ -508,7 +528,10 @@ def stories(cases):
         # A critical finding also gets a line when it shows another technique: locked files must not hide behind deleted backups.
         steps, seen, shown = [], set(), set()
         locked = {r["host"].lower() for r in dated if "T1486" in r["f"]["techniques"] and _LOCKED.search(r["f"]["title"])}
+        single = [r for r in serious if not _sum(r["f"])]
         for r in dated:
+            if _sum(r["f"]) and len(dated) > 3:
+                continue                                     # a summary of other findings is no step of its own
             key = (r["f"]["tactic"], r["host"].lower())
             new = {(key[1], t.split(".")[0]) for t in r["f"]["techniques"]}
             if key in seen and "T1486" in r["f"]["techniques"] and key[1] in locked and not _LOCKED.search(r["f"]["title"]):
@@ -517,7 +540,7 @@ def stories(cases):
                 shown |= new
                 steps.append(r)
                 continue
-            if key in seen or core._rank(r["f"]) < 3 and any(o["f"]["tactic"] == key[0] and o["host"].lower() == key[1] for o in serious if o["at"] is not None):
+            if key in seen or core._rank(r["f"]) < 3 and any(o["f"]["tactic"] == key[0] and o["host"].lower() == key[1] for o in single if o["at"] is not None):
                 continue
             seen.add(key)
             shown |= new
@@ -539,14 +562,15 @@ def stories(cases):
 
 def _verdict(g, stages, serious, hosts):
     """What this attack is called, how sure that is and why, what is not visible, and what else it could be."""
-    techs = {t.split(".")[0] for r in g for t in r["f"]["techniques"]}
+    techs = {t.split(".")[0] for r in g if not _sum(r["f"]) for t in r["f"]["techniques"]}
+    lost = {t.split(".")[0] for r in serious if not _sum(r["f"]) for t in r["f"]["techniques"]}       # one overwritten file is no destroyed company
     opened = {t.split(".")[0] for r in g if not r["f"]["id"].startswith("MALW-") for t in r["f"]["techniques"]}      # a file that was found says nothing about how it came
     words = " ".join(r["f"]["title"] for r in g)
     ways = [w for w, yes in (("a harmful mail or document", opened & {"T1566", "T1204"} or re.search(r"(?i)winword|excel|outlook|office application|phishing", words)),
                              ("password guessing", "T1110" in techs), ("an attack on a web server", techs & {"T1190", "T1505"}), ("a remote access service", "T1133" in techs)) if yes]
     if techs & {"T1486"}:
         name, other = "Ransomware attack", "An encryption or backup program that the company runs itself."
-    elif techs & {"T1485", "T1561", "T1490"}:
+    elif lost & {"T1485", "T1561", "T1490"}:
         name, other = "Attack that destroys data or backups", "Maintenance that removes old backups. Ask who has done it."
     elif "exfiltration" in stages:
         name, other = "Data theft", "A planned backup or a large file transfer. Ask the owner of the computer."
@@ -562,6 +586,8 @@ def _verdict(g, stages, serious, hosts):
         name, other = "Break-in", "Work of an administrator, or a security test. Ask for the ticket."
     if "exfiltration" in stages and name != "Data theft":
         name += " with data theft"
+    elif "collection" in stages and techs & {"T1005", "T1119", "T1560"} and name not in ("Data theft", "Ransomware attack"):
+        name += " and gathers files"
     if ways:
         name += ", started by " + " and ".join(ways[:2])
     kinds = {r["f"]["source"] for r in serious}

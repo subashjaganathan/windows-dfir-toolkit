@@ -13,6 +13,7 @@ import re
 import struct
 import zlib
 import sys
+from urllib.parse import unquote_plus
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LEVELS = ("informational", "low", "medium", "high", "critical")
@@ -316,6 +317,100 @@ def read_evtx(path, problems=None):
                 yield f
 
 
+# ---- Windows events that another system exported as JSON, one event per line -----
+
+_EXTRA = {"port", "tags", "host", "@version", "@timestamp", "Message", "EventTime", "EventReceivedTime", "SourceModuleName", "SourceModuleType", "Severity", "SeverityValue",
+          "OpcodeValue", "Opcode", "Category", "Keywords", "RecordNumber", "ProviderGuid", "ThreadID", "ExecutionProcessID", "AccountType", "ActivityID", "AccountName",
+          "Domain", "Hostname", "SourceName", "Task", "Version", "UtcTime"}
+
+
+def _clock(text):
+    try:
+        return datetime.datetime.strptime(str(text)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def _plain(v):
+    if isinstance(v, dict):
+        v = v.get("#text", v.get("value", ""))
+    return ", ".join(map(str, v)) if isinstance(v, list) else "" if v is None else str(v)
+
+
+def from_export(d):
+    """One exported event with the field names of an .evtx file, or None when it is something else. Knows the forms of
+    Winlogbeat (Elastic), NXLog and evtx_dump."""
+    if not isinstance(d, dict):
+        return None
+    w, e = d.get("winlog"), d.get("Event")
+    if isinstance(w, dict) and w.get("channel"):
+        f = {k: _plain(v) for part in ("user_data", "event_data") for k, v in (w.get(part) or {}).items()}
+        f.update({"Channel": w["channel"], "EventID": _plain(w.get("event_id")), "Computer": _plain(w.get("computer_name")), "Provider_Name": _plain(w.get("provider_name")),
+                  "EventRecordID": _plain(w.get("record_id")), "_time": _plain(d.get("@timestamp"))})
+        return f
+    if isinstance(e, dict) and isinstance(e.get("System"), dict):
+        s, f = e["System"], {}
+        for part in (e.get("EventData"), e.get("UserData")):
+            for k, v in part.items() if isinstance(part, dict) else ():
+                f.update({a: _plain(b) for a, b in v.items() if a != "#attributes"} if isinstance(v, dict) and "#text" not in v else {k: _plain(v)})
+        at = lambda k: (s.get(k) or {}).get("#attributes") or {} if isinstance(s.get(k), dict) else {}
+        f.update({"Channel": _plain(s.get("Channel")), "EventID": _plain(s.get("EventID")), "Computer": _plain(s.get("Computer")), "Provider_Name": _plain(at("Provider").get("Name")),
+                  "EventRecordID": _plain(s.get("EventRecordID")), "_time": _plain(at("TimeCreated").get("SystemTime"))})
+        return f if f["Channel"] else None
+    if not d.get("Channel") or "EventID" not in d or not (d.get("Hostname") or d.get("Computer")):
+        return None
+    f = {k: _plain(v) for k, v in d.items() if k not in _EXTRA}
+    f["Channel"] = "Security" if f["Channel"] == "security" else f["Channel"]
+    f["Computer"], f["EventRecordID"] = _plain(d.get("Hostname") or d.get("Computer")), _plain(d.get("RecordNumber") or d.get("EventRecordID"))
+    f["Provider_Name"] = _plain(d.get("SourceName") or d.get("Provider_Name"))
+    told = _plain(d.get("Message"))
+    if d.get("UtcTime"):
+        f["_time"] = _plain(d["UtcTime"])[:19].replace(" ", "T") + "Z"
+    else:                                        # the time of the event has no zone; the two times of its arrival show how far it is from UTC
+        made, came, utc = _clock(d.get("EventTime")), _clock(d.get("EventReceivedTime")), _clock(d.get("@timestamp"))
+        if made and came and utc:
+            made += datetime.timedelta(minutes=15 * round((utc - came).total_seconds() / 900.0))
+        f["_time"] = made.strftime("%Y-%m-%dT%H:%M:%SZ") if made and came and utc else _plain(d.get("@timestamp") or d.get("EventTime") or d.get("TimeCreated"))
+    if f["Channel"].endswith("Sysmon/Operational") and f["EventID"] in ("12", "13", "14"):
+        m = re.search(r"EventType: (\w+)", told)  # the header's own EventType (INFO) took its place
+        f["EventType"] = m.group(1) if m else ""
+    else:
+        f.pop("EventType", None)
+    if "User" not in f and d.get("AccountName"):
+        f["User"] = _plain(d["AccountName"])
+    if told and not set(f) - {"Channel", "EventID", "Computer", "EventRecordID", "Provider_Name", "_time", "UserID", "User"}:
+        f["Data"] = told                         # events without named fields, such as the old PowerShell log
+    return f
+
+
+def is_export(fh):
+    """True when the first line of an open file is one exported Windows event."""
+    try:
+        line = fh.readline(4 << 20)
+        return line.lstrip()[:1] == b"{" and from_export(json.loads(line.decode("utf-8-sig"))) is not None
+    except (ValueError, OSError):
+        return False
+    finally:
+        fh.seek(0)
+
+
+def read_export(fh, problems=None):
+    problems = problems if problems is not None else {}
+    while True:
+        line = fh.readline(16 << 20)
+        if not line:
+            return
+        if line.strip():
+            try:
+                f = from_export(json.loads(line.decode("utf-8-sig", "replace"), strict=False))
+            except (ValueError, AttributeError, TypeError):
+                f = None
+            if f:
+                yield f
+            else:
+                problems["damaged records"] = problems.get("damaged records", 0) + 1
+
+
 # ---- one field naming for all sources --------------------------------------
 
 _4688 = {"NewProcessName": "Image", "ParentProcessName": "ParentImage", "NewProcessId": "ProcessId", "ProcessId": "ParentProcessId",
@@ -479,6 +574,54 @@ def read_text(lines, year):
 
 # ---- rules -------------------------------------------------------------------
 
+_ACCESS = re.compile(r'\[\d\d/[A-Z][a-z]{2}/\d{4}[^\]]*\] "([A-Z]{3,10}) (.*?)(?: HTTP/[\d.]+)?" (\d{3}) \S+(?: "([^"]*)" "((?:[^"\\]|\\.)*)")?')
+
+
+def web_request(line):
+    """One line of an Apache, Nginx or similar access log with the field names of IIS, or None."""
+    m = _ACCESS.search(line)
+    if not m:
+        return None
+    method, uri, status, referer, agent = m.groups()
+    return {"cs-method": method, "cs-uri-stem": uri.split("?")[0], "cs-uri-query": uri, "sc-status": status, "cs-referer": referer or "", "cs-user-agent": agent or "",
+            "c-ip": line.split(" ")[0], "_line": line}
+
+
+def _web_time(line):
+    m = re.search(r"\[(\d\d)/([A-Z][a-z]{2})/(\d{4}):(\d\d:\d\d:\d\d) ([+-])(\d\d)(\d\d)\]", line)
+    if not m or m.group(2) not in _MONTHS:
+        return ""
+    t = _clock("%s-%02d-%s %s" % (m.group(3), _MONTHS[m.group(2)], m.group(1), m.group(4)))
+    return (t - datetime.timedelta(minutes=int(m.group(5) + "1") * (int(m.group(6)) * 60 + int(m.group(7))))).strftime("%Y-%m-%dT%H:%M:%SZ") if t else ""
+
+
+def web_row(row):
+    """One row of an IIS log: rules expect the whole address in cs-uri-query."""
+    f = dict(row, _line=" ".join("%s: %s" % x for x in row.items()))
+    query = row.get("cs-uri-query") or ""
+    f["cs-uri-query"] = (row.get("cs-uri-stem") or "") + ("?" + query if query else "")
+    f["cs-user-agent"] = (row.get("cs(User-Agent)") or "").replace("+", " ")
+    f["cs-referer"] = row.get("cs(Referer)") or ""
+    return f
+
+
+def _needed(code):
+    """Groups of tests of which at least one each must be true, so that a rule can match at all."""
+    stack = []
+    for c in code:
+        if isinstance(c, int):
+            stack.append([(c,)])
+        elif c == "!":
+            stack[-1] = []
+        else:
+            b, a = stack.pop(), stack.pop()
+            if c == "&":
+                stack.append(a + [g for g in b if g not in a])
+            else:
+                stack.append([tuple(dict.fromkeys(min(a, key=len) + min(b, key=len)))] if a and b else [])
+    return sorted(stack[0], key=len)
+
+
 class Rules:
     def __init__(self, path=None, least="low"):
         path = path or os.path.join(HERE, "hawk_rules.json.gz")
@@ -489,7 +632,7 @@ class Rules:
             raise LogError("The rules file is missing or damaged. Copy the toolkit again. It cannot be read: %s" % exc)
         self.about = {k: doc.get(k) for k in ("source", "license", "commit", "date")}
         self.rules = [r for r in doc["rules"] if LEVELS.index(r["l"]) >= LEVELS.index(least)]
-        self.leaves, known = [], {}
+        self.leaves, known, numbers = [], {}, {}
         self.index, self.cache = {}, {}
         for r in self.rules:
             code = []
@@ -499,11 +642,14 @@ class Rules:
                     if key not in known:
                         known[key] = len(self.leaves)
                         self.leaves.append(self._test(*c))
+                        if c[0] == "|" and c[1] == "EventID" and all(op == "q" for op, _ in c[2]):
+                            numbers[known[key]] = {t for _, t in c[2]}
                     c = known[key]
                 code.append(c)
-            r["_c"] = code
+            r["_c"], r["_need"] = code, _needed(code)
+            only = next((numbers[g[0]] for g in r["_need"] if len(g) == 1 and g[0] in numbers), ())     # the event numbers it asks for
             for channel, ids in r["w"]:
-                self.index.setdefault(channel.lower(), []).append((frozenset(map(str, ids)), r))
+                self.index.setdefault(channel.lower(), []).append((frozenset(map(str, ids or only)), r))
 
     @staticmethod
     def _test(how, field, tests):
@@ -532,24 +678,41 @@ class Rules:
         if not rules:
             return []
         done, low, out = {}, {}, []
-        every = None
+        leaves, full = self.leaves, {}
+
+        def true(c):
+            hit = done.get(c)
+            if hit is None:
+                field, test = leaves[c]
+                if field:
+                    v = f.get(field)
+                else:
+                    if not full:
+                        full[""] = f.get("_line") or "\n".join(v for k, v in f.items() if k[0] != "_")
+                    v = full[""]
+                if v is not None and field not in low:
+                    low[field] = v.lower()
+                hit = done[c] = bool(test(v, low.get(field), f))
+            return hit
+
         for r in rules:
+            for group in r["_need"]:           # most rules end here, after one test
+                for c in group:
+                    hit = done.get(c)
+                    if hit is None:
+                        hit = true(c)
+                    if hit:
+                        break
+                else:
+                    break
+            else:
+                group = None
+            if group is not None:
+                continue
             stack = []
             for c in r["_c"]:
                 if isinstance(c, int):
-                    hit = done.get(c)
-                    if hit is None:
-                        field, test = self.leaves[c]
-                        if field:
-                            v = f.get(field)
-                        else:
-                            if every is None:
-                                every = f.get("_line") or "\n".join(v for k, v in f.items() if k[0] != "_")
-                            v = every
-                        if v is not None and field not in low:
-                            low[field] = v.lower()
-                        hit = done[c] = bool(test(v, low.get(field), f))
-                    stack.append(hit)
+                    stack.append(true(c))
                 elif c == "!":
                     stack[-1] = not stack[-1]
                 else:
@@ -657,10 +820,17 @@ def find_logs(paths):
                 low = n.lower()
                 if low.endswith(".evtx"):
                     yield os.path.join(root, n), "evtx"
+                elif low.endswith((".json", ".jsonl", ".ndjson")):
+                    with open(os.path.join(root, n), "rb") as fh:
+                        event = is_export(fh)
+                    if event:
+                        yield os.path.join(root, n), "export"
                 elif re.match(r"(.*[_-])?audit\.log(\.\d+)?(\.gz)?$", low):
                     yield os.path.join(root, n), "audit"
                 elif re.match(r"(.*[_-])?(auth\.log|secure|syslog|messages|cron|cron\.log|sudo\.log)([.-]\d+)?(\.gz)?$", low):
                     yield os.path.join(root, n), "text"
+                elif re.match(r"(.*access(_log|\.log|[_.-].*\.log)|u_ex\d+\.log|access_log)([.-]\d+)?(\.gz)?$", low):
+                    yield os.path.join(root, n), "web"
 
 
 class Hunt:
@@ -669,9 +839,9 @@ class Hunt:
     def __init__(self, rules):
         self.rules, self.hits, self.events, self.span, self.system = rules, {}, {}, {}, {}
         self.files, self.problems = [], {}
-        self.names = {}
+        self.names, self.tries = {}, {}
 
-    def event(self, channels, f, system):
+    def event(self, channels, f, system, ways=(), refused=False):
         host = f.get("Computer", "") or ""
         host = self.names.setdefault(host.lower(), host)          # PC1 and pc1 are one computer
         when = f.get("_time", "")
@@ -681,7 +851,12 @@ class Hunt:
             a, b = self.span.get(host, (when, when))
             self.span[host] = (min(a, when), max(b, when))
         for channel in channels:
-            for r in self.rules.match(channel, f):
+            found = self.rules.match(channel, f)
+            for way in ways[1:]:
+                found = found + [r for r in self.rules.match(channel, way) if r not in found]
+            for r in found:
+                if refused:
+                    r = self.tries.setdefault(r["id"], dict(r, id=r["id"][:8] + "-refused", l="low", t=r["t"] + " - refused by the server"))
                 h = self.hits.setdefault(host, {}).setdefault(r["id"], {"rule": r, "n": 0, "first": when, "last": when, "ex": [], "seen": set()})
                 h["n"] += 1
                 if when:
@@ -692,14 +867,35 @@ class Hunt:
                     h["ex"].append({"Time": when, "Log": "%s, event %s, record %s" % (f["Channel"], f.get("EventID"), f.get("EventRecordID")) if "Channel" in f
                                     else channel.split(":")[-1] + " log", "Detail": text})
 
+    def web(self, f, system):
+        """A request to a web server, as it is written and with %20 and the like made readable. What the server refused
+        (status 4xx) is an attempt: every server on the internet sees those all day."""
+        ways = [f]
+        if "%" in f["cs-uri-query"] or "+" in f["cs-uri-query"]:
+            ways.append(dict(f, **{"cs-uri-query": unquote_plus(f["cs-uri-query"]), "cs-uri-stem": unquote_plus(f.get("cs-uri-stem", "")), "_line": unquote_plus(f["_line"])}))
+        self.event(["webserver"], f, system, ways, str(f.get("sc-status", ""))[:1] == "4")
+
     def read(self, path, kind):
-        if kind == "evtx":
-            for f in read_evtx(path, self.problems):
-                self.event([f.get("Channel", "")], same_names(_defender(f)), "windows")
+        if kind in ("evtx", "export"):
+            with open(path, "rb") as fh:
+                for f in (read_evtx if kind == "evtx" else read_export)(fh, self.problems):
+                    self.event([f.get("Channel", "")], same_names(_defender(f)), "windows")
             return
         opener = gzip.open if path.lower().endswith(".gz") else open
         with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
             lines = (line.rstrip("\n")[:MAX_LINE] for line in fh)
+            if kind == "web":
+                names = []
+                for line in lines:
+                    if line.startswith("#Fields:"):
+                        names = line.split()[1:]
+                    elif line[:1] != "#":
+                        row = dict(zip(names, line.split(" "))) if names else {}
+                        f = web_row(row) if row.get("cs-method") else web_request(line)
+                        if f:
+                            f["_time"] = row["date"] + "T" + row["time"] + "Z" if row.get("date") and row.get("time") else _web_time(line)
+                            self.web(f, "windows" if names else "linux")
+                return
             if kind == "audit":
                 for what, f in read_audit(lines):
                     self.event(["linux:" + what] + (["linux:any"] if what == "auditd" else []), f, "linux")

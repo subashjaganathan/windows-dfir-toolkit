@@ -2,6 +2,22 @@
 
 ## v1.0 - deleted files, original evidence and a collection report
 
+- **More public rules.** 155 rules of two other free projects for domain controllers, servers and Linux, and 90 rules for web
+  server logs (Apache, nginx and IIS). An attack that the web server refused is only a low hit.
+- The attack story also works for cases that hold only logs. Matches of attack rules join the story near a serious finding, and
+  two computers are linked when one worked on the other in the same minutes. One wiped file no longer makes it an "attack that
+  destroys data".
+- New checks: a forged sign-in ticket (one account number with two names), Mimikatz commands in PowerShell, an account created
+  through remote PowerShell, documents collected and packed by a script, and a program started from a temporary folder with PsExec.
+- Large logs are read about twice as fast.
+- Reports from large cases are ready in seconds, and each rule match shows the exact event behind it.
+- A draft report calls a rule match "likely", not "confirmed", until a person has approved it. Computer accounts are no longer
+  listed among the passwords to change.
+- Drivers on the LOLDrivers list and remote control tools are findings in a case, with the reason why they matter.
+- Event logs that were exported as JSON (Winlogbeat, NXLog, evtx_dump) are read like the original logs.
+- A program whose name holds a hidden character that turns the name around is a critical finding.
+- The clocks of two computers are compared only where the connection is certain. Before, a port that was used again could show a
+  difference that did not exist.
 - The attack story also shows every critical event of another kind, such as locked files, a new administrator or stolen
   passwords. Before, they could hide behind an earlier event of the same stage.
 - A Windows collection that was not analysed yet is told loudly, and the Windows toolkit does that step itself.
