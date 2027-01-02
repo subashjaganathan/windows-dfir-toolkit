@@ -7,6 +7,8 @@ the reason. Standard library only, Python 3.6 or newer.
 """
 import bz2
 import csv
+import codecs
+import contextlib
 import datetime
 import email
 import email.policy
@@ -25,6 +27,7 @@ import struct
 import tarfile
 import tempfile
 import time
+import uuid
 import zipfile
 import zlib
 
@@ -324,6 +327,104 @@ def read_prefetch(data):
     return name, path, count, [t for t in times if t], files
 
 
+def _marvin(data):
+    """The checksum Windows uses in the journals of the registry."""
+    lo, hi, mask = 0x7A4E55C5, 0x82EF4D88, 0xFFFFFFFF
+    whole = len(data) // 4
+    tail = int.from_bytes(data[whole * 4:] + b"\x80", "little")
+    for v in struct.unpack_from("<%dI" % whole, data) + (tail, 0):
+        lo = (lo + v) & mask
+        hi ^= lo
+        lo = ((lo << 20 | lo >> 12) + hi) & mask
+        hi = (hi << 9 | hi >> 23) & mask ^ lo
+        lo = ((lo << 27 | lo >> 5) + hi) & mask
+        hi = (hi << 19 | hi >> 13) & mask
+    return hi << 32 | lo
+
+
+# ---- folders a person opened (shellbags) and files they chose ------------------------------
+
+_PLACES = {"20d04fe0-3aea-1069-a2d8-08002b30309d": "This PC", "208d2c60-3aea-1069-a2d7-08002b30309d": "Network", "f02c1a0d-be21-4350-88b0-7367fc96ef3c": "Network",
+           "26ee0668-a00a-44d7-9371-beb064c98683": "Control Panel", "21ec2020-3aea-1069-a2dd-08002b30309d": "Control Panel", "645ff040-5081-101b-9f08-00aa002f954e": "Recycle Bin",
+           "031e4825-7b94-4dc3-b131-e946b44c8dd5": "Libraries", "59031a47-3f72-44a7-89c5-5595fe6b30ee": "User folder", "679f85cb-0220-4080-b29b-5540cc05aab6": "Quick access",
+           "f874310e-b6b7-47dc-bc84-b9e6b38f5903": "Home", "018d5c66-4533-4307-9b53-224de2ed1fe6": "OneDrive",
+           "374de290-123f-4565-9164-39c4925e467b": "Downloads", "088e3905-0323-4b02-9826-5d99428e115f": "Downloads", "b4bfcc3a-db2c-424c-b029-7fe99a87c641": "Desktop",
+           "d3162b92-9365-467a-956b-92703aca08af": "Documents", "a8cdff1c-4878-43be-b5fd-f8091c1c60d0": "Documents", "24ad3ad4-a569-4530-98e1-ab02f9417aa8": "Pictures",
+           "3add1653-eb32-4cb0-bbd7-dfa0abb5acca": "Pictures", "3dfdf296-dbec-4fb4-81d1-6a3438bcf4de": "Music", "1cf1260c-4dd0-4ebb-811f-33c572699fde": "Music",
+           "f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a": "Videos", "a0953c92-50dc-43bf-be83-3742fed03c9c": "Videos", "0db7e03f-fc29-4dc6-9020-ff41b59e513a": "3D Objects",
+           "871c5380-42a0-1069-a2ea-08002b30309d": "Internet Explorer"}
+
+
+def _dos_time(v):
+    day, hour = v & 0xFFFF, v >> 16
+    try:
+        t = datetime.datetime(1980 + (day >> 9), day >> 5 & 15, day & 31, hour >> 11, hour >> 5 & 63, min(59, (hour & 31) * 2))
+    except ValueError:
+        return ""
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def shell_item(b):
+    """One step of a path as the Explorer keeps it: (name, kind, {created, changed, opened})."""
+    kind = b[2] if len(b) > 2 else 0
+    guid = lambda at: str(uuid.UUID(bytes_le=bytes(b[at:at + 16]))) if len(b) >= at + 16 else ""
+    place = lambda g: _PLACES.get(g, "{%s}" % g if g else "?")
+    text = lambda at: bytes(b[at:]).split(b"\0")[0].decode("cp1252", "replace")
+    if kind == 0x1F:
+        return place(guid(4)), "place", {}
+    if kind & 0x70 == 0x20:
+        return (text(3).rstrip("\\") if kind & 1 or 0x41 <= b[3] <= 0x5A else place(guid(4))), "drive", {}
+    if kind & 0x70 == 0x40:
+        return text(5), "network", {}
+    if kind == 0x71:
+        return place(guid(14)), "place", {}
+    sig = bytes(b).find(b"\x04\0\xef\xbe")
+    times, name = {}, ""
+    if sig >= 4:
+        version = struct.unpack_from("<H", b, sig - 2)[0]
+        times = {"created": _dos_time(struct.unpack_from("<I", b, sig + 4)[0]), "opened": _dos_time(struct.unpack_from("<I", b, sig + 8)[0])}
+        at = sig - 4 + (46 if version >= 9 else 42 if version == 8 else 38 if version == 7 else 20)
+        name = bytes(b[at:at + (len(b) - at) // 2 * 2]).decode("utf-16-le", "replace").split("\0")[0]
+    if kind & 0x70 == 0x30:
+        times["changed"] = _dos_time(struct.unpack_from("<I", b, 8)[0])
+        if not name:
+            name = bytes(b[14:]).decode("utf-16-le", "replace").split("\0")[0] if kind & 4 else text(14)
+        return name, "folder" if kind & 1 else "file", times
+    if not name:                                                 # a phone, a folder inside a ZIP file, a web folder: take the longest text
+        found = [m.group().decode("utf-16-le", "replace") for m in re.finditer(b"(?:[^\\x00-\\x1f]\\x00|[^\\x00][\\x01-\\x30]){3,}", bytes(b[4:]))]
+        name = max(found, key=len) if found else "(unknown place, type 0x%02x)" % kind
+    return name[:260], "other", times
+
+
+def shell_path(b):
+    """A whole path: items one after the other. Returns (path, last kind, times of the last)."""
+    at, names, kind, times = 0, [], "", {}
+    while at + 2 <= len(b) and len(names) < 64:
+        size = struct.unpack_from("<H", b, at)[0]
+        if size < 3 or at + size > len(b):
+            break
+        name, kind, times = shell_item(b[at:at + size])
+        names.append(name)
+        at += size
+    return _joined(names), kind, times
+
+
+def _joined(names):
+    """This PC, C:, Users -> C:\\Users"""
+    for i, n in enumerate(names):
+        if re.match(r"^([A-Za-z]:$|\\\\)", n):
+            names = names[i:]
+            break
+    out = ""
+    for n in names:
+        out = n if n.startswith("\\\\") and n.lower().startswith(out.lower()) else out + "\\" + n.lstrip("\\") if out else n
+    return out
+
+
+def _order(b):
+    return [v for v in struct.unpack_from("<%dI" % (len(b or b"") // 4), b or b"") if v != 0xFFFFFFFF]
+
+
 class Hive:
     """A small reader for saved registry files."""
 
@@ -333,6 +434,47 @@ class Hive:
         self.d = data
         self.root = struct.unpack_from("<I", data, 36)[0]
         self.unsaved = struct.unpack_from("<I", data, 4)[0] != struct.unpack_from("<I", data, 8)[0]
+        self.replayed = 0
+
+    def replay(self, logs):
+        """Add what the journals (.LOG1, .LOG2) hold: changes that Windows had not written into the file yet. Only the copy in memory changes.
+        Every entry carries two checksums; the first one that does not fit ends the list."""
+        entries = {}
+        for log in logs:
+            pos = 512
+            if log[:4] != b"regf":
+                continue
+            while log[pos:pos + 4] == b"HvLE" and pos + 40 <= len(log):
+                size, _, number, bins, pages = struct.unpack_from("<5I", log, pos + 4)
+                if size < 512 or size % 512 or pos + size > len(log) or 40 + pages * 8 > size:
+                    break
+                body, first = struct.unpack_from("<QQ", log, pos + 24)
+                if _marvin(log[pos:pos + 32]) != first or _marvin(log[pos + 40:pos + size]) != body:
+                    break
+                entries.setdefault(number, log[pos:pos + size])
+                pos += size
+        number = struct.unpack_from("<I", self.d, 8)[0]
+        if not self.unsaved or number not in entries:
+            return 0
+        d = bytearray(self.d)
+        while number in entries:
+            e = entries[number]
+            bins, pages = struct.unpack_from("<II", e, 16)
+            need, at = 4096 + bins, 40 + pages * 8
+            if need > len(d) + (64 << 20):
+                break
+            if len(d) < need:
+                d.extend(bytes(need - len(d)))
+            for i in range(pages):
+                to, n = struct.unpack_from("<II", e, 40 + i * 8)
+                if at + n > len(e) or to + n > bins:
+                    break
+                d[4096 + to:4096 + to + n] = e[at:at + n]
+                at += n
+            self.replayed += 1
+            number = (number + 1) & 0xFFFFFFFF
+        self.d = bytes(d)
+        return self.replayed
 
     def key(self, off):
         d, p = self.d, off + 4096 + 4
@@ -361,6 +503,27 @@ class Hive:
                         yield self.key(struct.unpack_from("<I", self.d, p + 4 + i * step)[0])
                     except (ValueError, struct.error):
                         continue
+
+    def raw(self, key, most=1 << 20):
+        """Name -> bytes of every value, also of long ones that are kept in pieces."""
+        d, out = self.d, {}
+        if not key["vals"] or key["vlist"] == 0xFFFFFFFF:
+            return out
+        for off in struct.unpack_from("<%dI" % key["vals"], d, key["vlist"] + 4100):
+            p = off + 4100
+            if d[p:p + 2] != b"vk":
+                continue
+            n, size, at, _, flags = struct.unpack_from("<HIIIH", d, p + 2)
+            name = d[p + 20:p + 20 + n].decode("latin-1" if flags & 1 else "utf-16-le", "replace")
+            if size & 0x80000000:
+                out[name] = d[p + 8:p + 8 + (size & 7)]
+            elif size > 16344 and d[at + 4100:at + 4102] == b"db":
+                count, lst = struct.unpack_from("<HI", d, at + 4102)
+                parts = struct.unpack_from("<%dI" % count, d, lst + 4100)
+                out[name] = b"".join(d[x + 4100:x + 4100 + 16344] for x in parts)[:min(size, most)]
+            else:
+                out[name] = d[at + 4100:at + 4100 + min(size, most)]
+        return out
 
     def values(self, key):
         d = self.d
@@ -414,6 +577,12 @@ HIVE_KEYS = {
                r"Software\Microsoft\Terminal Server Client\Servers\*", r"Software\Microsoft\Office\*\*\Security\Trusted Documents\TrustRecords",
                r"Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2\*", r"Software\SimonTatham\PuTTY\SshHostKeys", r"Software\WinRAR\ArcHistory"]}
 
+# Folders the Explorer showed, kept for years: also of drives that are no longer there.
+BAGS = {"USRCLASS": [r"Local Settings\Software\Microsoft\Windows\Shell\BagMRU", r"Local Settings\Software\Microsoft\Windows\ShellNoRoam\BagMRU"],
+        "NTUSER": [r"Software\Microsoft\Windows\Shell\BagMRU", r"Software\Microsoft\Windows\ShellNoRoam\BagMRU"]}
+HIVE_KEYS["USRCLASS"] = [r"Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\*", r"ms-settings\Shell\Open\command", r"mscfile\shell\open\command",
+                         r"exefile\shell\open\command", r"Folder\shell\open\command", r"CLSID\*\InprocServer32", r"CLSID\*\LocalServer32"]
+
 _UT_TYPE = {1: "run level", 2: "start of the computer", 6: "login prompt", 7: "logon", 8: "logoff"}
 
 
@@ -446,7 +615,7 @@ _WHO = re.compile(r"(?i)(?:\b(?:failed|accepted) \S+ for (?:invalid user |illega
 
 def _hive_kind(name):
     n = os.path.basename(name.replace("\\", "/")).upper()
-    for k in ("NTUSER", "SOFTWARE", "SYSTEM"):
+    for k in ("USRCLASS", "NTUSER", "SOFTWARE", "SYSTEM"):
         if k in n:
             return k
     return "NTUSER" if n.startswith("NTUSER") else ""
@@ -742,12 +911,21 @@ class Reader:
         if head[:8] == b"ElfFile\0":
             return self.evtx(fh)
         if re.search(r"\.(dat|hve|hiv)\.log\d$", name):
-            return "registry journal", CLOSED, "Registry changes that Windows had not written back yet. No reader for them."
+            return "registry journal", READ, "The newest changes of the registry. They are read together with the registry file they belong to."
         if head[:4] == b"regf":
             kind = _hive_kind(name)
             if not kind:
                 return "registry", CLOSED, "This part of the registry holds nothing this reader looks for."
-            return self.hive(Hive(fh.read(MAX_MEMBER)), kind)
+            h = Hive(fh.read(MAX_MEMBER))
+            logs = []
+            for end in (".LOG1", ".LOG2", ".log1", ".log2") if full and h.unsaved else ():
+                with contextlib.suppress(OSError):
+                    with open(full + end, "rb") as more:
+                        logs.append(more.read(MAX_MEMBER))
+            h.replay(logs)
+            own = re.search(r"(?i)(?:^|/)(?:ntuser|usrclass)_([^/]+)\.dat$|(?:^|/)users/([^/]+)/", shown.replace("\\", "/"))     # the name the collection gives the copy
+            self.person = (own.group(1) or own.group(2)) if own else ""
+            return self.hive(h, kind)
         if head[:3] == b"MAM" or head[4:8] == b"SCCA":
             program, path, count, times, files = read_prefetch(fh.read(32 * 1024 * 1024))
             for t in times or [""]:
@@ -945,7 +1123,73 @@ class Reader:
                     vals = [v for v in vals if v[0].lower() in ("displayname", "installdate", "publisher", "profileimagepath", "installlocation")]
                 for i in range(0, len(vals), 12):
                     self.add("registry", "%s%s: %s" % (kind, where, "; ".join("%s = %s" % v for v in vals[i:i + 12])), key["time"], pos=where)
-        return "registry (%s)" % kind, READ, ("Written to while it was copied: the newest changes can be missing. " if h.unsaved else "") + "Start places, services and traces of use were read, not every key."
+        for where in BAGS.get(kind, ()):
+            for _, key in h.find(where):
+                self.bags(h, key, where)
+        if kind == "NTUSER":
+            self.chosen(h)
+        newest = "%d newest change(s) were taken from its journal. " % h.replayed if h.replayed else "Written to while it was copied: the newest changes can be missing. " if h.unsaved else ""
+        return "registry (%s)" % kind, READ, newest + "Start places, services and traces of use were read, not every key."
+
+    def bags(self, h, top, where):
+        """Shellbags. The time of a key is the last time that one of its folders moved to the first place, so only that folder has a sure time."""
+        todo, n = [(top, [], where, "")], 0
+        while todo and n < 50000:
+            key, names, pos, _ = todo.pop()
+            values = h.raw(key)
+            order = _order(values.get("MRUListEx"))
+            below = {c["name"]: c for c in h.children(key)}
+            for number, b in values.items():
+                if not number.isdigit() or len(b) < 4:
+                    continue
+                n += 1
+                try:
+                    name, kind, times = shell_item(b[:struct.unpack_from("<H", b)[0] or None])
+                except (struct.error, IndexError, ValueError):
+                    continue
+                path, child = names + [name], below.get(number)
+                first = bool(order) and order[0] == int(number)
+                made = "; ".join("%s %s" % (word, times[k]) for k, word in (("created", "folder created"), ("changed", "folder changed")) if times.get(k))
+                sure = "last opened at this time" if first else "opened before; the time was not kept"
+                self.add("folder opened", "%s; %s%s" % (_joined(path), sure, "; " + made if made else ""), key["time"] if first else "", self.person, pos=pos + "\\" + number)
+                if child and len(path) < 64:
+                    todo.append((child, path, pos + "\\" + number, ""))
+
+    def chosen(self, h):
+        """Files a person opened or saved in a program, and programs they started from the desktop."""
+        base = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\"
+        rows = [(w, k, "opened or saved in a program") for w, k in h.find(base + "ComDlg32\\OpenSavePidlMRU\\*")]
+        rows += [(w, k, "last folder of a program") for w, k in h.find(base + "ComDlg32\\LastVisitedPidlMRU")]
+        rows += [(w, k, "opened document") for w, k in h.find(base + "RecentDocs")]
+        for where, key, what in rows:
+            values = h.raw(key)
+            order = _order(values.get("MRUListEx"))
+            for number, b in values.items():
+                if not number.isdigit():
+                    continue
+                try:
+                    if what.startswith("opened or"):
+                        text = shell_path(b)[0]
+                    else:
+                        end = next((i for i in range(0, len(b) - 1, 2) if b[i:i + 2] == b"\0\0"), len(b))
+                        text = b[:end].decode("utf-16-le", "replace")
+                        if what.startswith("last"):
+                            text += " in " + (shell_path(b[end + 2:])[0] or "an unknown folder")
+                except (struct.error, IndexError, ValueError):
+                    continue
+                first = bool(order) and order[0] == int(number)
+                if text:
+                    self.add("file chosen", "%s: %s; %s" % (what, text, "at this time" if first else "before; the time was not kept"), key["time"] if first else "", self.person, pos=where + "\\" + number)
+        for where, key in h.find(base + "UserAssist\\*\\Count"):
+            for name, b in h.raw(key).items():
+                if len(b) >= 68 and not name.startswith("HRZR_PGY"):
+                    count, when = struct.unpack_from("<I", b, 4)[0], struct.unpack_from("<Q", b, 60)[0]
+                    path = codecs.decode(name, "rot13")
+                    for g, folder in (("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}", "C:\\Windows\\System32"), ("{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}", "C:\\Windows\\SysWOW64"), ("{F38BF404-1D43-42F2-9305-67DE0B28FC23}", "C:\\Windows"),
+                                      ("{6D809377-6AF0-444B-8957-A3773F02200E}", "C:\\Program Files"), ("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", "C:\\Program Files (x86)")):
+                        path = path.replace(g, folder)
+                    if when:
+                        self.add("program start", "%s started from the desktop or the start menu, %d time(s) in all; this is the last one" % (path, count), _filetime(when), self.person, pos=where)
 
     def browser(self, fh, name, full):
         """History and downloads of Chrome, Edge and Firefox."""

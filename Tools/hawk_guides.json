@@ -285,7 +285,8 @@
       "file change",
       "file time",
       "deleted file",
-      "download"
+      "download",
+      "file chosen"
      ],
      "tactics": [
       "execution"
@@ -505,7 +506,9 @@
       "event",
       "audit",
       "command",
-      "registry"
+      "registry",
+      "folder opened",
+      "file chosen"
      ],
      "tactics": [
       "execution",
@@ -834,7 +837,10 @@
       "file change",
       "file time",
       "deleted file",
-      "download"
+      "download",
+      "folder opened",
+      "file chosen",
+      "shortcut"
      ],
      "tactics": [
       "collection",
@@ -887,7 +893,9 @@
       "setting",
       "registry",
       "collected",
-      "text file"
+      "text file",
+      "folder opened",
+      "shortcut"
      ],
      "tactics": [
       "exfiltration",

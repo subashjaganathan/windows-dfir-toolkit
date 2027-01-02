@@ -4,6 +4,11 @@
 
 - New name **DFIR-Hawk Windows** and a new logo, on all pages and reports. The repository and the commands keep their names, and saved
   cases still open.
+- **Opened folders (shellbags).** Reading a case now shows which folders a person opened in the Explorer, also on USB drives, on other
+  computers and folders that are deleted since. Files opened or saved in a program, and programs started from the desktop, are shown too.
+  Windows keeps the time only for the last one of each folder; for the others the tool says so.
+- **Registry journals.** The newest registry changes, which Windows had not written back yet, are added from the journal files.
+  Every entry is checked first, and the evidence itself is not changed.
 - Pages and reports name the developer, with a link that opens only on a click.
 - A .NET program is no longer reported for the memory that the .NET runtime always prepares for running code. An injected program is
   still found. Addresses in memory findings are written in hex.

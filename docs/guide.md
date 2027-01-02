@@ -24,8 +24,8 @@ A run has three stages.
 
 **Collect.** Evidence is taken in order of volatility, as NIST SP 800-86 and RFC 3227 advise: connections and signed-in
 sessions first, then memory, running programs, event logs, and last the disk with registry, files and user activity. Among the sources are Prefetch, Amcache, SRUM,
-`$MFT` and the USN journal, scheduled tasks, services, WMI subscriptions, browser history, USB history, Defender
-history, and Active Directory data on domain controllers.
+`$MFT` and the USN journal, scheduled tasks, services, WMI subscriptions, browser history, USB history, folders and
+files a person opened (shellbags, recent files), Defender history, and Active Directory data on domain controllers.
 
 **Analyse.** Event logs are checked against more than 2,700 Sigma rules. Findings from different sources are then
 linked, for example a running process with the autostart entry that launches it, or failed logons with the successful
