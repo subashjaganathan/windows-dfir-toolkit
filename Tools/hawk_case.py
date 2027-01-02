@@ -897,7 +897,7 @@ def to_html(r):
         elif kind == "f":
             f = b[1]
             p.append("<div class='f'><h3>%s%s</h3><ul>%s</ul></div>" % (e("%s  %s" % (f["id"], f["title"])), tag(f["label"]), "".join("<li>%s</li>" % e(x) for x in _lines(f))))
-    return "\n".join(p + ["</main></body></html>"])
+    return "\n".join(p + [core.CREDIT, "</main></body></html>"])
 
 
 def to_docx(r):

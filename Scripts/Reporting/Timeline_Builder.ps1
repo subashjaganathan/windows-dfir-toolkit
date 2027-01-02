@@ -800,6 +800,7 @@ function filterTable() {
     }
 }
 </script>
+<p style='text-align:right;font-size:11px;margin:20px 0 0;opacity:.8'>Developed by <a href='https://subashjaganathan.github.io/' target='_blank' rel='noopener noreferrer' style='color:inherit'>Subash J</a></p>
 </body></html>
 "@
 

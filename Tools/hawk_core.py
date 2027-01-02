@@ -409,6 +409,11 @@ def _num(v):
 _DOTNET = re.compile(r"[0-9a-f]{32}(eeffeeff|eeddeedd)|d8f{14}08|0{16}[0-9a-f]{8}0{8}[0-9a-f]{8}49c7c2[0-9a-f]{8}48b8[0-9a-f]{16}ffe0")
 
 
+# Stands at the end of every page. The link opens only when somebody clicks it, and does not tell the site where the click came from.
+CREDIT = ("<p style='text-align:right;font-size:11px;margin:20px 0 0;opacity:.8'>Developed by <a href='https://subashjaganathan.github.io/' "
+          "target='_blank' rel='noopener noreferrer' style='color:inherit'>Subash J</a></p>")
+
+
 def _load_memory(path, doc):
     """Findings from saved Volatility 3 results. Fixed rules; nothing is run."""
     case = _new_case(MEMORY, path)
@@ -1836,8 +1841,8 @@ def build_html(cases, title="Hawk case report", ai=None):
     st = KNOW["standards"]
     p.append("<h2>About this report</h2><div class='card'><p>Based on %s, %s, %s and %s. The NIST mapping is our own guidance. "
              "It is not an official NIST mapping and does not prove compliance.</p><p class='mut'>ATT&amp;CK data: &copy; The MITRE "
-             "Corporation, used under the ATT&amp;CK terms of use.</p></div></main></body></html>"
-             % (st["attack"], st["csf"], st["controls"], st["ir"]))
+             "Corporation, used under the ATT&amp;CK terms of use.</p></div>%s</main></body></html>"
+             % (st["attack"], st["csf"], st["controls"], st["ir"], CREDIT))
     return "\n".join(p)
 
 

@@ -886,7 +886,7 @@ def to_html(m, kind):
             p.append("<div class='claim c-%s'><h4>%s%s</h4><p class='mut'>%s [%s]. %s</p>%s%s%s<p class='mut'>%s</p></div>" % (v["label"], e(v["title"]), tag(v["label"]), e(v["where"]), e(v["id"]), e(v["why"][:1].upper() + v["why"][1:] + "."),
                      "<p>%s</p>" % e(v["detail"]) if v["detail"] else "", "".join("<div class='ev'>%s<code>%s</code></div>" % (e(_from(x)), e(x["text"])) for x in v["evidence"]) or "<p class='ev'>%s</p>" % e(_bare(v)),
                      "<p>Could also be: %s</p>" % e(v["could_be"]) if v["could_be"] else "", e(v["by"])))
-    return "\n".join(p + ["</main></body></html>"])
+    return "\n".join(p + [core.CREDIT, "</main></body></html>"])
 
 
 def _from(x):
@@ -963,6 +963,7 @@ def to_docx(m, kind):
             if v["could_be"]:
                 d.para("Could also be: " + v["could_be"])
             d.para(mut(v["by"]))
+    d.para(mut("Developed by Subash J, subashjaganathan.github.io"))
     return d.bytes(KINDS[kind] + (" (names hidden)" if m["masked"] else ""), _names(m["people"]) or "Hawk")
 
 

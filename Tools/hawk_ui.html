@@ -86,6 +86,7 @@ td.fit,th.fit{width:1%;white-space:nowrap;overflow-wrap:normal}td .link{border:0
 td.fit select{width:auto}.prio table{margin-top:6px}.prio td{padding:4px 8px;border:0}.prio summary{cursor:pointer;color:var(--go);font-weight:600}.gstep{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 24px}@media(max-width:900px){.gstep{grid-template-columns:minmax(0,1fr)}.steps li{grid-template-columns:30px minmax(0,1fr)}.steps li>:nth-child(3){grid-column:2}}
 
 /* side panel */
+#by{position:fixed;right:14px;bottom:8px;z-index:2;font-size:11.5px;color:var(--mut);background:var(--bg);border-radius:4px;padding:1px 7px;text-decoration:none}#by:hover{text-decoration:underline}@media print{#by{position:static}}
 #side{position:fixed;inset:52px 0 0 auto;width:min(620px,100vw);background:var(--panel);border-left:1px solid var(--firm);box-shadow:-10px 0 34px var(--shade);z-index:6;display:flex;flex-direction:column}#side header{padding:14px 18px 12px;border-bottom:1px solid var(--line)}#side header h2{font-size:17px;line-height:1.35;margin-top:8px;overflow-wrap:anywhere}#side .body{overflow-y:auto;padding:14px 18px;flex:1}#side footer{border-top:1px solid var(--line);padding:12px 18px;background:var(--soft)}#side .body section{margin-bottom:18px}
 #side header button,.icon{padding:4px 7px;min-height:30px}
 dl{display:grid;grid-template-columns:120px minmax(0,1fr);gap:5px 12px;margin:0}dt{color:var(--mut)}dd{margin:0;overflow-wrap:anywhere}
@@ -136,6 +137,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border:1p
 <div id="bar"></div>
 <nav id="rail" aria-label="Main menu"></nav>
 <main id="app"><p>Loading your case…</p></main>
+<a id="by" href="https://subashjaganathan.github.io/" target="_blank" rel="noopener noreferrer">Developed by Subash J</a>
 <aside id="side" aria-label="Finding" hidden></aside>
 <div id="msg" role="status" hidden></div>
 <script nonce="{{NONCE}}">

@@ -65,7 +65,8 @@ try {
 
     # The page: nothing can be sent anywhere, and nothing of the evidence becomes part of it
     $Page = [IO.File]::ReadAllText("$Root\Tools\hawk_view.html", $Utf8)
-    foreach ($w in 'innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'http://', 'https://') { Assert "the page does without $w" (-not $Page.Contains($w)) }
+    Assert 'one link, to the developer, that says nothing about the case' ([regex]::Matches($Page, '<a id="by" href="https://subashjaganathan\.github\.io/" target="_blank" rel="noopener noreferrer">').Count -eq 1)
+    foreach ($w in 'innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'http://', 'https://') { Assert "the page does without $w" (-not $Page.Replace('https://subashjaganathan.github.io/', '').Contains($w)) }
     $Rule = [regex]::Match($Page, 'Content-Security-Policy" content="([^"]+)"').Groups[1].Value; $Sha = [Security.Cryptography.SHA256]::Create()
     foreach ($tag in 'script', 'style') {
         $h = [Convert]::ToBase64String($Sha.ComputeHash($Utf8.GetBytes([regex]::Match($Page, "(?s)<$tag>(.*?)</$tag>").Groups[1].Value)))

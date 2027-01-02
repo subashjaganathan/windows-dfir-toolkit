@@ -1486,6 +1486,7 @@ $InternalHtml
 <div class="footer">
   <div>Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) | Case: $(HtmlEnc $CaseNum) | Host: $(HtmlEnc $Hostname) | Generated: $GenDate</div>
   <div>CONFIDENTIAL - FOR AUTHORIZED INVESTIGATORS ONLY</div>
+  <div>Developed by <a href='https://subashjaganathan.github.io/' target='_blank' rel='noopener noreferrer' style='color:inherit'>Subash J</a></div>
 </div>
 <script>
 // Report-wide search + click-to-sort on every data table (no external dependencies).

@@ -2,6 +2,7 @@
 
 ## v1.0 - deleted files, original evidence and a collection report
 
+- Pages and reports name the developer, with a link that opens only on a click.
 - A .NET program is no longer reported for the memory that the .NET runtime always prepares for running code. An injected program is
   still found. Addresses in memory findings are written in hex.
 - **More public rules.** 155 rules of two other free projects for domain controllers, servers and Linux, and 90 rules for web

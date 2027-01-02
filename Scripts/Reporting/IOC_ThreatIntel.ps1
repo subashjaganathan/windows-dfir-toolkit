@@ -533,7 +533,7 @@ $(foreach($D2 in $IOCDomains){"<tr><td>Domain</td><td style='font-family:monospa
 $($HashDisplayMax = 50; $HashList = @($IOCSHA256 | Sort-Object); ($HashList | Select-Object -First $HashDisplayMax | ForEach-Object {"<tr><td>SHA256</td><td style='font-family:monospace;font-size:10px'>$(HtmlEnc $_)</td></tr>"}))
 $(if($HashList.Count -gt $HashDisplayMax){"<tr><td colspan='2' style='padding:8px 12px;text-align:center;color:#b45309;font-size:11px'>showing $HashDisplayMax of $($HashList.Count) SHA256 hashes (truncated)</td></tr>"})
 </tbody></table></div>
-<div class="footer">Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) | VirusTotal API | Case: $CaseNum</div>
+<div class="footer">Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) | VirusTotal API | Case: $CaseNum | Developed by <a href='https://subashjaganathan.github.io/' target='_blank' rel='noopener noreferrer' style='color:inherit'>Subash J</a></div>
 </body></html>
 "@
 $HTML | Out-File $HTMLFile -Encoding UTF8

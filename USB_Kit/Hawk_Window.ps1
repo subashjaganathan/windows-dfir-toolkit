@@ -113,6 +113,7 @@ $HawkXaml = @'
       <TextBlock Style="{StaticResource Rail}" Text="Administrator rights"/><TextBlock x:Name="Admin" Style="{StaticResource Rail}" Foreground="White" FontWeight="SemiBold" Margin="0,0,0,10"/>
       <StackPanel x:Name="IdPart"><TextBlock Style="{StaticResource Rail}" Text="Kit ID, compare it with your label"/><TextBlock x:Name="KitId" Style="{StaticResource Rail}" Foreground="White" FontWeight="SemiBold" Margin="0,0,0,10"/></StackPanel>
       <TextBlock Style="{StaticResource Rail}" Text="Works without the internet. Nothing is installed here."/>
+      <TextBlock Style="{StaticResource Rail}" FontSize="11.5" Margin="0,8,0,0" Text="Developed by Subash J"/>
     </StackPanel>
     <StackPanel>
       <Border x:Name="S1" CornerRadius="4" Padding="12,9" Margin="0,0,0,4"><TextBlock Text="1   Set up" Foreground="White"/></Border>
