@@ -1,4 +1,4 @@
-// Windows DFIR Toolkit - self-extracting launcher stub.
+// DFIR-Hawk Windows - self-extracting launcher stub.
 // Compiled by Build-Exe.ps1 with the whole toolkit embedded as a zip resource ("toolkit.zip").
 // At runtime it: self-elevates (UAC), extracts the toolkit to a fresh working directory, and
 // runs Run_IR_Collection.ps1. This preserves the toolkit's modular Scripts\ folder structure

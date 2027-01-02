@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    One-command test runner for the Windows DFIR Toolkit (used by CI and locally).
+    One-command test runner for the DFIR-Hawk Windows (used by CI and locally).
 
 .DESCRIPTION
     A dependency-free safety net for a collection-script toolkit. No admin, no

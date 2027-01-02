@@ -277,7 +277,7 @@ def check_files(root, out, files, hosts, say=lambda s: None, limit=MAX_FILES, wo
         return {"state": "nothing", "text": "The case holds no programs, scripts, documents or mails to check. Put a suspicious file into a folder named suspicious-files and read the case again.", "files": [], "findings": []}
     use = scanner()
     if not use:
-        return {"state": "no scanner", "text": "%d file(s) were not checked for malware: Hawk Malware Scan is not on this computer. Put its folder next to this toolkit and read the case again." % len(todo), "files": [], "findings": []}
+        return {"state": "no scanner", "text": "%d file(s) were not checked for malware: DFIR-Hawk Malware is not on this computer. Put its folder next to this toolkit and read the case again." % len(todo), "files": [], "findings": []}
     keep = os.path.join(out, SCANS)
     try:
         known = core._read_json(keep) if os.path.isfile(keep) and not os.path.islink(keep) else {}

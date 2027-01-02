@@ -367,7 +367,7 @@ def model(root, draft=False, masked=False, hashes=True):
         f["detail"] = _pretty(f["detail"])
     m = dict(r, texts=doc, evidence_rules=sum(len(x["doc"]["Findings"]) for x in summary.get("rules") or []), masked=masked, ahead=[[h, s] for h, s in sorted(r["ahead"].items())],
              case=doc["title"] or ", ".join(sorted({c["case"] for c in cases if c["case"]})) or "not named", indicators=indicators(db, r["facts"], cases, accounts),
-             tools=sorted({"%s %s" % (c["tool"], c["tool_version"]) if c["tool_version"] else c["tool"] for c in cases if c["tool"] != case.LOGS}))
+             tools=sorted({"%s %s" % (core.product(c["tool"]), c["tool_version"]) if c["tool_version"] else core.product(c["tool"]) for c in cases if c["tool"] != case.LOGS}))
     m["stories"] = [f for f in m["facts"] if f["source"] == "linked findings"]
     m["facts"] = [f for f in m["facts"] if f["source"] != "linked findings"]
     m["evidence_files"] = _files(root, m, db) if hashes else []
@@ -894,7 +894,7 @@ def _from(x):
 
 
 def _bare(v):
-    return "Source: %s. No single record could be named." % v["tool"]
+    return "Source: %s. No single record could be named." % core.product(v["tool"])
 
 
 _FILL = {"confirmed": "E6F4EA", "likely": "E5F1FB", "possible": "FDF1DC", "not visible": "EEF1F6"}

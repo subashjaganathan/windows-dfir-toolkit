@@ -12,7 +12,7 @@ function Test-HawkWindow {
 }
 
 function Show-HawkMessage([string]$Text, [string]$Buttons = 'OK') {
-    [Windows.MessageBox]::Show($Text, 'Hawk collection', $Buttons, $(if ($Buttons -eq 'OK') { 'Warning' } else { 'Question' }))
+    [Windows.MessageBox]::Show($Text, 'DFIR-Hawk', $Buttons, $(if ($Buttons -eq 'OK') { 'Warning' } else { 'Question' }))
 }
 
 # Drives that can take the evidence. Never the Windows drive and never the network.
@@ -68,7 +68,7 @@ function ConvertTo-Argument([string]$Text) { '"' + ($Text -replace '(\\+)$', '$1
 
 $HawkXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Hawk collection" Width="1060" Height="780" MinWidth="820" MinHeight="560" WindowStartupLocation="CenterScreen"
+        Title="DFIR-Hawk Windows" Width="1060" Height="780" MinWidth="820" MinHeight="560" WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI" FontSize="14" Foreground="#14213A" Background="#F3F5F9" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
 <Window.Resources>
   <SolidColorBrush x:Key="Go" Color="#0B5CAD"/><SolidColorBrush x:Key="Mut" Color="#526078"/><SolidColorBrush x:Key="Line" Color="#DDE3EC"/><SolidColorBrush x:Key="Firm" Color="#8592A8"/>
@@ -193,9 +193,10 @@ function Show-HawkWindow {
     Import-Module "$Toolkit\Scripts\Infrastructure\Collection_Report.psm1" -Force
     $W = [Windows.Markup.XamlReader]::Parse($HawkXaml)
     $U = @{}; foreach ($m in [regex]::Matches($HawkXaml, 'x:Name="(\w+)"')) { $n = $m.Groups[1].Value; $e = $W.FindName($n); if ($e) { $U[$n] = $e } }
-    # The wing as the icon of the window
-    $v = New-Object Windows.Media.DrawingVisual; $dc = $v.RenderOpen(); $dc.PushTransform((New-Object Windows.Media.ScaleTransform 2.4, 2.4))
-    $dc.DrawGeometry('#0B5CAD', $null, [Windows.Media.Geometry]::Parse('M2 5c6 .4 9.6 2.6 11 6.5C14.4 7.6 18 5.4 24 5c-1 6-4 9.5-8 11l-3 6-3-6C6 14.5 3 11 2 5z')); $dc.Close()
+    # The eagle of the logo as the icon of the window
+    $v = New-Object Windows.Media.DrawingVisual; $dc = $v.RenderOpen(); $dc.PushTransform((New-Object Windows.Media.ScaleTransform (64 / 1480), (64 / 1480)))
+    $dc.DrawRoundedRectangle('White', $null, (New-Object Windows.Rect 0, 0, 1480, 1480), 150, 150)
+    $dc.DrawGeometry('#0A1731', $null, [Windows.Media.Geometry]::Parse([regex]::Match($HawkXaml, '<Viewbox><Canvas[^>]*><Path[^>]*? Data="([^"]+)"').Groups[1].Value)); $dc.Close()
     $b = New-Object Windows.Media.Imaging.RenderTargetBitmap 64, 64, 96, 96, ([Windows.Media.PixelFormats]::Pbgra32); $b.Render($v); $W.Icon = $b
     $S = @{ Step = 'Setup'; Process = $null; Out = $null; Err = $null; Folder = ''; Lines = New-Object 'System.Collections.Generic.List[string]'; Seen = @{}; Started = $null; Total = 0; Asked = $false; Result = $null; Code = -1; Busy = $false; Ready = $false }
     $RamGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)

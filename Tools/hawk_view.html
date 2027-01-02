@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'sha256-SSnS5v/QSQ/fPsrcGvydfrwgvQhnWCM+wuKz47zL9VQ='; style-src 'sha256-88DXVJH/Z53DfzUpFmQrts0TrEcVoygbRjoLgpgdOY0='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'sha256-V1PPLcNb52JZQYnaBqtd/w18CLBT80I5VXDC/jhl7hs='; style-src 'sha256-88DXVJH/Z53DfzUpFmQrts0TrEcVoygbRjoLgpgdOY0='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DFIR-Hawk collection</title>
 <style>
@@ -589,7 +589,7 @@ const root = document.documentElement, dark = () => root.dataset.theme ? root.da
 const box = h("input", { type: "search", placeholder: "Search everything that was collected", "aria-label": "Search everything", spellcheck: "false" });
 put($("bar"), h("button", { id: "menu", "aria-label": "Menu", onclick: () => rail.classList.toggle("open") }, icon("menu")), h("a", { class: "brand", href: "#overview" }, icon("hawk"), h("span", { text: "DFIR-Hawk" })),
   h("form", { onsubmit: e => { e.preventDefault(); if (box.value.trim()) go("search/" + encodeURIComponent(box.value.trim())); } }, icon("records"), box), h("button", { class: "push", id: "theme", onclick: () => { root.dataset.theme = dark() ? "light" : "dark"; } }, icon("theme"), h("span", { text: "Light or dark" })));
-document.title = `${DATA.about.host || "Collection"} · Hawk collection`;
+document.title = `${DATA.about.host || "Collection"} · DFIR-Hawk`;
 window.addEventListener("hashchange", () => { closeSide(); window.scrollTo(0, 0); show(); });
 show();
 });

@@ -30,7 +30,7 @@ TABLE OF CONTENTS
 1. OVERVIEW
 ================================================================================
 
-The Windows DFIR Toolkit is a PowerShell-based forensic evidence collection
+The DFIR-Hawk Windows is a PowerShell-based forensic evidence collection
 suite designed for incident response investigations on Windows endpoints.
 
 One command collects all forensic evidence from a Windows machine and produces:
@@ -1226,7 +1226,7 @@ v1.0 (Initial Public Release)
 
 ================================================================================
   END OF REFERENCE GUIDE
-  Windows DFIR Toolkit v1.0
+  DFIR-Hawk Windows v1.0
   Tool Created by Subash J
   LinkedIn: https://www.linkedin.com/in/subash-j/
   GitHub  : https://github.com/DFIR-Hawk/windows-dfir-toolkit

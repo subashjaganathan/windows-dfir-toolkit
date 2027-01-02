@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Builds a single self-extracting Windows DFIR Toolkit executable.
+    Builds a single self-extracting DFIR-Hawk Windows executable.
 
 .DESCRIPTION
     Packages the entire toolkit (Run_IR_Collection.ps1 + Scripts\ + Tools\ + IOCs\ + docs) into

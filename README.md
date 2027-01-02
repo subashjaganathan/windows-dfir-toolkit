@@ -1,4 +1,6 @@
-# Windows DFIR Toolkit
+<img src="docs/pictures/logo.png" alt="DFIR-Hawk Windows" width="420">
+
+# DFIR-Hawk Windows
 
 [![CI](https://github.com/subashjaganathan/windows-dfir-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/subashjaganathan/windows-dfir-toolkit/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/subashjaganathan/windows-dfir-toolkit)](https://github.com/subashjaganathan/windows-dfir-toolkit/releases)
@@ -88,6 +90,9 @@ you look through the records, and approve or reject each finding.
 
 ![Findings waiting for a decision or approved](docs/pictures/console-findings.png)
 
+Memory images and indicator lists (OpenIOC) in the case folder are read too. Every program gets a risk from 0 to 100 with the
+reasons, and the page "What can be seen" says which attack techniques the tool looks for and which leave no trace.
+
 `.\hawk.ps1 manual D:\Cases` makes a folder with the original files for any other program and tables that open with a double
 click. `.\hawk.ps1 guide D:\Cases` leads through the investigation step by step.
 
@@ -122,14 +127,14 @@ collection. See the [guide](docs/guide.md#usb-kit).
 
 ## Limitations
 
-- A live collection changes the computer slightly. The toolkit records its own traces.
+- A live collection changes the computer slightly. The tool records its own traces.
 - Overwritten data cannot be recovered, and malware in the kernel can hide from any live tool. Take a memory or disk
   image in such cases.
 - Findings are leads for an analyst to verify, not conclusions.
 
 ## Tests
 
-`.\test\Run-AllTests.ps1` checks the toolkit with planted evidence, damaged files and harmless look-alikes. The end of a
+`.\test\Run-AllTests.ps1` checks the tool with planted evidence, damaged files and harmless look-alikes. The end of a
 run:
 
 ![Result of the tests](docs/pictures/tests.png)
@@ -140,8 +145,16 @@ run:
 - [Reference](docs/reference.md): every script, coverage and troubleshooting
 - [Changelog](CHANGELOG.md)
 
-Related: [Linux DFIR Toolkit](https://github.com/subashjaganathan/linux-dfir-toolkit) and
-[Hawk Malware Scan](https://github.com/subashjaganathan/hawk-malware-scan).
+## The DFIR-Hawk tools
+
+| Tool | For |
+|---|---|
+| **DFIR-Hawk Windows** (this one) | Evidence from Windows computers |
+| [DFIR-Hawk Linux](https://github.com/subashjaganathan/linux-dfir-toolkit) | Evidence from Linux computers |
+| [DFIR-Hawk Malware](https://github.com/subashjaganathan/hawk-malware-scan) | Suspicious files |
+| [DFIR-Hawk Mobile](https://github.com/subashjaganathan/hawk-mobile) | Android phones and iPhone backups |
+
+The names of the repositories and commands are older than the name DFIR-Hawk and stay as they are.
 
 ## License
 
@@ -149,5 +162,5 @@ Related: [Linux DFIR Toolkit](https://github.com/subashjaganathan/linux-dfir-too
 [Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License). Other rules and lists are named in
 [docs/third-party.md](docs/third-party.md).
 
-Developed by [Subash J](https://www.linkedin.com/in/subash-j/). Use this toolkit only on systems you are authorised to
+Developed by [Subash J](https://subashjaganathan.github.io/). Use this tool only on systems you are authorised to
 investigate.

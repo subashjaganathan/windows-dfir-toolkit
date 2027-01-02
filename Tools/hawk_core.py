@@ -410,6 +410,14 @@ def _num(v):
 _DOTNET = re.compile(r"[0-9a-f]{32}(eeffeeff|eeddeedd)|d8f{14}08|0{16}[0-9a-f]{8}0{8}[0-9a-f]{8}49c7c2[0-9a-f]{8}48b8[0-9a-f]{16}ffe0")
 
 
+# The names inside the program stay as they were, so that saved cases and notes fit. People see the names of the products.
+PRODUCTS = {"Windows DFIR Toolkit": "DFIR-Hawk Windows", "Linux DFIR Toolkit": "DFIR-Hawk Linux", "Hawk Malware Scan": "DFIR-Hawk Malware"}
+
+
+def product(tool):
+    return PRODUCTS.get(tool, tool)
+
+
 def mark(name=""):
     """The logo at the head of a report, drawn inside the page so that it needs no other file. Without the file there is just no logo."""
     try:
@@ -608,7 +616,7 @@ def _load(path):
                  if isinstance(d, dict) and "verdict" in d and "findings" in d]
         cases += [_load_memory(path, d) for d in docs if isinstance(d, dict) and d.get("hawk_memory") == 1]
         if not cases:
-            raise HawkError("%s is not a Hawk Malware Scan JSON report. For a Windows or Linux "
+            raise HawkError("%s is not a DFIR-Hawk Malware JSON report. For a Windows or Linux "
                             "collection, give the evidence folder." % path)
         return cases
     if not os.path.isdir(path):
@@ -867,7 +875,7 @@ def nist(case):
 def render(a):
     """Terminal text for one analysis."""
     line = "=" * 70
-    out = [line, "  %s: %s" % (a["tool"], a["host"] or "unknown"), line,
+    out = [line, "  %s: %s" % (product(a["tool"]), a["host"] or "unknown"), line,
            "  Overall   : %s" % a["level"].upper(), "  Summary   : %s" % a["headline"],
            "  How sure  : %s" % a["confidence"],
            "  Findings  : %s (from %d checks, %d records)" % (
@@ -919,12 +927,12 @@ def answer(cases, question):
     lines, picked, topic = [], [], ""
     if re.search(r"what (should|do|can|must) (i|we)|next step|\bfix\b|clean up|remediat|respond", q):
         for c in cases:
-            lines.append("Next steps for %s:" % (c["host"] or c["tool"]))
+            lines.append("Next steps for %s:" % (c["host"] or product(c["tool"])))
             lines += ["  %d. %s" % (i + 1, s) for i, s in enumerate(analyse(c)["next_steps"])]
         return "\n".join(lines)
     if re.search(r"nist|csf|control|complian|\bgrc\b|audit", q) and not re.search(r"command.and.control", q):
         for c in cases:
-            lines.append("NIST areas related to the findings on %s:" % (c["host"] or c["tool"]))
+            lines.append("NIST areas related to the findings on %s:" % (c["host"] or product(c["tool"])))
             lines += ["  %-9s %s (%d finding(s))" % (r["id"], r["name"], r["findings"]) for r in nist(c)[:14]]
         return "\n".join(lines + ["This is guidance for follow-up, not a compliance result."])
     lines += [text for pattern, text in KNOW["glossary"] if re.search(pattern, q)]
@@ -937,7 +945,7 @@ def answer(cases, question):
     if re.search(r"\bclean\b|harmless|\bsafe\b|malicious|serious|worst|critical|\bbad\b|summary|happen|compromis|hacked", q) and not topics:
         for c in cases:
             a = analyse(c)
-            lines.append("%s: %s (%s)" % (c["host"] or c["tool"], a["headline"], a["confidence"]))
+            lines.append("%s: %s (%s)" % (c["host"] or product(c["tool"]), a["headline"], a["confidence"]))
         if re.search(r"\bclean\b|harmless|\bsafe\b", q):
             return "\n".join(lines)
         picked, topic = pool, "most serious findings"
@@ -966,7 +974,7 @@ def answer(cases, question):
         return "Nothing in the findings answers this%s. That means it was not seen, not that it did not happen." % (" (looked for: %s)" % topic if topic else "")
     lines.append("From the evidence (%s):" % topic)
     for c, f in picked[:10]:
-        lines.append("  [%s] %s  (%s, %s%s)" % (f["severity"], f["title"], f["id"], c["host"] or c["tool"],
+        lines.append("  [%s] %s  (%s, %s%s)" % (f["severity"], f["title"], f["id"], c["host"] or product(c["tool"]),
                                               ", " + f["time"] if f["time"] else ""))
     if len(picked) > 10:
         lines.append("  ...and %d more." % (len(picked) - 10))
@@ -1771,7 +1779,7 @@ def build_html(cases, title="Hawk case report", ai=None):
              "<th>What it means</th><th>Collected</th></tr>")
     for i, (c, a) in enumerate(data):
         p.append("<tr><td><a href='#t%d'>%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-            i, _e(a["host"] or "unknown"), _e(a["tool"]), _badge(a["level"]), _e(a["headline"]),
+            i, _e(a["host"] or "unknown"), _e(product(a["tool"])), _badge(a["level"]), _e(a["headline"]),
             _e(a["collected_at"][:16].replace("T", " "))))
     p.append("</table></div>")
 
@@ -2048,7 +2056,7 @@ def build_docx(cases, title="Hawk case report", ai=None):
         d.para(_Doc.run(a["headline"], bold=True))
         d.para(lv(a["level"]), "  How sure: " + a["confidence"])
         d.para("%s. Collected %s UTC. %d records from %d checks.%s" % (
-            c["tool"], str(a["collected_at"])[:16].replace("T", " ") or "at an unknown time", a["total"], a["sources"],
+            product(c["tool"]), str(a["collected_at"])[:16].replace("T", " ") or "at an unknown time", a["total"], a["sources"],
             " SHA-256: " + c["sha256"] if c["sha256"] else ""))
         if a["groups"]:
             d.head("What was found", 2)
@@ -3079,7 +3087,7 @@ class _UiHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/scan":
                 if not self.app.scan:
-                    raise HawkError("File scanning needs Hawk Malware Scan.")
+                    raise HawkError("File scanning needs DFIR-Hawk Malware.")
                 reply = self.app.save_scan(unquote(self.headers.get("X-File-Name") or "upload.bin"), body)
             elif path in ("/api/upload/indicators", "/api/upload/known", "/api/upload/marks"):
                 reply = self.app.upload(path.rpartition("/")[2], unquote(self.headers.get("X-File-Name") or "list"), unquote(self.headers.get("X-Analyst") or ""), body)

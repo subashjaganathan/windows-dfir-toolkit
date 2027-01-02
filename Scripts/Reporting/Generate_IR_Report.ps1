@@ -1181,7 +1181,7 @@ th.sortable .arrow{opacity:.5;font-size:9px;margin-left:4px}
 <div class="header-main">
   $(try { [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\Tools\hawk_mark.html')).Replace('@NAME@', 'Windows') } catch { '' })
   <h1>Incident Response Investigation Report</h1>
-  <p>Digital Forensics Evidence Collection and Analysis - Powered by Windows DFIR Toolkit v$($Global:DFIR_ToolVersion)</p>
+  <p>Digital Forensics Evidence Collection and Analysis - Powered by DFIR-Hawk Windows v$($Global:DFIR_ToolVersion)</p>
 </div>
 <div class="meta-bar">
   <div class="meta-item"><div class="lbl">Case Number</div><div class="val">$(HtmlEnc $CaseNum)</div></div>
@@ -1465,7 +1465,7 @@ $InternalHtml
   <div class="info-row"><div class="k">Collection Started</div><div class="v">$(HtmlEnc $CollectionStart)</div></div>
   <div class="info-row"><div class="k">Report Generated</div><div class="v">$GenDateUtc UTC</div></div>
   <div class="info-row"><div class="k">Evidence Location</div><div class="v">$(HtmlEnc $BasePath)</div></div>
-  <div class="info-row"><div class="k">Toolkit</div><div class="v">Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) - MIT License</div></div>
+  <div class="info-row"><div class="k">Toolkit</div><div class="v">DFIR-Hawk Windows v$($Global:DFIR_ToolVersion) - MIT License</div></div>
   <div class="info-row"><div class="k">Evidence Integrity</div><div class="v">SHA256 hash per artifact + master manifest</div></div>
   <div class="info-row"><div class="k">Collection Method</div><div class="v">Live collection on the running computer, designed to change as little as possible, most short-lived evidence first (RFC 3227)</div></div>
   <div class="info-row"><div class="k">Designed To Support</div><div class="v">NIST SP 800-61 Rev. 3, NIST SP 800-86, RFC 3227. Not certified or audited against any of them. Techniques named after MITRE ATT&amp;CK v20.1</div></div>
@@ -1485,7 +1485,7 @@ $InternalHtml
 </div>
 
 <div class="footer">
-  <div>Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) | Case: $(HtmlEnc $CaseNum) | Host: $(HtmlEnc $Hostname) | Generated: $GenDate</div>
+  <div>DFIR-Hawk Windows v$($Global:DFIR_ToolVersion) | Case: $(HtmlEnc $CaseNum) | Host: $(HtmlEnc $Hostname) | Generated: $GenDate</div>
   <div>CONFIDENTIAL - FOR AUTHORIZED INVESTIGATORS ONLY</div>
   <div>Developed by <a href='https://subashjaganathan.github.io/' target='_blank' rel='noopener noreferrer' style='color:inherit'>Subash J</a></div>
 </div>
@@ -1540,7 +1540,7 @@ if (-not $FindingsText) { $FindingsText = "  No significant findings detected." 
 $TextReportContent = @"
 ================================================================================
     INCIDENT RESPONSE INVESTIGATION REPORT
-    Windows DFIR Toolkit v$($Global:DFIR_ToolVersion)
+    DFIR-Hawk Windows v$($Global:DFIR_ToolVersion)
 ================================================================================
 CASE NUMBER     : $CaseNum
 INVESTIGATOR    : $Investigator
@@ -1621,7 +1621,7 @@ $(if ($IOCRows.Count) { ($IOCRows | Select-Object -First 40 | ForEach-Object { "
 ================================================================================
 CHAIN OF CUSTODY
 ================================================================================
-  Report made by Windows DFIR Toolkit v$($Global:DFIR_ToolVersion) on $GenDateUtc UTC. SHA256 values of the
+  Report made by DFIR-Hawk Windows v$($Global:DFIR_ToolVersion) on $GenDateUtc UTC. SHA256 values of the
   evidence files are in the manifest. The collection is designed to change as
   little as possible and to support NIST SP 800-86 and RFC 3227. This record was
   written by a program; it is not a statement by a person.
@@ -1636,7 +1636,7 @@ $(($KnownChanges | ForEach-Object { "   - $_" }) -join "`n")
   HTML Report           : $HTMLFile
   Text Summary          : $TextReport
 ================================================================================
-  END OF REPORT | Windows DFIR Toolkit v$($Global:DFIR_ToolVersion)
+  END OF REPORT | DFIR-Hawk Windows v$($Global:DFIR_ToolVersion)
 ================================================================================
 "@
 

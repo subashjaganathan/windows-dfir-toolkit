@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Shared analyst matches Hawk Malware Scan
+      - name: Shared analyst matches DFIR-Hawk Malware
         shell: bash
         run: |
           for f in hawk_core.py hawk_logs.py hawk_records.py hawk_case.py hawk_work.py hawk_report.py hawk_skills.py hawk_ai.py hawk_programs.py hawk_manual.py hawk_guides.json hawk_view.py hawk_view.html hawk_rules.json.gz hawk_knowledge.json hawk_ui.html; do

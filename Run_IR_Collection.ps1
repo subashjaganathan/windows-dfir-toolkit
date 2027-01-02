@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Windows DFIR Toolkit - Master IR Collection Runner
+    DFIR-Hawk Windows - Master IR Collection Runner
 
 .DESCRIPTION
     Runs all collection scripts in RFC 3227 order of volatility, then

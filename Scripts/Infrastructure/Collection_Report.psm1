@@ -444,7 +444,7 @@ code{background:#eef2f6;border-radius:3px;padding:2px 6px;font:13px Consolas,mon
         (& $row 'Started' "$($Report.Started.ToString('yyyy-MM-dd HH:mm:ss')) UTC" 'Finished' "$($end.ToString('yyyy-MM-dd HH:mm:ss')) UTC") +
         (& $row 'Duration' "$([math]::Max(1, [math]::Round(($end - $Report.Started).TotalMinutes))) min" 'Time zone of the computer' "$($tz.Id) (UTC$(if ($tz.GetUtcOffset($end) -lt 0) { '-' } else { '+' })$($tz.GetUtcOffset($end).ToString('hh\:mm')))") +
         (& $row 'Collection' $Report.Mode 'Administrator rights' $(if ($Report.IsAdmin) { 'Yes' } else { 'No' })) +
-        (& $row 'Evidence' "$('{0:n0}' -f ($items | Measure-Object Files -Sum).Sum) files, $(Format-Size ($items | Measure-Object SizeBytes -Sum).Sum)" 'Tool' "Windows DFIR Toolkit v$Global:DFIR_ToolVersion") + '</table>'
+        (& $row 'Evidence' "$('{0:n0}' -f ($items | Measure-Object Files -Sum).Sum) files, $(Format-Size ($items | Measure-Object SizeBytes -Sum).Sum)" 'Tool' "DFIR-Hawk Windows v$Global:DFIR_ToolVersion") + '</table>'
     if (-not $Report.IsAdmin) { [void]$h.Append('<p class="box" style="margin-top:12px"><b>This collection ran without administrator rights.</b> Windows hides much of the evidence from normal users. Collect again as administrator if you can.</p>') }
     if ($Report.Previous) { [void]$h.Append("<p class='box' style='margin-top:12px'>This is a repeat of an earlier collection. Items marked <b>first collection</b> are in <code>$(ConvertTo-Html (Split-Path $Report.Previous.Folder -Leaf))</code>. Keep both folders together.</p>") }
     [void]$h.Append($facts)

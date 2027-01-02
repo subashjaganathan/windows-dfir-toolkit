@@ -65,7 +65,7 @@ function Read-HawkCase {
             if ($doc.ArtifactType) { $latest["$($doc.ArtifactType)"] = $doc }
         } catch { $case.notes += "$(Get-Clean $n 120) could not be read ($(Get-Clean $_.Exception.Message 120))" }
     }
-    if (-not $latest.Count) { throw "No Windows DFIR Toolkit evidence found in $Path" }
+    if (-not $latest.Count) { throw "No DFIR-Hawk Windows evidence found in $Path" }
     # Defender being off is described in two files. Keep the one with the time.
     $defenderOnce = @($latest['RiskFindings'].Findings | Where-Object { $_ -and "$($_.Category)" -eq 'Defender' }).Count -gt 0
     foreach ($kind in $latest.Keys) {
@@ -211,7 +211,7 @@ function Get-HawkSummary {
     <# Plain-language result and next steps for one evidence folder, as text. #>
     param([Parameter(Mandatory)][string]$Path)
     $a = Get-Analysis (Read-HawkCase $Path); $line = '=' * 70
-    $out = @($line, "  $(if ($a.tool) { $a.tool } else { 'Windows DFIR Toolkit' }): $(if ($a.host) { $a.host } else { 'unknown' })", $line,
+    $out = @($line, "  $(if ($a.tool) { $a.tool } else { 'DFIR-Hawk Windows' }): $(if ($a.host) { $a.host } else { 'unknown' })", $line,
         "  Overall   : $($a.level.ToUpperInvariant())", "  Summary   : $($a.headline)", "  How sure  : $($a.confidence)",
         "  Findings  : $(if ($a.counts) { $a.counts } else { 'none suspicious' }) (from $($a.sources) checks, $($a.total) records)", '')
     if ($a.groups.Count) {
@@ -243,7 +243,7 @@ function Get-HawkBriefing {
 function Get-HawkAnswer {
     <# Answers a question from the findings with fixed rules. Says so when it cannot. #>
     param([Parameter(Mandatory)][string]$Question, [Parameter(Mandatory)][string]$Path)
-    $case = Read-HawkCase $Path; $q = $Question.ToLowerInvariant(); $name = if ($case.host) { $case.host } else { 'Windows DFIR Toolkit' }
+    $case = Read-HawkCase $Path; $q = $Question.ToLowerInvariant(); $name = if ($case.host) { $case.host } else { 'DFIR-Hawk Windows' }
     $pool = @(Get-Suspicious $case); $lines = @(); $picked = @(); $topic = ''
     if ($q -match 'what (should|do|can|must) (i|we)|next step|\bfix\b|clean up|remediat|respond') {
         $lines += "Next steps for ${name}:"; $i = 0; foreach ($s in (Get-Analysis $case).next_steps) { $i++; $lines += "  $i. $s" }

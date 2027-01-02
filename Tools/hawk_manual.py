@@ -182,7 +182,7 @@ def _originals(root, out, files, say):
         elif inside:
             r["note"] = "Left in its archive: unknown kind."
         elif f["path"].endswith((".suspect", ".deleted")):
-            r["what"], r["tools"], r["note"] = "Copy of a suspicious or deleted file", "Hawk Malware Scan", "Do not open it with a double click."
+            r["what"], r["tools"], r["note"] = "Copy of a suspicious or deleted file", "DFIR-Hawk Malware", "Do not open it with a double click."
     need, free = sum(f["size"] for f, _ in unpack), shutil.disk_usage(out).free
     if need + (1 << 30) > free:
         raise core.HawkError("Not enough space: the originals need %d MB and %d MB are free. Choose another folder with -o." % (need >> 20, free >> 20))

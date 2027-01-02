@@ -187,6 +187,7 @@ const panel = (title, body, ...more) => h("section", { class: "panel" }, title ?
 const none = (...text) => h("div", { class: "none" }, text.map(t => typeof t === "string" ? h("p", null, t) : t));
 const go = to => { if (location.hash === "#" + to) route(); else location.hash = to; };
 const link = (to, text, cls = "") => h("button", { class: cls, onclick: () => go(to) }, text);
+const PRODUCTS = { "Windows DFIR Toolkit": "DFIR-Hawk Windows", "Linux DFIR Toolkit": "DFIR-Hawk Linux", "Hawk Malware Scan": "DFIR-Hawk Malware" }, product = t => PRODUCTS[t] || t;
 const isScan = c => c.tool === "Hawk Malware Scan", machine = c => c.tool.replace(" DFIR Toolkit", "");
 const count = s => rev.rows.filter(f => f.state === s).length;
 
@@ -725,7 +726,7 @@ function ownView() {
 // ---- tools ----------------------------------------------------------------
 function scanView() {
   const done = state.cases.filter(isScan);
-  show(head("Scan files", "Files are checked without being opened or run, and they never leave this computer."), state.can_scan ? dropArea() : panel("", none("Install Hawk Malware Scan to scan files on this page.")),
+  show(head("Scan files", "Files are checked without being opened or run, and they never leave this computer."), state.can_scan ? dropArea() : panel("", none("Install DFIR-Hawk Malware to scan files on this page.")),
     panel("Checked files", table([["Level", c => level(c.level), c => SEV.indexOf(c.level), "fit"], ["File", c => [h("button", { class: "link" }, c.target), h("div", { class: "small mut" }, c.headline)], c => c.target.toLowerCase()], ["Checked (UTC)", c => when(c.at), c => c.at, "fit"]], done, { open: c => go("open/" + c.id), empty: "No file has been checked in this folder." })));
 }
 function dropArea() {
@@ -748,14 +749,14 @@ async function scan(list) {
   await load(); go(last && list.length === 1 ? "open/" + last : "scan");
 }
 const collectBody = () => panel("How to collect evidence from a computer", h("div", { class: "pad" },
-  h("p", null, "Windows, in PowerShell as administrator, from the Windows DFIR Toolkit folder:"), h("pre", { class: "code" }, ".\\Run_IR_Collection.ps1 -CaseNumber CASE-1"),
-  h("p", null, "Linux, as root, from the Linux DFIR Toolkit folder:"), h("pre", { class: "code" }, "sudo ./collect.sh --case CASE-1 --output ./evidence"),
+  h("p", null, "Windows, in PowerShell as administrator, from the DFIR-Hawk Windows folder:"), h("pre", { class: "code" }, ".\\Run_IR_Collection.ps1 -CaseNumber CASE-1"),
+  h("p", null, "Linux, as root, from the DFIR-Hawk Linux folder:"), h("pre", { class: "code" }, "sudo ./collect.sh --case CASE-1 --output ./evidence"),
   h("p", null, "Copy the evidence folder into the folder shown at the bottom left, then press Refresh. Logs from a firewall, proxy or mail gateway can go there too.")));
 const collectView = () => show(head("Collect evidence", "Collection runs on the computer under investigation, not on this page.", h("button", { class: "main", onclick: e => busy(e.currentTarget, async () => { await load(); await route(); say("Refreshed."); }) }, "Refresh")), collectBody());
 const saveButtons = ids => [h("button", { onclick: () => fetchReport("&ids=" + ids.join(",")) }, "Save web report"), h("button", { onclick: () => fetchReport("&ids=" + ids.join(",") + "&format=docx") }, "Save Word report")];
 function compareView() {
   if (state.cases.length < 2) { show(head("Compare", "What changed between two results."), panel("", none("Two results are needed: two collections of one computer, or two scans of one file."))); return; }
-  const pick = id => h("select", { id, "aria-label": id }, state.cases.map(c => h("option", { value: c.id }, `${c.target}, ${when(c.at)}, ${c.tool}`)));
+  const pick = id => h("select", { id, "aria-label": id }, state.cases.map(c => h("option", { value: c.id }, `${c.target}, ${when(c.at)}, ${product(c.tool)}`)));
   const a = pick("Older"), b = pick("Newer"), out = h("pre", { hidden: true });
   // Start with two results of the same thing, the older one first.
   const pair = state.cases.flatMap(x => state.cases.filter(y => y !== x && y.tool === x.tool && y.target === x.target && x.at <= y.at).map(y => [x, y]))[0] || state.cases;
@@ -773,7 +774,7 @@ async function openCase(id, first = "Summary") {
   const nav = h("div", { class: "tabs", role: "tablist" }, Object.keys(tabs).map(t => h("button", { role: "tab", "aria-selected": "false", onclick: () => pick(t) }, t)));
   const pick = t => { for (const b of nav.children) b.setAttribute("aria-selected", String(b.textContent === t)); body.replaceChildren(...[tabs[t]()].flat(Infinity).filter(Boolean)); };
   show(h("div", { class: "crumb" }, h("a", { href: file ? "#scan" : "#computers" }, file ? "Scan files" : "Computers"), " / " + (a.host || "Unknown")),
-    h("div", { class: "head" }, h("div", null, h("div", { class: "row" }, h("h1", null, a.host || "Unknown"), level(a.level)), h("p", null, a.headline), h("p", { class: "mut" }, `${a.tool}, ${when(a.collected_at)} UTC. How sure: ${a.confidence}`)), h("div", { class: "row" }, saveButtons([id]))), nav, body);
+    h("div", { class: "head" }, h("div", null, h("div", { class: "row" }, h("h1", null, a.host || "Unknown"), level(a.level)), h("p", null, a.headline), h("p", { class: "mut" }, `${product(a.tool)}, ${when(a.collected_at)} UTC. How sure: ${a.confidence}`)), h("div", { class: "row" }, saveButtons([id]))), nav, body);
   pick(first);
 }
 function summary(a) {

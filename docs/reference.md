@@ -1,4 +1,4 @@
-# Windows DFIR Toolkit: reference
+# DFIR-Hawk Windows: reference
 
 Script list, coverage tables, output layout and troubleshooting. Start with the [README](../README.md) if you are new to the toolkit.
 
@@ -1101,5 +1101,5 @@ directly if you would rather not deal with signing at all.
 
 ---
 
-*Windows DFIR Toolkit v1.0  -  Professional incident response evidence collection for Windows endpoints.*
+*DFIR-Hawk Windows v1.0  -  Professional incident response evidence collection for Windows endpoints.*
 *Free. Open Source. No dependencies. Independently verifiable output.*

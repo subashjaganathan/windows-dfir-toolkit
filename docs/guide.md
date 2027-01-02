@@ -1,4 +1,4 @@
-# Windows DFIR Toolkit: guide
+# DFIR-Hawk Windows: guide
 
 The [README](../README.md) has the short version.
 
@@ -158,8 +158,8 @@ You can also record decisions and a second person's review with `note`, and exam
 (needs Volatility 3). `summary`, `ask`, `compare` and `logs` need only PowerShell. The other commands need
 Python 3.6 or later.
 
-The same commands read evidence from the [Linux DFIR Toolkit](https://github.com/subashjaganathan/linux-dfir-toolkit)
-and reports from [Hawk Malware Scan](https://github.com/subashjaganathan/hawk-malware-scan), so a case with several
+The same commands read evidence from the [DFIR-Hawk Linux](https://github.com/subashjaganathan/linux-dfir-toolkit)
+and reports from [DFIR-Hawk Malware](https://github.com/subashjaganathan/hawk-malware-scan), so a case with several
 kinds of machine can be handled in one place.
 
 ### One case from many machines and logs
@@ -222,7 +222,7 @@ keeps the list of what has to be done. It is part of both reports.
 
 **Suspicious files.** The collection saves copies of files that deserve a check, such as unsigned programs that start by
 themselves, and new programs, scripts and macro documents in download and temporary folders. The ending `.suspect` keeps them from starting.
-[Hawk Malware Scan](https://github.com/subashjaganathan/hawk-malware-scan) checks them: `hawk study FILE -o D:\Cases`. The
+[DFIR-Hawk Malware](https://github.com/subashjaganathan/hawk-malware-scan) checks them: `hawk study FILE -o D:\Cases`. The
 result appears in the case and in both reports.
 
 **3. Result.** Only approved findings go in, and the records you marked for the report. It answers four questions: how did they get in, are they still inside, what
@@ -378,7 +378,7 @@ and after the collection and does not run if any were changed, added or removed.
 what is missing from the last collection of that computer.
 
 To have Linux on the same stick, add `-LinuxToolkit` and the folder of the
-[Linux DFIR Toolkit](https://github.com/subashjaganathan/linux-dfir-toolkit). On Linux, start it with
+[DFIR-Hawk Linux](https://github.com/subashjaganathan/linux-dfir-toolkit). On Linux, start it with
 `sudo bash start-linux.sh`.
 
 After each job, check both drives from your own computer before opening anything:
@@ -444,8 +444,8 @@ Based on the makers' public pages in December 2026. Only Hayabusa was tested sid
 - [Changelog](../CHANGELOG.md)
 - [Releases](https://github.com/subashjaganathan/windows-dfir-toolkit/releases)
 
-Related projects: [Linux DFIR Toolkit](https://github.com/subashjaganathan/linux-dfir-toolkit),
-[Hawk Malware Scan](https://github.com/subashjaganathan/hawk-malware-scan) and
+Related projects: [DFIR-Hawk Linux](https://github.com/subashjaganathan/linux-dfir-toolkit),
+[DFIR-Hawk Malware](https://github.com/subashjaganathan/hawk-malware-scan) and
 [DFIR Hawk](https://github.com/subashjaganathan/dfir-hawk), a separate collector and .NET analyser for deeper
 artifact parsing.
 
