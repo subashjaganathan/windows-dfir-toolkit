@@ -872,7 +872,7 @@ def to_html(r):
     e = core._e
     tag = lambda label: "<span class='tag %s'>%s</span>" % (label.replace(" ", "-"), LABELS[label])
     p = ["<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Case result</title><style>%s</style></head><body><main>" % _CSS]
+         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Case result</title><style>%s</style></head><body><main>" % _CSS, core.mark()]
     if r["draft"]:
         p.append("<p class='draft'>Draft: contains findings that nobody has approved</p>")
     for b in blocks(r):
@@ -902,6 +902,7 @@ def to_html(r):
 
 def to_docx(r):
     d = core._Doc()
+    d.logo()
     for b in blocks(r):
         kind = b[0]
         if kind == "title":

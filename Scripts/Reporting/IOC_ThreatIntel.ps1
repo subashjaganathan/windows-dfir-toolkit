@@ -504,6 +504,7 @@ a{color:#2563eb;text-decoration:none}
 .footer{text-align:center;padding:16px;font-size:11px;color:#94a3b8}
 </style></head><body>
 <div class="header">
+$(try { [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\Tools\hawk_mark.html')).Replace('@NAME@', 'Windows') } catch { '' })
 <h1>IOC Threat Intelligence Enrichment Report</h1>
 <p>Case: $(HtmlEnc $CaseNum) | Host: $(HtmlEnc $Hostname) | Investigator: $(HtmlEnc $Investigator) | Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')</p>
 </div>

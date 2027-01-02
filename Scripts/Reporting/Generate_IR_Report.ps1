@@ -1179,6 +1179,7 @@ th.sortable .arrow{opacity:.5;font-size:9px;margin-left:4px}
   <span>RESTRICTED - AUTHORIZED INVESTIGATORS ONLY</span>
 </div>
 <div class="header-main">
+  $(try { [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\Tools\hawk_mark.html')).Replace('@NAME@', 'Windows') } catch { '' })
   <h1>Incident Response Investigation Report</h1>
   <p>Digital Forensics Evidence Collection and Analysis - Powered by Windows DFIR Toolkit v$($Global:DFIR_ToolVersion)</p>
 </div>

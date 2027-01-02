@@ -263,7 +263,7 @@ def _page(out, tables, timeline, rows, originals, doc):
     body.append('<p class="m">Made by Hawk %s from the case that was read on %s UTC. The evidence was only read. Column Record holds the number that Hawk uses in its findings and reports.</p>' % (e(core.CORE_VERSION), e(str(doc.get("read_at", ""))[:16].replace("T", " "))))
     with open(os.path.join(out, "START-HERE.html"), "w", encoding="utf-8") as fh:
         fh.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
-                 "<title>Evidence for work by hand</title><style>%s</style></head><body><main>%s</main></body></html>" % (_CSS, "".join(body) + core.CREDIT))
+                 "<title>Evidence for work by hand</title><style>%s</style></head><body><main>%s</main></body></html>" % (_CSS, core.mark() + "".join(body) + core.CREDIT))
 
 
 def _quote(part):

@@ -843,7 +843,7 @@ def to_html(m, kind):
     words = {v: tag(k) for k, v in case.LABELS.items()}
     title = KINDS[kind]
     p = ["<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta name='referrer' content='no-referrer'>"
-         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>%s</title><style>%s</style></head><body><main>" % (title, _CSS)]
+         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>%s</title><style>%s</style></head><body><main>" % (title, _CSS), core.mark()]
     if m["state"] == "draft":
         p.append("<p class='warn'>Draft: contains findings that nobody has approved</p>")
     every = blocks(m, kind)
@@ -903,6 +903,7 @@ _INK = {"confirmed": "1D5C2F", "likely": "0A4F86", "possible": "7A4B00", "not vi
 
 def to_docx(m, kind):
     d = core._Doc()
+    d.logo()
     words = {v: k for k, v in case.LABELS.items()}
     mut = lambda t: d.run(t, colour="4B5B7A")
     if m["state"] == "draft":

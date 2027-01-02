@@ -741,6 +741,7 @@ td{border-bottom:1px solid #f1f5f9;vertical-align:top}
 </style>
 </head><body>
 <div class="header">
+$(try { [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\Tools\hawk_mark.html')).Replace('@NAME@', 'Windows') } catch { '' })
 <h1>DFIR Forensic Timeline</h1>
 <p>Case: $(HtmlEnc $CaseNum) | Host: $(HtmlEnc $Hostname) | Investigator: $(HtmlEnc $Investigator) | Generated: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC</p>
 </div>

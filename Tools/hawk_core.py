@@ -409,6 +409,15 @@ def _num(v):
 _DOTNET = re.compile(r"[0-9a-f]{32}(eeffeeff|eeddeedd)|d8f{14}08|0{16}[0-9a-f]{8}0{8}[0-9a-f]{8}49c7c2[0-9a-f]{8}48b8[0-9a-f]{16}ffe0")
 
 
+def mark(name=""):
+    """The logo at the head of a report, drawn inside the page so that it needs no other file. Without the file there is just no logo."""
+    try:
+        with open(os.path.join(_HERE, "hawk_mark.html"), encoding="utf-8") as fh:
+            return fh.read().replace("@NAME@", name)
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 # Stands at the end of every page. The link opens only when somebody clicks it, and does not tell the site where the click came from.
 CREDIT = ("<p style='text-align:right;font-size:11px;margin:20px 0 0;opacity:.8'>Developed by <a href='https://subashjaganathan.github.io/' "
           "target='_blank' rel='noopener noreferrer' style='color:inherit'>Subash J</a></p>")
@@ -1747,7 +1756,7 @@ def build_html(cases, title="Hawk case report", ai=None):
          "content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' "
          "content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>%s</title><style>%s</style></head><body><main>"
          % (_e(title), _CSS),
-         "<h1>%s</h1><p class='mut'>%d machine(s) or file(s). Made %s UTC by Hawk core %s, offline%s.</p>" % (
+         mark(), "<h1>%s</h1><p class='mut'>%d machine(s) or file(s). Made %s UTC by Hawk core %s, offline%s.</p>" % (
              _e(title), len(data), datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M"), CORE_VERSION,
              " with AI advice added" if ai else "")]
     p.append("<div class='row'>" + "".join(
@@ -1860,10 +1869,22 @@ def _wt(v):
 
 
 class _Doc:
-    """Just enough of a Word document: headings, text, bullets and tables."""
+    """Just enough of a Word document: headings, text, bullets, tables and the logo."""
 
     def __init__(self):
-        self.body = []
+        self.body, self.picture = [], b""
+
+    def logo(self):
+        try:
+            with open(os.path.join(_HERE, "hawk_mark.png"), "rb") as fh:
+                self.picture = fh.read()
+        except OSError:
+            return
+        size, a = "cx='2268000' cy='673083'", "http://schemas.openxmlformats.org/drawingml/2006/"
+        self.body.append("<w:p><w:r><w:drawing><wp:inline xmlns:wp='%swordprocessingDrawing'><wp:extent %s/><wp:docPr id='1' name='Logo' descr='DFIR-Hawk'/><a:graphic xmlns:a='%smain'><a:graphicData uri='%spicture'>"
+                         "<pic:pic xmlns:pic='%spicture'><pic:nvPicPr><pic:cNvPr id='1' name='Logo'/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed='rId9'/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"
+                         "<pic:spPr><a:xfrm><a:off x='0' y='0'/><a:ext %s/></a:xfrm><a:prstGeom prst='rect'><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"
+                         % (a, size, a, a, a, size))
 
     @staticmethod
     def run(text, bold=False, colour="", size=0, font=""):
@@ -1956,8 +1977,13 @@ class _Doc:
             "word/document.xml": "<w:document xmlns:w='%s' xmlns:r='%s'><w:body>%s<w:sectPr><w:footerReference w:type='default' r:id='rId3'/><w:pgSz w:w='11906' w:h='16838'/>"
                 "<w:pgMar w:top='1134' w:right='1134' w:bottom='1134' w:left='1134' w:header='567' w:footer='567' w:gutter='0'/></w:sectPr></w:body></w:document>"
                 % (_W_NS, rel, "".join(self.body))}
+        if self.picture:
+            parts["[Content_Types].xml"] = parts["[Content_Types].xml"].replace("<Default Extension='xml'", "<Default Extension='png' ContentType='image/png'/><Default Extension='xml'")
+            parts["word/_rels/document.xml.rels"] = parts["word/_rels/document.xml.rels"].replace("</Relationships>", "<Relationship Id='rId9' Type='%s/image' Target='media/hawk.png'/></Relationships>" % rel)
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            if self.picture:
+                z.writestr("word/media/hawk.png", self.picture)
             for name, text in parts.items():
                 z.writestr(name, (head + text).encode("utf-8"))
         return out.getvalue()
@@ -1968,6 +1994,7 @@ def build_docx(cases, title="Hawk case report", ai=None):
     data = sorted(((c, analyse(c)) for c in cases), key=lambda x: -SEV.index(x[1]["level"]))
     ordered = [c for c, _ in data]
     d = _Doc()
+    d.logo()
     lv = lambda s: _Doc.run(s.upper(), bold=True, colour=_WORD_COLOUR[s])
     noted = [c["review"] for c in ordered if c.get("review")]
     people = sorted({n["analyst"] for n in noted if n["analyst"]})
