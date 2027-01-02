@@ -26,6 +26,7 @@ Standard library only. Runs on Python 3.6+, so it also works on older servers.
 
 import argparse
 import base64
+import collections
 import datetime
 import glob
 import hashlib
@@ -515,7 +516,7 @@ def _load_memory(path, doc):
         when = procs.get(pid, {}).get("start", "")
         if program:
             add("MEM-INJECT", "A whole program is hidden inside the memory of %s (PID %d)" % (name, pid), "high",
-                "%d area(s) that can be written and run start like a program file: %s" % (len(program), where), ["T1055"], when)
+                "%d of %d area(s) that can be written and run start like a program file. All of them: %s" % (len(program), len(rows), where), ["T1055"], when)
         elif rx("jit", name) or windows and all(_DOTNET.match(re.sub(r"\s", "", str(r.get("Hexdump") or "")).lower()) for r in rows):
             quiet.append("%s (PID %d)" % (name, pid))
         else:
@@ -553,10 +554,13 @@ def _load_memory(path, doc):
                ("malware.check_creds", "MEM-CREDS", "Programs share one set of rights, as after a privilege trick: PIDs {PIDs}", "high", ["T1068"], lambda r: True),
                ("malware.process_spoofing", "MEM-GONE", "The program file of a running program was deleted: {Comm} (PID {PID})", "medium", ["T1070.004"], lambda r: r.get("Exe_Deleted") is True)])
     for name, rule, title, sev, tech, bad in direct:
+        same = collections.OrderedDict()                       # several rows about one program are one finding
         for r in [r for r in _rows(doc, pre + name) or [] if bad(r)][:40]:
             text = re.sub(r"\{([^}]+)\}", lambda m: str(r.get(m.group(1), "")), title)
-            add(rule, text, sev, ", ".join("%s: %s" % (k, v) for k, v in r.items() if k != "__children" and v not in (None, "")), tech,
-                procs.get(_num(r.get("PID")), {}).get("start", ""))
+            same.setdefault(text, []).append(r)
+        for text, rows in same.items():
+            add(rule, text, sev, "; ".join(", ".join("%s: %s" % (k, v) for k, v in r.items() if k != "__children" and v not in (None, "")) for r in rows), tech,
+                procs.get(_num(rows[0].get("PID")), {}).get("start", ""))
 
     # 6. Services and connections
     for r in _rows(doc, "windows.svcscan") or []:
